@@ -1,0 +1,412 @@
+"use strict";
+// 레이스 트랙(dash/track.js)과 맵(dash/maps.js) 검사. 화면 없이 조각 목록을 보고, 앞쪽 시드 20개는 three.js 로 실제로 만들어 본다.
+// 실행: node tools/check-track.cjs [시드 수=200] [시작 시드=1]
+const Core = require("../core/dash.js");
+const Track = require("../dash/track.js");
+const Maps = require("../dash/maps.js");
+const THREE = require("../vendor/three.min.js");
+const { RULES, SHAPES } = Core;
+
+const seeds = Number(process.argv[2] || 200);
+const first = Number(process.argv[3] || 1);
+let pass = 0, fail = 0;
+const wallChecks = [];
+const ghostUse = [];
+const failed = [];
+function ok(name, cond, detail) {
+  if (cond) { pass++; return; }
+  fail++;
+  if (failed.length < 30) failed.push(name + (detail ? " — " + detail : ""));
+}
+const near = (a, b, e) => Math.abs(a - b) <= (e || 1e-6);
+
+// 토끼가 지나는 자리의 반폭(판정 폭의 절반)에 여유를 더한 값
+const CORRIDOR = RULES.laneWidth * 0.25 / 2 + 0.1;
+// 가장 높이 뜬 토끼의 머리 높이(트램펄린 꼭대기 3.63 + 몸 높이)
+const HEAD_MAX = 3.63 + RULES.bodyHeight;
+const HEX = /^#[0-9a-f]{6}$/i;
+
+// ───────── 맵 정의 ─────────
+ok("맵이 하나 이상 있다", Maps.list.length >= 1);
+ok("기본 맵을 찾을 수 있다", !!Maps.get(Maps.DEFAULT));
+ok("없는 맵은 null", Maps.get("없는-맵") === null);
+for (const map of Maps.list) {
+  const z = map.zones;
+  ok(map.id + ": 구역이 0에서 시작한다", z[0].from === 0);
+  ok(map.id + ": 구역이 코스 끝까지 덮는다", z[z.length - 1].to >= RULES.length);
+  ok(map.id + ": 구역이 빈틈없이 이어진다", z.every((x, i) => i === 0 || x.from === z[i - 1].to));
+  ok(map.id + ": 구역 경계가 규칙 구간 경계와 같다", Core.SECTIONS.every((sec, i) => z[i] && z[i].from === sec.from && z[i].to === sec.to));
+  ok(map.id + ": 구역 색이 올바른 색 값이다", z.every(x => HEX.test(x.sky) && HEX.test(x.curb) && x.road.length === 2 && x.road.every(c => HEX.test(c))));
+  ok(map.id + ": 구역의 두 바닥 색이 서로 다르다", z.every(x => x.road[0] !== x.road[1]));
+  ok(map.id + ": 배경 소품이 모두 등록돼 있다", z.every(x => x.scenery.every(r => typeof Track.PREFABS[r.prefab] === "function")) && typeof Track.PREFABS[map.finish.prefab] === "function");
+  // 톤(9단계). 알아보는 힘은 몸 색이 아니라 윤곽선(먹)에서 낸다. 그래서 기준이 둘이다(WCAG 대비비, 모든 구역의 길 색에 대해):
+  //   먹(윤곽선·무늬) 4.5:1 이상, 몸(넓은 면)·위험 표시·접지 그림자 2.2:1 이상.
+  // 몸은 검정·회색이 아니다(채도 40% 이상, HSL 밝기 40~66. 초록·청록·황토는 같은 밝기에서 눈에 더 밝아 40까지 내려간다).
+  // 이전 기준(채움색 하나로 3:1)은 흰 길 위에서 어두운 색만 남겨 오브젝트가 맵의 톤과 따로 놀게 했다.
+  {
+    const lum = hex => { const n = parseInt(hex.slice(1), 16); const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(n >> 16 & 255) + 0.7152 * f(n >> 8 & 255) + 0.0722 * f(n & 255); };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const hsl = hex => { const n = parseInt(hex.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255, hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2; return { l: l * 100, s: hi === lo ? 0 : (hi - lo) / (1 - Math.abs(2 * l - 1)) * 100 }; };
+    const tone = map.tone, P = Track.paint(tone);
+    const body = Object.keys(tone.body).map(k => ["body." + k, tone.body[k]]);
+    const colors = [];
+    const walk = (v, path) => { if (typeof v === "string") colors.push([path, v]); else if (Array.isArray(v)) v.forEach((x, i) => walk(x, path + "[" + i + "]")); else for (const k of Object.keys(v)) walk(v[k], path + "." + k); };
+    walk(P, "paint");
+    ok(map.id + ": 톤과 역할별 색이 모두 올바른 색 값이다", [tone.ink, tone.light, tone.shade, tone.warn].concat(body.map(x => x[1])).every(c => HEX.test(c)) && colors.length > 40 && colors.every(([, c]) => HEX.test(c)));
+    const roads = z.flatMap(x => x.road);
+    const worst = c => Math.min(...roads.map(r => ratio(c, r)));
+    const weak = body.concat([["warn", tone.warn], ["shade", tone.shade]]).map(([path, c]) => [path, c, worst(c)]).filter(x => x[2] < 2.2);
+    ok(map.id + ": 먹(윤곽선)이 모든 길 색과 대비 4.5:1 이상이다", worst(tone.ink) >= 4.5, tone.ink + " " + worst(tone.ink).toFixed(2));
+    ok(map.id + ": 몸·위험 표시·접지 그림자가 모든 길 색과 대비 2.2:1 이상이다", weak.length === 0, weak.map(x => x[0] + " " + x[1] + " " + x[2].toFixed(2)).join(", "));
+    const dull = body.map(([path, c]) => [path, c, hsl(c)]).filter(x => x[2].l < 40 || x[2].l > 66 || x[2].s < 40);
+    ok(map.id + ": 몸 색이 맵의 톤 안이다(밝기 40~66, 채도 40% 이상) 그리고 먹은 검정·회색이 아니다(채도 15% 이상)", dull.length === 0 && hsl(tone.ink).s >= 15, dull.map(x => x[0] + " " + x[1] + " L" + x[2].l.toFixed(0) + " S" + x[2].s.toFixed(0)).join(", "));
+    // 안개를 반영한 대비. 안개 깊이는 smoothstep 으로 계수가 되고(three r160), 추적 카메라 기준 플레이어 앞 d m 의 안개 깊이는 0.99·d + 6.65 m 다.
+    // 안개 색을 어느 색 공간에서 섞는지는 렌더러 설정에 달려 있어(선형/sRGB) 두 방식을 모두 계산하고 나쁜 쪽을 쓴다.
+    // 최고 속도로 달릴 때 2.5초 앞은 윤곽선이 가늘어 잘 안 보이는 거리다. 거기서도 몸이 길과 2:1, 먹이 4:1 이상이어야 한다.
+    {
+      const toLin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+      const toSrgb = c => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+      const rgb = hex => { const n = parseInt(hex.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => v / 255); }; // sRGB 0~1
+      const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+      const luma = v => { const l = v.map(x => toLin(x * 255)); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; }; // v 는 sRGB 0~1
+      const ratioOf = (u, w) => { const x = luma(u), y = luma(w); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const fogged = (c1, c2, sky, d) => {
+        const k = smooth(map.fog.near, map.fog.far, 0.99 * d + 6.65), f = rgb(sky);
+        const inSrgb = v => v.map((x, i) => x + (f[i] - x) * k);                                   // sRGB 값끼리 섞는다
+        const inLinear = v => v.map((x, i) => toSrgb(toLin(x * 255) + (toLin(f[i] * 255) - toLin(x * 255)) * k)); // 선형 값끼리 섞고 sRGB 로 되돌린다
+        return Math.min(ratioOf(inSrgb(rgb(c1)), inSrgb(rgb(c2))), ratioOf(inLinear(rgb(c1)), inLinear(rgb(c2))));
+      };
+      const lead = RULES.maxSpeed * 2.5;
+      const weakFog = [];
+      for (const zone of z) {
+        for (const [path, c, need] of body.map(x => x.concat(2)).concat([["ink", tone.ink, 4]])) {
+          const worstFog = Math.min(...zone.road.map(r => fogged(c, r, zone.sky, lead)));
+          if (worstFog < need) weakFog.push(path + " " + c + " " + worstFog.toFixed(2));
+        }
+      }
+      ok(map.id + ": 안개를 반영해도(선형·sRGB 중 나쁜 쪽) 최고 속도 2.5초 앞(" + lead + "m)에서 몸이 길과 2:1, 먹이 4:1 이상이다", weakFog.length === 0, weakFog.slice(0, 4).join(", "));
+    }
+    // 넘는 방법이 다른 울타리(아무 점프)와 창틀 아래 턱(짧은 점프만)은 색 계열이 달라야 한다.
+    ok(map.id + ": 울타리와 창틀의 색이 서로 다르다", P.hurdle.wafer.concat(P.hurdle.cream).every(c => ![P.window.sill, P.window.ledge].concat(P.window.bar).includes(c)));
+  }
+  ok(map.id + ": 안개 끝이 그릴 거리 안이다", map.fog.near < map.fog.far && map.fog.far <= 100);
+}
+
+// ───────── 솟는 사탕 말뚝의 시각 ─────────
+{
+  const { period, block } = SHAPES.spinner;
+  let always = true, hiddenWhileBlocked = false, downSome = 0, monotone = true;
+  for (const phase of [0, 1, 17, 48, period - 1]) {
+    for (let t = 0; t < period * 3; t++) {
+      const blocking = (t + phase) % period < block;      // core/dash.js 의 판정식과 같다
+      const up = Track.spinnerRaise(t, phase);
+      if (blocking && up !== 1) always = false;
+      if (blocking && up < 1) hiddenWhileBlocked = true;
+      if (up === 0) downSome++;
+      if (up < 0 || up > 1) monotone = false;
+    }
+  }
+  ok("말뚝: 규칙이 막는 동안에는 끝까지 올라와 있다", always && !hiddenWhileBlocked);
+  ok("말뚝: 올라온 정도가 0~1 사이다", monotone);
+  ok("말뚝: 완전히 내려가 있는 시간이 있다", downSome > 0);
+  const freeTicks = period - block;
+  ok("말뚝: 완전히 내려간 시간이 0.4초 이상이다", (freeTicks - 2 * Track.SPIN_MOVE) / RULES.hz >= 0.4, String(freeTicks - 2 * Track.SPIN_MOVE));
+  ok("말뚝: 음수 틱에서도 값이 나온다", Track.spinnerRaise(-5, 3) >= 0);
+}
+
+// ───────── 하늘색 ─────────
+{
+  const map = Maps.get(Maps.DEFAULT);
+  const out = [0, 0, 0];
+  let smooth = true, prev = null, inRange = true;
+  for (let s = -10; s <= RULES.length + 40; s += 0.5) {
+    const c = Track.skyAt(map, s, out).slice();
+    if (c.some(v => !(v >= 0 && v <= 1))) inRange = false;
+    if (prev && c.some((v, i) => Math.abs(v - prev[i]) > 0.02)) smooth = false;
+    prev = c;
+  }
+  ok("하늘색: 값이 0~1 사이다", inRange);
+  ok("하늘색: 구역 경계에서 튀지 않는다", smooth);
+  ok("하늘색: 같은 배열을 돌려준다", Track.skyAt(map, 5, out) === out);
+}
+
+// ───────── 조각 목록 (시드별) ─────────
+const map = Maps.get(Maps.DEFAULT);
+let maxParts = 0, maxChunk = 0, sumParts = 0, typesSeen = new Set();
+for (let seed = first; seed < first + seeds; seed++) {
+  const course = Core.generateCourse(seed, map.course);
+  const plan = Track.layout(course, map);
+  const tag = "시드 " + seed + ": ";
+  maxParts = Math.max(maxParts, plan.parts.length);
+  sumParts += plan.parts.length;
+
+  // 값이 모두 올바른 수와 색인가
+  ok(tag + "조각 값이 모두 유한하고 크기가 양수다", plan.parts.every(p => [p.s, p.x, p.y, p.w, p.h, p.l].every(Number.isFinite) && p.w > 0 && p.h > 0 && p.l > 0));
+  ok(tag + "조각 색이 모두 올바르다", plan.parts.every(p => HEX.test(p.c)));
+  ok(tag + "조각 도형이 여섯 가지 중 하나다", plan.parts.every(p => ["box", "ball", "cyl", "cone", "dome", "arc"].includes(p.k)));
+
+  // 길: 레인마다 구덩이를 뺀 전 구간을 빈틈·겹침 없이 덮는다
+  const pits = course.obstacles.filter(o => o.type === "pit");
+  let floorOk = true, floorDetail = "";
+  for (let lane = 0; lane < RULES.lanes && floorOk; lane++) {
+    const tiles = plan.parts.filter(p => p.g === "floor" && p.lane === lane).map(p => [p.s - p.l / 2, p.s + p.l / 2, p]).sort((a, b) => a[0] - b[0]);
+    let cursor = plan.start;
+    let pi = 0;
+    const lanePits = pits.slice().sort((a, b) => a.s - b.s);
+    for (const [a, b, p] of tiles) {
+      if (pi < lanePits.length && near(cursor, lanePits[pi].s)) { cursor = lanePits[pi].end; pi++; }
+      if (!near(a, cursor)) { floorOk = false; floorDetail = "레인 " + lane + " 빈틈 또는 겹침 " + cursor + "→" + a; break; }
+      if (!near(p.y + p.h / 2, 0) || !near(p.x, Track.laneX(lane)) || !near(p.w, RULES.laneWidth)) { floorOk = false; floorDetail = "타일 위치"; break; }
+      cursor = b;
+    }
+    if (floorOk && (pi !== lanePits.length || !near(cursor, plan.end))) { floorOk = false; floorDetail = "끝 " + cursor + " 구덩이 " + pi + "/" + lanePits.length; }
+  }
+  ok(tag + "길이 구덩이를 뺀 전 구간을 정확히 덮는다", floorOk, floorDetail);
+  ok(tag + "구덩이 위에는 길 타일이 없다", plan.parts.filter(p => p.g === "floor").every(p => pits.every(o => p.s + p.l / 2 <= o.s + 1e-6 || p.s - p.l / 2 >= o.end - 1e-6)));
+  ok(tag + "구덩이마다 앞뒤 테두리가 있다", pits.every(o => plan.parts.filter(p => p.g === "mark" && p.o === o.id).length === 2));
+
+  // 장애물: 레인마다 보이는 부피 = 판정 부피
+  let solidOk = true, solidDetail = "";
+  for (const o of course.obstacles) {
+    typesSeen.add(o.type);
+    if (o.type === "pit") continue;
+    for (let lane = 0; lane < RULES.lanes; lane++) {
+      const x = Track.laneX(lane);
+      if (o.type === "spinner") {
+        const sp = plan.spinners.filter(q => q.o === o.id && q.lane === lane);
+        if (sp.length !== 1 || !near(sp[0].s0, o.s) || !near(sp[0].s1, o.end) || !near(sp[0].h0, o.h0) || !near(sp[0].h1, o.h1) || sp[0].phase !== o.phase || !near(sp[0].x, x)) { solidOk = false; solidDetail = "말뚝 " + o.id; }
+        continue;
+      }
+      if (o.type === "ring") {
+        // 고리: 살 두 개의 높이가 판정과 같고, 토끼가 지나는 자리를 다 덮고, 레인을 벗어나지 않는다
+        const g = plan.rings.filter(q => q.o === o.id && q.lane === lane);
+        if (g.length !== 1 || !near(g[0].s0, o.s) || !near(g[0].s1, o.end) || !near(g[0].h0, o.h0) || !near(g[0].h1, o.h1) || !near(g[0].u0, o.u0) || !near(g[0].u1, o.u1)
+          || !near(g[0].x, x) || g[0].w / 2 < CORRIDOR || g[0].w / 2 + 0.08 > RULES.laneWidth / 2 || g[0].w / 2 < CORRIDOR + 0.05) { solidOk = false; solidDetail = "고리 " + o.id; }
+        continue;
+      }
+      const group = o.type === "tramp" ? "pad" : "solid";
+      if (o.u1 !== undefined) {
+        // 창틀의 위 가로대: 보이는 부피 = 판정 부피(u0~u1)
+        const up = plan.parts.filter(p => p.g === "solid" && p.o === o.id && p.lane === lane && p.upper);
+        const uy0 = Math.min(...up.map(p => p.y - p.h / 2)), uy1 = Math.max(...up.map(p => p.y + p.h / 2));
+        const ux0 = Math.min(...up.map(p => p.x - p.w / 2)), ux1 = Math.max(...up.map(p => p.x + p.w / 2));
+        if (!up.length || !near(uy0, o.u0) || !near(uy1, o.u1) || ux0 > x - CORRIDOR || ux1 < x + CORRIDOR
+          || up.some(p => !near(p.s - p.l / 2, o.s) || !near(p.s + p.l / 2, o.end))) { solidOk = false; solidDetail = "창틀 가로대 " + o.id; }
+      }
+      const list = plan.parts.filter(p => p.g === group && p.o === o.id && p.lane === lane && !p.upper);
+      if (!list.length) { solidOk = false; solidDetail = o.type + " " + o.id + " 레인 " + lane + " 없음"; continue; }
+      const s0 = Math.min(...list.map(p => p.s - p.l / 2)), s1 = Math.max(...list.map(p => p.s + p.l / 2));
+      const y0 = Math.min(...list.map(p => p.y - p.h / 2)), y1 = Math.max(...list.map(p => p.y + p.h / 2));
+      const x0 = Math.min(...list.map(p => p.x - p.w / 2)), x1 = Math.max(...list.map(p => p.x + p.w / 2));
+      if (!near(s0, o.s) || !near(s1, o.end)) { solidOk = false; solidDetail = o.type + " 앞뒤 길이 " + s0 + "~" + s1; }
+      if (o.type === "tramp") {
+        if (!near(y0, 0) || y1 > 0.2) { solidOk = false; solidDetail = "트램펄린 높이 " + y1; }
+      } else {
+        if (!near(y0, o.h0) || !near(y1, o.h1)) { solidOk = false; solidDetail = o.type + " 높이 " + y0 + "~" + y1; }
+        // 층 사이에 빈틈이 없는지: 부피 합 = 테두리 상자 부피(같은 폭·길이의 층을 쌓거나 같은 높이의 줄무늬를 나란히 둔 경우)
+        const sum = list.reduce((a, p) => a + p.w * p.h * p.l, 0);
+        if (!near(sum, (x1 - x0) * (y1 - y0) * (s1 - s0), 1e-6)) { solidOk = false; solidDetail = o.type + " 부피 합"; }
+      }
+      // 레인 안에 있고, 토끼가 지나는 자리를 모두 막는다
+      if (x0 < x - RULES.laneWidth / 2 - 1e-6 || x1 > x + RULES.laneWidth / 2 + 1e-6 || x0 > x - CORRIDOR || x1 < x + CORRIDOR) { solidOk = false; solidDetail = o.type + " 폭 " + x0 + "~" + x1; }
+    }
+  }
+  ok(tag + "장애물의 보이는 부피가 판정 부피와 같다", solidOk, solidDetail);
+  ok(tag + "말뚝 수가 회전 막대 × 레인 수다", plan.spinners.length === course.obstacles.filter(o => o.type === "spinner").length * RULES.lanes);
+
+  // 꾸밈·배경이 토끼가 지나는 자리를 가리지 않는다.
+  // 장애물에 붙은 장식(trim)과 윤곽선(rim)은 토끼 자리 안에 있어도 되지만, 막는 부피보다 5cm 넘게 나가면 안 된다(판정보다 크게 보이면 안 된다).
+  // 바닥 높이(2cm 이하)의 것과 머리 위의 것은 어디에 있어도 된다.
+  const byId = new Map(course.obstacles.map(o => [o.id, o]));
+  const blocks = o => !o || o.type === "pit" ? [] : o.type === "tramp" ? [[0, 0.2]] : o.u1 !== undefined ? [[o.h0, o.h1], [o.u0, o.u1]] : [[o.h0, o.h1]];
+  let clearOk = true, clearDetail = "";
+  for (const p of plan.parts) {
+    if (p.g === "floor" || p.g === "solid" || p.g === "pad") continue;
+    const y0 = p.y - p.h / 2, y1 = p.y + p.h / 2;
+    const x0 = p.x - p.w / 2, x1 = p.x + p.w / 2;
+    if (p.g === "scenery") {
+      // 배경은 길 밖(가장자리 턱 바깥)에만 놓인다. 결승선 뒤의 소품은 길이 끝난 뒤에 있으면 된다
+      const outside = x0 >= plan.half + 0.3 - 1e-6 || x1 <= -plan.half - 0.3 + 1e-6;
+      const behind = p.s - p.l / 2 >= plan.end;
+      const under = y1 <= -0.1;      // 길 밑에 붙은 구름 솜
+      if (!outside && !behind && !under) { clearOk = false; clearDetail = "배경이 길 안에 있음 s=" + p.s.toFixed(1) + " x=" + p.x.toFixed(2); }
+      continue;
+    }
+    if (p.g === "curb") { if (Math.abs(p.x) - p.w / 2 < plan.half - 1e-6) { clearOk = false; clearDetail = "턱이 길 안"; } continue; }
+    if (p.g === "mark") { if (y1 > 0.02 || y0 < -1e-9) { clearOk = false; clearDetail = "바닥 표시 높이 " + y1; } continue; }
+    if ((p.g === "trim" || p.g === "rim") && y1 <= 0.02) continue;
+    // 장식·윤곽선은 그 장애물의 막는 부피에서 5cm 안, 그 밖의 꾸밈(deco, gate)은 토끼 자리 밖이거나 머리 위여야 한다
+    const o = byId.get(p.o);
+    const hug = (p.g === "trim" || p.g === "rim") && o && p.s - p.l / 2 >= o.s - 0.05 - 1e-6 && p.s + p.l / 2 <= o.end + 0.05 + 1e-6
+      && blocks(o).some(([a, b]) => y0 >= a - 0.05 - 1e-6 && y1 <= b + 0.05 + 1e-6);
+    if (hug) continue;
+    for (let lane = 0; lane < RULES.lanes; lane++) {
+      const x = Track.laneX(lane);
+      const overlaps = x0 < x + CORRIDOR && x1 > x - CORRIDOR;
+      if (overlaps && y0 < HEAD_MAX + 0.3) { clearOk = false; clearDetail = p.g + " 가 레인 " + lane + " 을 가림 y0=" + y0; }
+    }
+  }
+  ok(tag + "꾸밈과 배경이 토끼가 지나는 자리를 가리지 않는다", clearOk, clearDetail);
+
+  // 풍선 줄
+  ok(tag + "풍선이 줄마다 레인 수만큼 레인 한가운데에 있다", plan.balloons.length === course.itemRows.length * RULES.lanes
+    && plan.balloons.every(b => near(b.x, Track.laneX(b.lane)) && b.s === course.itemRows[b.row]));
+
+  // 문
+  const gateS = new Set(plan.parts.filter(p => p.g === "gate").map(p => p.s));
+  ok(tag + "출발선과 결승선에 문이 있다", gateS.has(0) && gateS.has(course.length) && gateS.size === 2);
+
+  // 그리기 부담
+  const perChunk = new Map();
+  for (const p of plan.parts) {
+    const i = Math.floor((p.s - plan.start) / plan.chunk);
+    perChunk.set(i, (perChunk.get(i) || 0) + 1);
+  }
+  maxChunk = Math.max(maxChunk, ...perChunk.values());
+  // 9단계에서 윤곽선·장식·접지 그림자 조각이 더해져 한도를 6,000 → 7,000 으로 올렸다(실측 최대 6,299). 조각은 묶음으로 그려서 그리기 호출은 조각 수가 아니라 도형 종류 수에 달려 있다
+  ok(tag + "조각 수가 7,000개 이하다", plan.parts.length <= 7000, String(plan.parts.length));
+
+  // 같은 시드면 같은 결과
+  if (seed < first + 5) {
+    const again = Track.layout(Core.generateCourse(seed, map.course), map);
+    ok(tag + "같은 시드로 다시 만들면 같다", JSON.stringify(again) === JSON.stringify(plan));
+  }
+
+  // 실제로 만들어 그려 본다(화면 없이). 조각 목록이 맞아도 build·update·dispose 에서 터지면 화면이 안 나온다.
+  if (seed < first + 20) {
+    let error = null, bad = 0, meshes = 0, sameCount = false, placed = null;
+    try {
+      const built = Track.build(THREE, plan, map);
+      // 만든 직후, 계획의 모든 부품이 같은 월드 위치·크기의 인스턴스로 있고, 계획 밖의 인스턴스는 없는가.
+      // 라운드 14 T4: plan 과 course 만 비교하면 build 가 부품을 통째로 옮겨도 모른다. 라운드 15 T6: 인스턴스 행렬은 부모(group) 변환을 뺀 로컬 값이라 group.position 을 옮겨도 그대로였다.
+      // 그래서 group 의 월드 행렬을 갱신하고 (group 월드 행렬 × 인스턴스 행렬) 에서 위치(x, y, z)와 열 길이(= 크기)를 읽어 (x, y, -s, w, h, l) 과 맞춘다. 행렬은 32비트라 1e-3 안이면 같은 것으로 본다.
+      // 움직이는 것(말뚝·풍선, DynamicDrawUsage)은 빼고, 남은 인스턴스(계획 밖)도 센다. 같은 값이 여러 개일 수 있어 한 번 맞춘 인스턴스는 다시 쓰지 않는다. z(앞뒤)를 0.1m 칸으로 나눠 이웃 칸까지 찾는다.
+      {
+        built.group.updateMatrixWorld(true);
+        const cells = new Map(), world = new THREE.Matrix4(), instance = new THREE.Matrix4();
+        let staticCount = 0;
+        built.group.traverse(m => {
+          if (!m.isInstancedMesh || m.instanceMatrix.usage === THREE.DynamicDrawUsage) return;
+          for (let i = 0; i < m.count; i++) {
+            m.getMatrixAt(i, instance);
+            world.multiplyMatrices(m.matrixWorld, instance);
+            const a = world.elements, len = c => Math.hypot(a[c * 4], a[c * 4 + 1], a[c * 4 + 2]);
+            const v = [a[12], a[13], a[14], len(0), len(1), len(2)], cell = Math.round(v[2] * 10);
+            if (!cells.has(cell)) cells.set(cell, []);
+            cells.get(cell).push(v); staticCount++;
+          }
+        });
+        let missing = 0, first = null;
+        for (const q of plan.parts) {
+          const want = [q.x, q.y, -q.s, q.w, q.h, q.l], cell = Math.round(want[2] * 10);
+          let hit = false;
+          for (const c of [cell, cell - 1, cell + 1]) {
+            const list = cells.get(c);
+            if (!list) continue;
+            const at = list.findIndex(v => v.every((x, j) => Math.abs(x - want[j]) <= 1e-3));
+            if (at >= 0) { list.splice(at, 1); hit = true; break; }
+          }
+          if (!hit) { missing++; first = first || { part: q.k + "@" + q.s, want: want.map(v => Math.round(v * 1e4) / 1e4) }; }
+        }
+        let extra = 0;
+        for (const list of cells.values()) extra += list.length;
+        placed = { missing, extra, parts: plan.parts.length, staticInstances: staticCount, first };
+      }
+      const lanes = RULES.lanes;
+      const ringId = (plan.rings[0] || {}).o;
+      for (let s = plan.start; s <= plan.end; s += 13) {
+        built.update({ s, tick: Math.round(s * 7), time: s / 9, rows: new Array(lanes).fill(Math.floor(s / 60)), broke: new Array(lanes).fill(ringId === undefined ? [] : [ringId]) });
+      }
+      built.update({ s: 0, tick: 0, time: 0, rows: null, broke: null });
+      // 시야 가림 반투명(라운드 36): 켜고 7m 간격으로 훑어 오류 없이 돌고, 쓰는 반투명 조각이 풀 크기를 넘지 않는지 센다
+      {
+        let most = 0;
+        for (let s = plan.start; s <= plan.end; s += 7) {
+          built.update({ s, tick: Math.round(s * 7), time: s / 9, ghost: true, rows: null, broke: null });
+          built.group.traverse(m => {
+            if (!m.isInstancedMesh || !m.material.transparent || m.material.opacity !== 0.25) return;
+            let n = 0;
+            for (let i = 0; i < m.count; i++) if (m.instanceMatrix.array[i * 16] !== 0) n++;
+            most = Math.max(most, n);
+          });
+        }
+        built.update({ s: 0, tick: 0, time: 0, ghost: false, rows: null, broke: null });
+        ghostUse.push(most);
+      }
+      // 벽: 부딪힌 레인의 벽돌만 사라지고, 다시 시작하면(broke 없음) 되살아난다.
+      const wallId = (course.obstacles.find(o => o.type === "wall") || {}).id;
+      if (wallId !== undefined) {
+        const zeros = () => { let n = 0; built.group.traverse(m => { if (!m.isInstancedMesh) return; const a = m.instanceMatrix.array; for (let i = 0; i < m.count; i++) if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) n++; }); return n; };
+        const before = zeros();
+        const broke = new Array(lanes).fill(null).map((_, lane) => lane === 2 ? [wallId] : []);
+        built.update({ s: 0, tick: 0, time: 0, rows: null, broke });
+        const hiddenNow = zeros() - before;
+        built.update({ s: 0, tick: 0, time: 0, rows: null, broke: null });
+        const pieces = plan.parts.filter(p => p.brk && p.o === wallId && p.lane === 2);      // 벽돌 10개와 거기 딸린 윤곽선·장식·그림자
+        wallChecks.push(pieces.filter(p => p.g === "solid").length === 10 && hiddenNow === pieces.length && zeros() === before && built.stats.walls === course.obstacles.filter(o => o.type === "wall").length * lanes);
+      }
+      built.group.traverse(m => {
+        if (!m.isMesh) return;
+        meshes++;
+        const list = [m.matrixWorld.elements];
+        if (m.instanceMatrix) list.push(m.instanceMatrix.array);
+        for (const a of list) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) { bad++; break; }
+      });
+      sameCount = placed !== null && placed.staticInstances === plan.parts.length;   // 만들어진 인스턴스를 직접 센다(built.stats.parts 는 plan.parts.length 를 그대로 옮긴 값이라 항상 같다)
+      built.dispose();
+    } catch (e) { error = e; }
+    ok(tag + "트랙을 만들고 움직이고 치우는 동안 오류가 없다", !error, error && error.message);
+    ok(tag + "그릴 것이 있고 좌표가 모두 유한하다", !error && meshes > 0 && bad === 0, meshes + "개 중 " + bad);
+    ok(tag + "만든 조각 수가 계획과 같다", sameCount);
+    ok(tag + "만든 부품의 월드 위치·크기가 계획과 같고 계획 밖의 부품이 없다", !error && placed !== null && placed.missing === 0 && placed.extra === 0, JSON.stringify(placed));
+  }
+}
+// 차선 x 좌표: 트랙은 Track.laneX, 코어는 자기 식으로 따로 계산한다(라운드 15 T2·T4·T6·T7: 둘을 비교하는 검사가 없어 laneX 에 +0.4 를 넣어도 초록이었다).
+{
+  const race = Core.createRace({ seed: 1, players: [1, 2, 3, 4, 5, 6, 7, 8].map(i => ({ id: "p" + i })), course: Core.generateCourse(1), hazards: false });
+  const players = race.snapshot().players;
+  const worst = Math.max(...players.map(p => Math.abs(p.x - Track.laneX(p.lane))));
+  ok("코어의 차선 x 좌표가 Track.laneX 와 같다(차선 " + players.length + "개)", players.length === RULES.lanes && worst < 1e-9, { worst, players: players.length });
+}
+// 경기 중 방해물: 막는 것은 판정 부피 그대로 그리고, 예고 동안에는 바닥 표시만 있다(보이지 않는 것에 걸리거나, 아직 없는 것이 막아 보이지 않게).
+{
+  const W = RULES.laneWidth, time = { warnFrom: 10, warnUntil: 11, activeUntil: 17 }, all = Array.from({ length: RULES.lanes }, (_, i) => i);
+  const hz = [
+    { type: "meteor", lanes: [2], s: 100, length: 1.6 },
+    { type: "drop", shape: "hurdle", lanes: [3], s: 120, length: SHAPES.hurdle.len, h0: SHAPES.hurdle.h0, h1: SHAPES.hurdle.h1 },
+    { type: "drop", shape: "arch", lanes: [4], s: 140, length: SHAPES.arch.len, h0: SHAPES.arch.h0, h1: SHAPES.arch.h1 },
+    { type: "ram", lanes: all, s: 160, length: 0.8, h0: 0, h1: 0.9 },
+    { type: "banana", lanes: [1], s: 170, length: RULES.bananaLength, h0: 0, h1: RULES.bananaHeight },
+    { type: "gust", band: true, lanes: [4, 5, 6], s: 180, length: 14 }
+  ].map((h, id) => Object.assign({ id }, time, h));
+  // 부피를 볼 때는 불량 토끼(돌진 띠 위에 얹히는 비행접시)와 상태이상 표시를 빼고 방해물만 본다
+  const at = (t, extras) => Track.hazardParts(Object.assign({ at: t, hazards: hz }, extras ? { boss: { s: 150, lane: 1, mode: "hover" }, runners: [{ x: 0, y: 0, s: 90, drunk: true, tired: true, slip: true, stun: true, confuse: true, shield: true, candy: true, balloon: true, rocket: true }],
+    shots: ["coconut", "top", "battery", "floss"].map((kind, i) => ({ kind, k: 0.5, from: { x: 0, y: 0, s: 80 }, to: { x: 1.6 * i, y: 0.4, s: 95 } })),
+    bombs: [{ boomed: false, left: 2.4, age: -2.4, at: { x: 0, y: 0, s: 90 }, s: null, x: null }, { boomed: false, left: 0.4, age: -0.4, at: { x: -5.6, y: 0.5, s: 60 }, s: null, x: null }, { boomed: true, left: -0.2, age: 0.2, at: null, s: 70, x: 5.6 }] } : null), map);
+  // 한 방해물의 자리(레인 폭 안쪽, 앞뒤 구간)에 든 불투명 조각(상자와 반구 — 반구도 테두리 상자가 판정 범위를 채워야 한다)
+  const inside = (parts, h) => parts.filter(p => !p.veil && !p.rim && (p.k === "box" || p.k === "dome") && p.s + p.l / 2 > h.s + 1e-6 && p.s - p.l / 2 < h.s + h.length - 1e-6 && h.lanes.some(l => Math.abs(p.x - Track.laneX(l)) < W / 2 - 0.1));
+  const live = at(12), warn = at(10.5);
+  ok("방해물 조각의 좌표가 유한하고 크기가 0 보다 크다(예고 전·예고 중·작용 중)", [at(10, true), at(10.5, true), at(12, true)].every(list => list.length > 0 && list.every(p => ["x", "y", "s"].every(f => Number.isFinite(p[f])) && ["w", "h", "l"].every(f => p[f] > 0) && HEX.test(p.c))));
+  ok("예고 동안에는 몸 높이(0.05~" + RULES.bodyHeight + "m)에 막는 조각이 없다", hz.every(h => inside(warn, h).every(p => p.y + p.h / 2 <= 0.05 || p.y - p.h / 2 >= RULES.bodyHeight)));
+  ok("유성 구덩이는 그 레인의 판정 구간 그대로 바닥에 그린다", live.some(p => near(p.s, 100.8) && near(p.l, 1.6) && near(p.w, W) && near(p.x, Track.laneX(2)) && p.y < 0.05));
+  for (const h of hz.slice(1, 5)) {
+    const solid = inside(live, h).filter(p => p.y + p.h / 2 > 0.05);
+    ok("작용 중인 " + (h.shape || h.type) + " 은 판정 높이(" + h.h0 + "~" + h.h1 + ")와 구간을 그대로 채운다", solid.length > 0 && near(Math.min(...solid.map(p => p.y - p.h / 2)), h.h0) && near(Math.max(...solid.map(p => p.y + p.h / 2)), h.h1) && solid.every(p => near(p.s - p.l / 2, h.s) && near(p.l, h.length)));
+  }
+  ok("띠는 걸리는 레인과 구간 전체를 장막 하나로 덮는다", live.filter(p => p.veil && Math.abs(p.s - 187) < 8).length === 1 && live.some(p => p.veil && near(p.w, 3 * W) && near(p.l, 14) && near(p.s, 187) && near(p.x, Track.laneX(5))));
+}
+ok("반투명: 켜고 훑어도 풀(256)을 넘지 않고, 실제로 쓰이는 코스가 있다", ghostUse.length > 0 && ghostUse.every(n => n <= 256) && ghostUse.some(n => n > 0), "최대 " + Math.max(0, ...ghostUse));
+ok("벽: 부딪힌 레인의 벽돌 10개와 거기 딸린 조각만 사라지고 다시 시작하면 되살아난다", wallChecks.length > 0 && wallChecks.every(Boolean), wallChecks.filter(Boolean).length + "/" + wallChecks.length);
+ok("모든 장애물 종류가 한 번 이상 나왔다", ["hurdle", "window", "ring", "wall", "arch", "pit", "tramp", "spinner"].every(t => typesSeen.has(t)), [...typesSeen].join(","));
+ok("모르는 소품 이름은 오류를 낸다", (() => {
+  const bad = JSON.parse(JSON.stringify(map));
+  bad.zones[0].scenery.push({ prefab: "없는소품", every: 10, off: [1, 2], side: "both" });
+  try { Track.layout(Core.generateCourse(1), bad); return false; } catch (e) { return /모르는 배경 소품/.test(e.message); }
+})());
+ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.generateCourse(1), { zones: [] }); return false; } catch (e) { return true; } })());
+
+console.log("시드 " + seeds + "개 (" + first + "~" + (first + seeds - 1) + ")");
+console.log("조각 수: 평균 " + Math.round(sumParts / seeds) + ", 최대 " + maxParts + " / 40m 묶음 하나의 최대 " + maxChunk);
+console.log("통과 " + pass + "건, 실패 " + fail + "건");
+for (const f of failed) console.log("  실패: " + f);
+process.exit(fail ? 1 : 0);

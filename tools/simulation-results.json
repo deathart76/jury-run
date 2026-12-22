@@ -1,0 +1,183 @@
+{
+  "games": 1000,
+  "seeds": [
+    1,
+    1000
+  ],
+  "invalidCourses": 0,
+  "regeneratedCourses": 8,
+  "undecided": 0,
+  "byGoal": 1000,
+  "byTimeout": 0,
+  "duration": {
+    "min": 48.72,
+    "p5": 50.49,
+    "median": 52.21,
+    "p95": 54.07,
+    "max": 56.01
+  },
+  "withinBandPct": 98.3,
+  "underBand": 17,
+  "overBand": 0,
+  "winPctByGrade": [
+    19,
+    15.4,
+    14.3,
+    13,
+    12.7,
+    8.9,
+    8.3,
+    8.4
+  ],
+  "leaderBefore13DiffersPct": 85.8,
+  "leaderAtHalfDiffersPct": 89.1,
+  "tripsPerRunner": 4.28,
+  "stumblesPerRaceByGrade": [
+    1.01,
+    1.23,
+    1.66,
+    2.5,
+    3.43,
+    4.39,
+    5.6,
+    6.51
+  ],
+  "fallsPerRaceByGrade": [
+    0.74,
+    0.79,
+    0.9,
+    0.87,
+    0.92,
+    1.07,
+    1.21,
+    1.42
+  ],
+  "clearsPerRaceByGrade": [
+    44.6,
+    44.1,
+    43,
+    41.8,
+    40.1,
+    38.3,
+    36.5,
+    34.7
+  ],
+  "meanPlaceByGrade": [
+    3.63,
+    3.78,
+    4,
+    4.28,
+    4.45,
+    4.91,
+    5.31,
+    5.66
+  ],
+  "podiumPctByGrade": [
+    52.3,
+    48.8,
+    47.2,
+    39.5,
+    37.4,
+    29.5,
+    24.4,
+    20.9
+  ],
+  "adjacentPlaceZ": [
+    1.6,
+    2.2,
+    2.7,
+    1.6,
+    4.3,
+    3.7,
+    3.2
+  ],
+  "separatedPairs": 5,
+  "meanFinishByGrade": [
+    52.76,
+    52.79,
+    52.85,
+    52.93,
+    53.01,
+    53.13,
+    53.27,
+    53.4
+  ],
+  "spread": {
+    "median": 1.71,
+    "p95": 3.11,
+    "measured": 1000
+  },
+  "climaxPct": 100,
+  "itemsUsedPerRace": {
+    "balloon": 6.49,
+    "rocket": 7.54,
+    "shield": 9.36,
+    "dice": 1.61,
+    "banana": 7.75,
+    "top": 6.39,
+    "floss": 5.7,
+    "coconut": 6.1,
+    "candy": 13.12,
+    "bomb": 2.24,
+    "battery": 4.48
+  },
+  "hazardsPerRace": {
+    "banana": 7.75,
+    "mist": 2.83,
+    "gust": 4.51,
+    "sun": 2.85,
+    "meteor": 0.9,
+    "drop": 0.65,
+    "ram": 0.14
+  },
+  "statusesPerRace": {
+    "confuse": 4.41,
+    "stun": 21.35,
+    "drunk": 6.37,
+    "tired": 6.42,
+    "slip": 0.46,
+    "slow": 0.27
+  },
+  "tripsByPlace": [
+    3.11,
+    2.91,
+    3.22,
+    3.68,
+    4.15,
+    4.66,
+    5.56,
+    6.95
+  ],
+  "statusHitsByPlace": [
+    4.75,
+    4.94,
+    5.01,
+    5.02,
+    5.01,
+    5.07,
+    4.9,
+    4.59
+  ],
+  "winnerInCleanerHalfPct": 75,
+  "afk": null,
+  "rocketRankGain": {
+    "uses": 7539,
+    "mean": 3.43
+  },
+  "repeatMismatch": 0,
+  "criteria": {
+    "검사 실패 코스 0": true,
+    "승자 미결정 0": true,
+    "50~60초 판 90% 이상": true,
+    "제한 시간 종료 1% 이하": true,
+    "최하위 단계 승률 8% 이상": true,
+    "최상위 단계 승률 15~26%(18~26% 는 지향)": true,
+    "종료 13초 전 선두의 우승이 25% 이하(무작위의 두 배 이하)": true,
+    "토끼당 넘어짐·추락 평균 3~9회": true,
+    "실력이 낮을수록 많이 넘어진다": true,
+    "실력 단계 순서대로 평균 도착 순위가 나빠진다": true,
+    "이웃 단계의 평균 순위 차이가 모두 표준오차의 0.5배 이상": true,
+    "1위와 8위 도착 간격 중앙값 8초 이내": true,
+    "같은 시드 두 번 실행 일치": true
+  }
+}

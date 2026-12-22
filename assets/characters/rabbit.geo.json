@@ -1,0 +1,265 @@
+{
+  "format_version": "1.12.0",
+  "minecraft:geometry": [
+    {
+      "description": {
+        "identifier": "geometry.juryrun.rabbit",
+        "texture_width": 64,
+        "texture_height": 64
+      },
+      "bones": [
+        {
+          "name": "root",
+          "pivot": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "body",
+          "parent": "root",
+          "pivot": [
+            0,
+            6,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -4,
+                5,
+                -3
+              ],
+              "size": [
+                8,
+                8,
+                6
+              ],
+              "uv": [
+                0,
+                16
+              ]
+            }
+          ]
+        },
+        {
+          "name": "tail",
+          "parent": "body",
+          "pivot": [
+            0,
+            7.5,
+            3
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -1.5,
+                6,
+                3
+              ],
+              "size": [
+                3,
+                3,
+                2
+              ],
+              "uv": [
+                28,
+                16
+              ]
+            }
+          ]
+        },
+        {
+          "name": "head",
+          "parent": "body",
+          "pivot": [
+            0,
+            13,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -4,
+                13,
+                -4
+              ],
+              "size": [
+                8,
+                7,
+                7
+              ],
+              "uv": [
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "leftEar",
+          "parent": "head",
+          "pivot": [
+            2.5,
+            20,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                1.5,
+                20,
+                -0.5
+              ],
+              "size": [
+                2,
+                7,
+                1
+              ],
+              "uv": [
+                32,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "rightEar",
+          "parent": "head",
+          "pivot": [
+            -2.5,
+            20,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -3.5,
+                20,
+                -0.5
+              ],
+              "size": [
+                2,
+                7,
+                1
+              ],
+              "uv": [
+                40,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "leftArm",
+          "parent": "body",
+          "pivot": [
+            5,
+            11.5,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                4,
+                6,
+                -1
+              ],
+              "size": [
+                2,
+                6,
+                2
+              ],
+              "uv": [
+                48,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "rightArm",
+          "parent": "body",
+          "pivot": [
+            -5,
+            11.5,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -6,
+                6,
+                -1
+              ],
+              "size": [
+                2,
+                6,
+                2
+              ],
+              "uv": [
+                56,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "leftLeg",
+          "parent": "root",
+          "pivot": [
+            2.5,
+            5,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                1,
+                0,
+                -3
+              ],
+              "size": [
+                3,
+                5,
+                5
+              ],
+              "uv": [
+                0,
+                32
+              ]
+            }
+          ]
+        },
+        {
+          "name": "rightLeg",
+          "parent": "root",
+          "pivot": [
+            -2.5,
+            5,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -4,
+                0,
+                -3
+              ],
+              "size": [
+                3,
+                5,
+                5
+              ],
+              "uv": [
+                16,
+                32
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

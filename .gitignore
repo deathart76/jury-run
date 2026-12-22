@@ -1,0 +1,15 @@
+# 공개 저장소에 올리지 않는 것: 평가 기록, 작업 계획서, 시험 도구와 그 산출물
+/review/
+/jury-run-plan.md
+/advance-plan.md
+/node_modules/
+/tests/
+/playwright.config.ts
+/package.json
+/package-lock.json
+/e2e-timeline.toml
+/.e2e-timeline/
+/test-results/
+/playwright-report/
+/1
+.DS_Store

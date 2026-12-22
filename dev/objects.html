@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jury Run! 오브젝트 견본</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6ff; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; color: #4a4063; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; width: 100%; height: 100%; }
+  body.small canvas { width: 320px; height: 180px; border: 2px solid #4a4063; }   /* 작게 보기: 휴대폰 가로 화면보다 작은 크기에서 윤곽이 남는지 본다 */
+  #top { position: fixed; left: 0; right: 0; top: 0; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: rgba(255, 255, 255, 0.82); font-size: 14px; }
+  #top b { margin-right: 4px; }
+  button, select { font: inherit; font-size: 16px; color: inherit; border: 1px solid #7a6a8c; background: #fff; border-radius: 8px; padding: 5px 9px; }
+  button[aria-pressed=true] { background: #4a4063; color: #fff; border-color: #4a4063; }
+  @media (pointer: coarse) { button, select { min-height: 44px; min-width: 44px; } }
+  #info { position: fixed; left: 10px; bottom: 44px; background: rgba(255, 255, 255, 0.82); border-radius: 10px; padding: 8px 10px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; max-width: min(46em, calc(100vw - 40px)); pointer-events: none; }
+  #bar { position: fixed; left: 10px; right: 10px; bottom: 10px; height: 24px; }
+  #bar input { width: 100%; margin: 0; }
+</style>
+</head>
+<body>
+<!-- 색각 흉내(Machado 2009, 강도 1.0). 캔버스에 CSS 필터로 씌운다 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="protan"><feColorMatrix type="matrix" values="0.152286 1.052583 -0.204868 0 0  0.114503 0.786281 0.099216 0 0  -0.003882 -0.048116 1.051998 0 0  0 0 0 1 0"/></filter>
+  <filter id="deutan"><feColorMatrix type="matrix" values="0.367322 0.860646 -0.227968 0 0  0.280085 0.672501 0.047413 0 0  -0.011820 0.042940 0.968881 0 0  0 0 0 1 0"/></filter>
+</svg>
+<div id="stage"><canvas id="view"></canvas></div>
+<div id="top">
+  <b>오브젝트 견본</b>
+  <label>자리 <select id="spot"></select></label>
+  <label>구역(길 색) <select id="zone"></select></label>
+  <label>톤 <select id="tone"></select></label>
+  <label>보기 <select id="look"><option value="normal">보통</option><option value="gray">회색조</option><option value="protan">적록 색각(제1)</option><option value="deutan">적록 색각(제2)</option></select></label>
+  <label>불량 토끼 <select id="boss"><option value="hover">맴돌기</option><option value="ram">돌진</option><option value="stun">스턴</option></select></label>
+  <button id="far" aria-pressed="false">2.5초 앞에서</button>
+  <button id="side" aria-pressed="false">옆에서</button>
+  <button id="small" aria-pressed="false">작게</button>
+</div>
+<div id="info"></div>
+<div id="bar"><input id="scrub" type="range" min="0" max="200" step="0.25" value="0" aria-label="길 위의 위치"></div>
+
+<script src="../vendor/three.min.js"></script>
+<script src="../base/sim.js"></script>
+<script src="../base/physics.js"></script>
+<script src="../core/dash.js"></script>
+<script src="../dash/maps.js"></script>
+<script src="../dash/track.js"></script>
+<script>
+"use strict";
+// 오브젝트 견본(9단계). 게임에 나오는 오브젝트를 길 위에 종류별로 늘어놓고, 구역(길 색)·톤·색각을 바꿔 가며 본다.
+// 경기는 돌지 않는다. 손으로 짠 코스 하나와 방해물·아이템 목록을 DashTrack 에 그대로 넘긴다(그리는 코드는 경기와 같다).
+// 예고가 있는 것은 4초 주기로 "예고(2초) → 작용(2초)"을 되풀이한다.
+// 주소 인자: ?spot=0~(자리 번호)&zone=0~4&tone=기본|soft|deep|이전&look=normal|gray|protan|deutan&boss=hover|ram|stun&far=1&side=1&small=1&s=위치(m)&t=멈춘 시각(초)
+(function () {
+  const query = new URLSearchParams(location.search);
+  const { RULES, SHAPES } = DashCore;
+  const base = DashMaps.get(DashMaps.DEFAULT);
+  const el = id => document.getElementById(id);
+  const canvas = el("view");
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+  catch (error) { el("info").textContent = "그래픽을 시작하지 못했습니다(이 브라우저에서 WebGL 을 쓸 수 없습니다): " + error.message; return; }
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 140);
+
+  // 이전 색(8단계까지의 어두운 채움색). 모양은 지금 것이고 색만 비교한다. 톤 기준을 지키지 않으므로 이 화면에만 둔다
+  const LEGACY = { ink: "#2b2340", light: "#d81b60", shade: "#2b2340", warn: "#b71c1c",
+    body: { pink: "#c2185b", red: "#8c1232", orange: "#a34a00", yellow: "#7a3f0a", green: "#1b7f47", teal: "#00695c", blue: "#1b6ca8", purple: "#6238b5" } };
+  const TONES = Object.assign({ "기본": base.tone }, base.toneOptions, { "이전": LEGACY });
+
+  // 견본 코스: 종류마다 10m 간격으로 하나씩
+  const SPOTS = [];
+  const obstacles = [];
+  const add = (label, shape, s, extra) => {
+    const d = SHAPES[shape], o = Object.assign({ id: obstacles.length, type: d.type || shape, s, end: s + d.len }, extra);
+    for (const f of ["h0", "h1", "u0", "u1"]) if (d[f] !== undefined) o[f] = d[f];
+    obstacles.push(o);
+    if (label) SPOTS.push({ label, s });
+  };
+  add("울타리 — 넘는다", "hurdle", 10);
+  add("쌍울타리 — 넘는다", "hurdle", 20); add(null, "hurdle", 22.4);
+  add("벽 — 넘는다(끝까지)", "wall", 30);
+  add("머리 위 막대 — 뛰지 않는다", "arch", 40);
+  add("굴 — 뛰지 않는다", "tunnel", 50);
+  add("고리 — 톡 뛴다", "ring", 60);
+  add("창틀 — 톡 뛴다", "window", 70);
+  add("트램펄린 — 밟는다", "tramp", 80);
+  add("솟는 말뚝 — 박자를 본다", "spinner", 90, { phase: 0 });
+  add("구덩이 — 넘는다(끝까지)", "pit", 100);
+  SPOTS.push({ label: "풍선 줄 — 받는다", s: 108 }, { label: "띠(돌풍·안개·땡볕) — 지나갈 뿐", s: 116 }, { label: "유성 — 예고와 구덩이", s: 130 },
+    { label: "떨어지는 울타리·막대", s: 138 }, { label: "바나나 껍질", s: 146 }, { label: "불량 토끼", s: 154 }, { label: "상태이상 표시", s: 166 }, { label: "아이템 효과와 폭탄", s: 174 }, { label: "날아가는 아이템", s: 182 }, { label: "결승 문", s: 192 });
+  const course = { seed: 7, length: 200, obstacles, itemRows: [108, 109.5] };
+
+  // 방해물. warn 이 참이면 4초 주기로 예고 → 작용을 되풀이하고, 아니면 늘 작용 중이다
+  const hz = (h, warn) => Object.assign({ id: 0, warnFrom: warn ? 0 : -10, warnUntil: warn ? 2 : -9, activeUntil: warn ? 4 : 1e9 }, h);
+  const HAZARDS = [
+    hz({ type: "gust", band: true, lanes: [0, 1, 2], s: 114, length: 10 }, true),
+    hz({ type: "mist", band: true, lanes: [3, 4], s: 114, length: 10 }),
+    hz({ type: "sun", band: true, lanes: [5, 6, 7], s: 114, length: 10 }),
+    hz({ type: "meteor", lanes: [2], s: 129, length: 1.6 }, true),
+    hz({ type: "meteor", lanes: [5], s: 129, length: 1.6 }),
+    hz({ type: "drop", shape: "hurdle", lanes: [1], s: 137, length: SHAPES.hurdle.len, h0: SHAPES.hurdle.h0, h1: SHAPES.hurdle.h1 }, true),
+    hz({ type: "drop", shape: "hurdle", lanes: [2], s: 137, length: SHAPES.hurdle.len, h0: SHAPES.hurdle.h0, h1: SHAPES.hurdle.h1 }),
+    hz({ type: "drop", shape: "arch", lanes: [5], s: 137, length: SHAPES.arch.len, h0: SHAPES.arch.h0, h1: SHAPES.arch.h1 }, true),
+    hz({ type: "drop", shape: "arch", lanes: [6], s: 137, length: SHAPES.arch.len, h0: SHAPES.arch.h0, h1: SHAPES.arch.h1 }),
+    hz({ type: "banana", lanes: [2], s: 145, length: RULES.bananaLength, h0: 0, h1: RULES.bananaHeight }, true),
+    hz({ type: "banana", lanes: [5], s: 145, length: RULES.bananaLength, h0: 0, h1: RULES.bananaHeight })
+  ];
+  const RAM = hz({ type: "ram", lanes: [0, 1, 2, 3, 4, 5, 6, 7], s: 153, length: 0.8, h0: 0, h1: RULES.ramHeight }, true);
+  // 토끼 자리(참가자 대신 세워 둔 상자)와 거기 붙는 표시
+  const X = DashTrack.laneX;
+  const stand = (lane, s, flags) => Object.assign({ x: X(lane), y: 0, s }, flags);
+  const RUNNERS = [
+    stand(0, 166, { drunk: true }), stand(1, 166, { tired: true }), stand(2, 166, { slip: true }), stand(3, 166, { stun: true }), stand(4, 166, { confuse: true }), stand(5, 166, { knock: 0.5 }), stand(6, 166, { slow: true }), stand(7, 166, { bigJump: true }),
+    stand(0, 174, { shield: true }), stand(1, 174, { candy: true }), stand(2, 174, { balloon: true }), stand(3, 174, { rocket: true, y: 0.5 }), stand(4, 174, { held: "dice" }), stand(7, 174, { dice: { value: 5, age: 0.6 } }), stand(5, 174, { held: "banana" }), stand(6, 174, { held: "coconut" }),
+    stand(1, 180, {}), stand(3, 180, {}), stand(5, 180, {}), stand(7, 180, {}), stand(1, 186, {}), stand(3, 186, {}), stand(5, 186, {}), stand(7, 186, {})
+  ];
+  const KINDS = ["coconut", "top", "battery", "floss"];
+
+  const pick = (name, list, fallback) => { const v = query.get(name); return v !== null && list.includes(v) ? v : fallback; };
+  const num = (name, fallback, lo, hi) => { const raw = query.get(name), v = raw === null || raw.trim() === "" ? NaN : Number(raw); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback; };
+  const state = {
+    zone: Math.floor(num("zone", 0, 0, base.zones.length - 1)), tone: pick("tone", Object.keys(TONES), "기본"), look: pick("look", ["normal", "gray", "protan", "deutan"], "normal"),
+    boss: pick("boss", ["hover", "ram", "stun"], "hover"), far: query.get("far") === "1", side: query.get("side") === "1", small: query.get("small") === "1",
+    s: num("s", SPOTS[Math.floor(num("spot", 0, 0, SPOTS.length - 1))].s, 0, course.length), frozen: query.get("t") === null ? null : num("t", 0, 0, 1e6), track: null, map: null
+  };
+  window.__objects = state;      // 자동 확인용
+
+  // 참가자 대신 세워 두는 상자(파스텔 몸 + 윤곽선). 표시가 토끼 크기에 견주어 어떻게 보이는지 보려는 것이다
+  const dummyGeo = new THREE.BoxGeometry(RULES.laneWidth * 0.25, RULES.bodyHeight, RULES.bodyLength).translate(0, RULES.bodyHeight / 2, 0);
+  const dummyRim = new THREE.BoxGeometry(RULES.laneWidth * 0.25 + 0.07, RULES.bodyHeight + 0.07, RULES.bodyLength + 0.07).translate(0, RULES.bodyHeight / 2, 0);
+  const dummyMat = new THREE.MeshLambertMaterial({ color: "#fa91ac" }), dummyInk = new THREE.MeshBasicMaterial({ color: "#5c2a57", side: THREE.BackSide });
+  for (const r of RUNNERS) { const m = new THREE.Mesh(dummyGeo, dummyMat); m.add(new THREE.Mesh(dummyRim, dummyInk)); m.position.set(r.x, r.y, -r.s); scene.add(m); }
+
+  function build() {
+    if (state.track) { scene.remove(state.track.group); scene.remove(state.track.lights); state.track.dispose(); }
+    // 고른 구역 하나로 길 전체를 덮은 맵을 만든다(길 색마다 오브젝트가 어떻게 보이는지 보려는 것이다)
+    const zone = Object.assign({}, base.zones[state.zone], { from: 0, to: 1e6 });
+    state.map = Object.assign({}, base, { tone: TONES[state.tone], zones: [zone] });
+    state.track = DashTrack.build(THREE, DashTrack.layout(course, state.map), state.map);
+    scene.add(state.track.group);
+    scene.add(state.track.lights);
+    scene.fog = state.track.fog;
+    scene.background = state.track.background;
+    dummyInk.color.set(TONES[state.tone].ink);
+  }
+
+  const look = new THREE.Vector3();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / h; }
+    const time = state.frozen === null ? now / 1000 : state.frozen, at = time % 4;
+    // 보는 자리: 경기의 따라가기 카메라와 같은 높이·거리다. "2.5초 앞에서"는 최고 속도로 2.5초 걸리는 거리(35m)만큼 물러선다
+    const back = state.far ? RULES.maxSpeed * 2.5 - 2 : 0, s = state.s - back;
+    if (state.side) { camera.position.set(-11, 2.2, -(state.s + 1)); look.set(0, 1.2, -(state.s + 1)); }
+    else { camera.position.set(0, 3.3, -(s - 8.4)); look.set(0, 1.1, -(s + 7)); }
+    camera.fov = 60;
+    camera.updateProjectionMatrix();
+    camera.lookAt(look);
+
+    const boss = { s: 154, lane: 3, mode: state.boss === "stun" ? "stun" : "hover" };
+    const shots = KINDS.map((kind, i) => ({ kind, k: (time * 0.5 + i * 0.2) % 1, from: RUNNERS[12 + i], to: RUNNERS[16 + i] }));
+    const left = 4 - at;
+    const bombs = [{ boomed: false, left: 1 + left, age: -1 - left, at: RUNNERS[10], s: null, x: null },
+      at < 3.5 ? { boomed: false, left: (3.5 - at) / 3.5, age: -1, at: RUNNERS[11], s: null, x: null } : { boomed: true, left: 0, age: at - 3.5, at: null, s: RUNNERS[11].s, x: RUNNERS[11].x }];
+    state.track.update({ s: state.side ? state.s : s, tick: Math.floor(time * 60), time, rows: null, broke: null, at,
+      hazards: state.boss === "ram" ? HAZARDS.concat([RAM]) : HAZARDS, boss, runners: RUNNERS, shots, bombs });
+    renderer.render(scene, camera);
+
+    const spot = SPOTS.reduce((a, b) => Math.abs(b.s - state.s) < Math.abs(a.s - state.s) ? b : a);
+    const info = renderer.info.render;
+    el("info").textContent = spot.label + " · 위치 " + state.s.toFixed(1) + "m" + (state.far ? " · " + (RULES.maxSpeed * 2.5) + "m 앞에서 봄" : "") + "\n" +
+      "구역 " + base.zones[state.zone].name + " · 톤 " + state.tone + (state.tone === "이전" ? "(8단계까지의 색, 비교용)" : "") + " · 먹 " + TONES[state.tone].ink + "\n" +
+      "예고가 있는 것은 4초마다 예고 → 작용을 되풀이합니다 · 그리기 " + info.calls + "회 · 삼각형 " + info.triangles;
+    state.calls = info.calls; state.triangles = info.triangles;
+  }
+
+  // 조작
+  SPOTS.forEach((p, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = p.label; el("spot").appendChild(o); });
+  base.zones.forEach((z, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = z.name; el("zone").appendChild(o); });
+  Object.keys(TONES).forEach(name => { const o = document.createElement("option"); o.value = name; o.textContent = name; el("tone").appendChild(o); });
+  const setLook = () => { canvas.style.filter = state.look === "gray" ? "grayscale(1)" : state.look === "normal" ? "" : "url(#" + state.look + ")"; };
+  el("scrub").max = String(course.length);
+  el("scrub").value = String(state.s);
+  el("zone").value = String(state.zone); el("tone").value = state.tone; el("look").value = state.look; el("boss").value = state.boss;
+  el("spot").value = String(SPOTS.indexOf(SPOTS.reduce((a, b) => Math.abs(b.s - state.s) < Math.abs(a.s - state.s) ? b : a)));
+  el("spot").addEventListener("change", () => { state.s = SPOTS[Number(el("spot").value)].s; el("scrub").value = String(state.s); });
+  el("scrub").addEventListener("input", () => { state.s = Number(el("scrub").value); });
+  el("zone").addEventListener("change", () => { state.zone = Number(el("zone").value); build(); });
+  el("tone").addEventListener("change", () => { state.tone = el("tone").value; build(); });
+  el("look").addEventListener("change", () => { state.look = el("look").value; setLook(); });
+  el("boss").addEventListener("change", () => { state.boss = el("boss").value; if (state.boss !== "hover") { state.s = 154; el("scrub").value = "154"; } });
+  for (const name of ["far", "side", "small"]) {
+    const apply = () => { el(name).setAttribute("aria-pressed", String(state[name])); if (name === "small") document.body.classList.toggle("small", state.small); };
+    el(name).addEventListener("click", () => { state[name] = !state[name]; apply(); });
+    apply();
+  }
+  setLook();
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

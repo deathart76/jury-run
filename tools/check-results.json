@@ -1,0 +1,42 @@
+{
+  "node": "v24.22.1",
+  "date": "2026-12-22",
+  "sourceFingerprint": "9e91cab7c601a4c1",
+  "base": {
+    "passed": 62,
+    "failed": 0,
+    "exit": 0
+  },
+  "rules": {
+    "passed": 253,
+    "failed": 0,
+    "exit": 0
+  },
+  "character": {
+    "passed": 270,
+    "failed": 0,
+    "exit": 0
+  },
+  "track": {
+    "passed": 2524,
+    "failed": 0,
+    "exit": 0,
+    "partsMean": 5448,
+    "partsMax": 6355
+  },
+  "course": {
+    "passed": null,
+    "failed": 0,
+    "exit": 0
+  },
+  "hud": {
+    "passed": 95,
+    "failed": 0,
+    "exit": 0
+  },
+  "simulate": {
+    "exit": 0,
+    "passed": 13,
+    "failed": 0
+  }
+}

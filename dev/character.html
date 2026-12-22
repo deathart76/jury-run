@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jury Run! 캐릭터 미리보기</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1830; color: #f4f0ff; font: 14px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #panel { position: fixed; left: 12px; top: 12px; width: 300px; max-height: calc(100% - 24px); overflow: auto; background: rgba(29, 24, 48, 0.9); border: 1px solid #4a4063; border-radius: 10px; padding: 12px; box-sizing: border-box; }
+  #panel h1 { font-size: 15px; margin: 0 0 8px; }
+  #panel h2 { font-size: 13px; margin: 12px 0 4px; color: #cfc6ee; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button, select, label.file { background: #332a52; color: #f4f0ff; border: 1px solid #5b4f80; border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { background: #c2185b; border-color: #ff8fb3; }
+  button:focus-visible, select:focus-visible, label.file:focus-within { outline: 2px solid #ffd166; outline-offset: 1px; }
+  label.file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  ul { margin: 4px 0 0; padding: 0; list-style: none; }
+  li { display: flex; align-items: center; gap: 6px; }
+  li i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #fff; display: inline-block; flex: none; }
+  #note { margin-top: 8px; color: #ffd166; min-height: 1.5em; }
+  p.small { margin: 4px 0 0; color: #cfc6ee; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="panel">
+  <h1>캐릭터 미리보기</h1>
+  <p class="small">앞줄: 참가자 여덟 벌(번호 1~8). 뒷줄 왼쪽부터: 토끼 틀, 사람형 틀(귀 머리띠), 사람형 겉옷 시험(투명한 칸), 올린 캐릭터. 끌면 돌아가고 휠로 당긴다.</p>
+
+  <h2>보는 방향</h2>
+  <div class="row" id="views">
+    <button data-view="back" aria-pressed="true">뒤(경기 화면)</button>
+    <button data-view="front" aria-pressed="false">앞</button>
+    <button data-view="right" aria-pressed="false">오른쪽</button>
+    <button data-view="left" aria-pressed="false">왼쪽</button>
+    <button data-view="top" aria-pressed="false">위</button>
+  </div>
+
+  <h2>동작</h2>
+  <div class="row" id="poses">
+    <button data-pose="rest" aria-pressed="true">서기</button>
+    <button data-pose="run" aria-pressed="false">달리기</button>
+    <button data-pose="air" aria-pressed="false">공중</button>
+    <button data-pose="stumble" aria-pressed="false">넘어짐</button>
+    <button data-pose="stun" aria-pressed="false">스턴</button>
+    <button data-pose="slip" aria-pressed="false">미끄러짐</button>
+    <button data-pose="fall" aria-pressed="false">추락</button>
+    <button data-pose="rocket" aria-pressed="false">로켓</button>
+    <button data-pose="cheer" aria-pressed="false">환호</button>
+  </div>
+
+  <h2>보기 설정</h2>
+  <div class="row">
+    <button id="outline" aria-pressed="true">윤곽선</button>
+    <label>길 색 <select id="road"></select></label>
+  </div>
+
+  <h2>틀의 면 색(어느 면이 어디인지)</h2>
+  <ul>
+    <li><i style="background:#f48f8f"></i>앞(얼굴 쪽, 달리는 방향)</li>
+    <li><i style="background:#8faaf4"></i>뒤(등)</li>
+    <li><i style="background:#96d6a0"></i>캐릭터의 오른쪽(+X, 뒤에서 볼 때 화면 오른쪽)</li>
+    <li><i style="background:#f0d682"></i>캐릭터의 왼쪽(−X)</li>
+    <li><i style="background:#f5f5f5"></i>위</li>
+    <li><i style="background:#a0a0aa"></i>아래</li>
+  </ul>
+
+  <h2>직접 올려 보기</h2>
+  <div class="row">
+    <label class="file">스킨 PNG(자바 방식)<input type="file" id="skinFile" accept="image/png"></label>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <label class="file">모델 .geo.json<input type="file" id="modelFile" accept=".json,application/json"></label>
+    <label class="file">모델의 그림 PNG<input type="file" id="textureFile" accept="image/png"></label>
+  </div>
+  <p class="small">파일은 이 브라우저 안에서만 읽는다. 어디로도 보내지 않는다.</p>
+  <div id="note" role="status" aria-live="polite"></div>
+</div>
+
+<script src="../vendor/three.min.js"></script>
+<script src="../dash/maps.js"></script>
+<script src="../base/physics.js"></script>
+<script src="../dash/character.js"></script>
+<script>
+(async function () {
+  "use strict";
+  const el = id => document.getElementById(id);
+  const note = text => { el("note").textContent = text; };
+  const C = DashCharacter;
+  const LANE = 1.6;
+
+  const canvas = el("view");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#bfe6ff");
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+  scene.add(new THREE.HemisphereLight("#ffffff", "#ffd9e8", 1.9));
+  const sun = new THREE.DirectionalLight("#fff4e0", 1.4);
+  sun.position.set(3, 8, 5);
+  scene.add(sun);
+
+  // 길. 경기에서는 −Z 가 달리는 방향이다
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(LANE * 8, 9), new THREE.MeshLambertMaterial({ color: "#ffffff" }));
+  road.rotation.x = -Math.PI / 2;
+  road.position.z = -1.2;
+  scene.add(road);
+  const zones = DashMaps.get(DashMaps.DEFAULT).zones;
+  zones.forEach(z => z.road.forEach((color, k) => {
+    const o = document.createElement("option");
+    o.value = color; o.textContent = z.name + (k ? " (줄무늬)" : "");
+    el("road").appendChild(o);
+  }));
+  el("road").addEventListener("change", () => road.material.color.set(el("road").value));
+
+  // 그림 파일을 픽셀로 읽는다
+  async function pixels(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw Error(url + " 을(를) 읽지 못했습니다(" + response.status + ")");
+    const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const cv = document.createElement("canvas");
+    cv.width = bitmap.width; cv.height = bitmap.height;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0);
+    return { width: cv.width, height: cv.height, rgba: ctx.getImageData(0, 0, cv.width, cv.height).data };
+  }
+
+  const state = { pose: "rest", outline: true, yaw: 0, pitch: 0.32, dist: 13, target: new THREE.Vector3(0, 0.7, -1.2) };
+  const rigs = [];       // 자리마다 { rig, materials, texture, built, image, x, z }
+  // 캐릭터 하나를 만들어 세운다. outline 을 켜고 끌 때는 다시 만든다
+  function place(slot, built, image, x, z) {
+    if (rigs[slot]) {
+      scene.remove(rigs[slot].rig.object);
+      rigs[slot].rig.dispose();
+      for (const m of Object.values(rigs[slot].materials)) m.dispose();
+      rigs[slot].texture.dispose();
+    }
+    const texture = C.textureFrom(THREE, image.rgba, image.width, image.height);
+    const materials = C.materials(THREE, texture);
+    const rig = C.toThree(THREE, built, materials.skin, materials.plain, state.outline ? materials.outline : null, materials.overlay);
+    rig.object.position.set(x, 0, z);
+    scene.add(rig.object);
+    rigs[slot] = { rig, materials, texture, built, image, x, z };
+  }
+  const rebuild = () => rigs.forEach((r, slot) => { if (r) place(slot, r.built, r.image, r.x, r.z); });
+
+  // 사람형 겉옷 시험 스킨: 틀 그림에서 겉옷 층(부풀린 상자)의 칸을 바둑판으로 비운다.
+  // alphaTest 가 듣는다면 겉옷이 구멍 난 그물처럼 보이고 그 사이로 몸이 보인다
+  function overlayTest(template, built) {
+    const out = new Uint8ClampedArray(template.rgba);
+    for (const bone of built.bones) for (const box of bone.boxes) {
+      if (!box.overlay || !box.faces) continue;
+      for (const name of C.THREE_FACES) {
+        const c = box.faces[name];
+        if (!c) continue;
+        const w = Math.abs(c.tr[0] - c.tl[0]), h = Math.abs(c.bl[1] - c.tl[1]);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const [tx, ty] = C.faceTexel(c, x, y), i = (ty * template.width + tx) * 4;
+          if ((x + y) % 2 === 0) out[i + 3] = 0;
+          else { out[i] = 40; out[i + 1] = 30; out[i + 2] = 70; out[i + 3] = 255; }
+        }
+      }
+    }
+    return { width: template.width, height: template.height, rgba: out };
+  }
+
+  let rabbitSkin, rabbitTemplate, humanTemplate;
+  try {
+    [rabbitSkin, rabbitTemplate, humanTemplate] = await Promise.all([
+      pixels("../assets/characters/rabbit.png"),
+      pixels("../assets/characters/rabbit-template.png"),
+      pixels("../assets/characters/humanoid-template.png")
+    ]);
+  } catch (error) {
+    note("에셋을 읽지 못했습니다: " + error.message + " (저장소 루트에서 서버를 띄워 여세요)");
+    return;
+  }
+
+  const rabbitBuilt = C.build(C.rabbit());
+  C.PALETTE.forEach((look, i) => {
+    const image = { width: rabbitSkin.width, height: rabbitSkin.height, rgba: C.dressRabbit(rabbitSkin.rgba, { fur: look.fur, mark: look.mark, number: i + 1 }) };
+    place(i, rabbitBuilt, image, (i - 3.5) * LANE, 0);
+  });
+  const humanBuilt = C.load({ kind: "skin", image: { width: 64, height: 64 } });
+  place(8, rabbitBuilt, rabbitTemplate, -2.4, -3);
+  place(9, humanBuilt, humanTemplate, -0.8, -3);
+  place(10, humanBuilt, overlayTest(humanTemplate, humanBuilt), 0.8, -3);
+
+  // 올린 파일. 연달아 올리면 늦게 끝난 앞의 것이 뒤의 것을 덮지 않게 차례 번호로 가린다
+  const upload = { model: null, texture: null, turn: 0 };
+  el("skinFile").addEventListener("change", async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const turn = ++upload.turn;
+    try {
+      const image = await C.sanitizeImage(file, "skin");
+      if (turn !== upload.turn) return;
+      place(11, C.load({ kind: "skin", image }), image, 2.4, -3);
+      note("스킨을 입혔습니다(" + file.name + ", " + image.width + "×" + image.height + ").");
+    } catch (error) { if (turn === upload.turn) note("스킨을 읽지 못했습니다: " + error.message); }
+  });
+  async function tryModel() {
+    if (!upload.model || !upload.texture) { note(upload.model ? "모델의 그림 PNG도 올려 주세요." : "모델 .geo.json 도 올려 주세요."); return; }
+    const turn = ++upload.turn;
+    try {
+      // 읽기 전에 크기부터 본다(큰 파일을 통째로 읽지 않는다)
+      if (upload.model.size > C.LIMITS.modelBytes) throw Error("모델 파일이 " + C.LIMITS.modelBytes / 1024 + "KB를 넘습니다.");
+      const image = await C.sanitizeImage(upload.texture, "texture");
+      const text = await upload.model.text();
+      if (turn !== upload.turn) return;
+      place(11, C.load({ kind: "model", model: text, image }), image, 2.4, -3);
+      note("모델을 세웠습니다(" + upload.model.name + ").");
+    } catch (error) { if (turn === upload.turn) note("모델을 읽지 못했습니다: " + error.message); }
+  }
+  el("modelFile").addEventListener("change", e => { upload.model = e.target.files[0] || null; tryModel(); });
+  el("textureFile").addEventListener("change", e => { upload.texture = e.target.files[0] || null; tryModel(); });
+
+  // 조작
+  const press = (group, attr, value) => group.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset[attr] === value)));
+  const VIEWS = { back: [0, 0.32], front: [Math.PI, 0.32], right: [Math.PI / 2, 0.2], left: [-Math.PI / 2, 0.2], top: [0, 1.5] };
+  el("views").addEventListener("click", e => {
+    const v = e.target.dataset.view;
+    if (!v) return;
+    [state.yaw, state.pitch] = VIEWS[v];
+    press(el("views"), "view", v);
+  });
+  el("poses").addEventListener("click", e => {
+    const p = e.target.dataset.pose;
+    if (!p) return;
+    state.pose = p;
+    press(el("poses"), "pose", p);
+  });
+  el("outline").addEventListener("click", () => {
+    state.outline = !state.outline;
+    el("outline").setAttribute("aria-pressed", String(state.outline));
+    rebuild();
+  });
+  let drag = null;
+  canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointermove", e => {
+    if (!drag) return;
+    state.yaw -= (e.clientX - drag.x) * 0.008;
+    state.pitch = Math.max(-0.2, Math.min(1.5, state.pitch + (e.clientY - drag.y) * 0.006));
+    drag = { x: e.clientX, y: e.clientY };
+    press(el("views"), "view", "");
+  });
+  canvas.addEventListener("pointerup", () => { drag = null; });
+  canvas.addEventListener("wheel", e => { e.preventDefault(); state.dist = Math.max(3, Math.min(30, state.dist * (e.deltaY > 0 ? 1.1 : 0.9))); }, { passive: false });
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  const animators = [];
+  state.last = 0;
+  // 자세 버튼마다 움직임 장치에 넣을 상태를 만든다. 공중은 뛰어올랐다 내려오는 것을 되풀이한다
+  const synthetic = (pose, time) => {
+    if (pose === "rest") return { state: "idle", v: 0, vy: 0, y: 0, time };
+    if (pose === "run") return { state: "run", v: 9, vy: 0, y: 0, time };
+    if (pose === "air") { const t = time % 1.4; return t < 0.72 ? { state: "air", v: 9, vy: 10.9 - 30 * t, y: Math.max(0.03, 10.9 * t - 15 * t * t), time } : { state: "run", v: 9, vy: 0, y: 0, time }; }
+    return { state: pose, v: pose === "cheer" ? 0 : 4, vy: 0, y: 0, time };
+  };
+  const started = performance.now();
+  function frame(now) {
+    const time = (now - started) / 1000;
+    const dt = Math.min(0.1, time - state.last);
+    state.last = time;
+    rigs.forEach((r, slot) => {
+      if (!r) return;
+      if (!animators[slot]) animators[slot] = C.createAnimator();
+      // 자리마다 박자를 조금 어긋나게 해서 여덟 마리가 한 몸처럼 움직이지 않게 한다
+      r.rig.apply(animators[slot].update(synthetic(state.pose, time + slot * 0.11), dt));
+    });
+    const cp = Math.cos(state.pitch);
+    camera.position.set(state.target.x + Math.sin(state.yaw) * cp * state.dist, state.target.y + Math.sin(state.pitch) * state.dist, state.target.z + Math.cos(state.yaw) * cp * state.dist);
+    camera.lookAt(state.target);
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  // 검사 스크립트와 콘솔에서 상태를 볼 수 있게 내놓는다
+  window.__character = { state, rigs, scene, camera, renderer };
+  note("에셋 3장을 읽었습니다. 캐릭터 " + rigs.filter(Boolean).length + "개.");
+})();
+</script>
+</body>
+</html>

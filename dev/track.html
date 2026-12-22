@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jury Run! 레이스 맵 미리보기</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6ff; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; color: #4a4063; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #top { position: fixed; left: 0; right: 0; top: 0; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: rgba(255, 255, 255, 0.78); font-size: 14px; pointer-events: none; }
+  #top button, #top select, #top input, #top label { pointer-events: auto; }   /* 막대 빈 곳·안내문·정보 패널 위를 눌러도 화면 누르기(점프)가 먹는다(라운드 16 P1: 화면 위 31%에서 죽었다) */
+  #top.folded .fold-target { display: none; }
+  #hint { display: none; flex: 1 1 100%; }
+  #top.folded #hint { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 접은 첫 화면에도 조작 안내 한 줄은 남기되, 줄바꿈 없이 한 줄로 자른다(G12 유지 + 200% 확대에서 막대가 화면의 60%를 먹던 G-19-01) */
+  #top b { font-size: 14px; margin-right: 4px; }
+  button, select, input[type=number] { font: inherit; font-size: 16px; color: inherit; border: 1px solid #7a6a8c; background: #fff; border-radius: 8px; padding: 5px 9px; }
+  button[aria-pressed=true] { background: #4a4063; color: #fff; border-color: #4a4063; } /* 선택 상태 글자 대비 9.5:1 (이전 분홍 #ff8fab 은 2.15:1 이라 저시력자가 못 읽었다) */
+  input[type=number] { width: 7.5em; }   /* 16px 글자로 키우면서 6자리 시드가 잘렸다(라운드 17 G-17-10) */
+  @media (pointer: coarse) { button, select, input[type=number] { min-height: 44px; min-width: 44px; } #top { gap: 8px; } }   /* 터치 화면에서는 컨트롤을 44×44 이상으로(라운드 15 G4) */
+  #info { position: fixed; left: 10px; bottom: 44px; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; box-sizing: border-box; padding: 2px 4px; font-weight: 600; font-size: 14px; line-height: 1.5; white-space: pre-wrap; max-width: calc(100vw - 210px); font-variant-numeric: tabular-nums; pointer-events: none; }
+  #ranks { position: fixed; right: 10px; bottom: 44px; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; padding: 2px 4px; font-weight: 600; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #ranks div { display: flex; gap: 6px; align-items: center; white-space: pre; }
+  #ranks div.me { font-weight: 700; }
+  #ranks i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #2b2340; flex: none; }
+  body.narrow #top { gap: 4px 5px; padding: 6px 8px; }   /* 320px 에서 제목·접기·다시 시작·직접 뛰기가 한 줄에 들어가게 — 막대가 3줄이면 화면 높이 211px 의 절반을 먹는다(G-19-01) */
+  body.narrow #top button { padding: 4px 7px; }
+  body.narrow #top #useitem { position: fixed; right: 8px; bottom: 44px; padding: 6px 10px; }   /* 다섯 번째 버튼이 막대를 두 줄로 늘려(64→99px) 화면 위쪽을 가렸다. 좁은 화면에선 막대 밖 오른쪽 아래 모서리로 뺀다(손가락이 닿는 자리, 자기 토끼는 가운데라 안 가린다). 아래 8px 에 두면 하단 스크러버(#bar, 10~34px)에 덮여 눌리지 않고 둘러보기로 튀었다(라운드 30 P1) — 스크러버 위로 띄운다 */
+  body.narrow #top b { font-size: 13px; margin-right: 0; }
+  body.narrow #overlay { top: calc(var(--top-h, 56px) + 2px); gap: 2px; }
+  body.narrow #toast { font-size: 12px; line-height: 1.3; padding: 1px 6px; max-height: calc(2.6em + 4px); overflow: hidden; }   /* 배경 알파만 낮춘다(opacity 는 글자까지 흐리고 backdrop-filter 는 윤곽선을 뭉갠다). 불투명 흰 상자는 토끼 윤곽선 대비를 14.8:1 → 1.1:1 로 지웠다(라운드 23 U2) */   /* 좁은 화면의 토스트는 막대 아래 빈 구역(320×211 에서 y 64~94)에 들어가게 만든다: 막대 바로 아래에 붙이고 12px 에 테두리·여백을 줄여, 문구는 한 줄(행동 부분만, 괄호 보충 제외 — 아래 토스트 갱신 줄)로 줄인다. 아래로 옮기면 자기 토끼를 덮었고(라운드 23 P2), 위에서 크기만 줄이면 띠를 덮었다(라운드 22 P2) — 옮기지 않고 구역에 맞춘다 */
+  body.narrow #info { font-size: 12px; line-height: 1.35; padding: 4px 8px; }   /* 상태이상 줄이 늘어 위로 잘림이 122~185px 로 커졌다(라운드 21 P3 ①) */
+  body.narrow #ranks { display: none; }
+  body.narrow #info { display: block; white-space: pre; text-overflow: ellipsis; max-height: calc(100vh - var(--top-h, 56px) - 86px); overflow: hidden; }   /* 폭이 136px 로 좁아 줄바꿈이 늘면(결승 국면 15줄) 윗줄이 상단 막대 밑으로 들어갔다(라운드 31 P3). 라운드 36: 줄이 감기면 3줄이 4~5줄이 되어 맨 윗줄(경기 시간)이 잘렸다(R31④ 8중 재현). 줄바꿈을 막고 한 줄을 넘으면 말줄임표로 줄인다. 줄 수는 코드가 3줄 이하로 만들므로 세로로는 넘치지 않는다. 위쪽 한도는 토스트 띠(상단 막대 아래 35px)와 겹치지 않는 높이다(라운드 31 ③) */
+  body.narrow #info { max-width: calc(50vw - 24px); }   /* 가운데 세로선(자기 토끼)을 넘지 않는다(G4) */   /* 좁은 화면: 순위판은 접고(내 순위는 정보 줄에 있다) 정보 패널이 토끼를 가리지 않게 한다(G-17-04) */
+  #bar { position: fixed; left: 10px; right: 10px; bottom: 10px; height: 24px; }
+  #bar input { width: 100%; margin: 0; }
+  #note { flex: 1 1 100%; max-width: 62em; font-size: 14px; line-height: 1.5; }   /* 넓은 화면에서도 두 줄로 접힌다(라운드 15 G5: 1125px 한 줄) */
+  #overlay { position: fixed; left: 0; right: 0; top: calc(var(--top-h, 56px) + 8px); z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }   /* 토스트를 도구 막대 바로 아래에 둔다 — 높이를 어림한 margin-top 으로 띄우면 토스트 1줄(54px)에도 겹쳤다(라운드 19 G-19-02·03) */
+  #toast { max-width: 88vw; box-sizing: border-box; padding: 2px 8px; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; font-size: 20px; font-weight: 700; line-height: 1.4; text-align: center; pointer-events: none; display: none; }
+  #big { position: fixed; left: 0; right: 0; top: 24%; text-align: center; font-weight: 800; font-size: 96px; line-height: 1.15; white-space: pre-line; pointer-events: none; z-index: 7; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; text-shadow: 0 0 4px #fff, 0 0 4px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+  #big.small { font-size: 28px; }
+  body.narrow #big { font-size: 56px; top: calc(var(--top-h, 56px) + 6px); }   /* 화면 높이의 20% 는 320×211 에서 42px 라 상단 막대(64px) 밑으로 22px 가려졌다. 막대 높이에 맞춰 내린다 */
+  body.narrow #big.small { font-size: 16px; top: auto; bottom: 84px; left: auto; right: 8px; text-align: right; }   /* 결승 배너(Winner)는 오른쪽 아래로 뺀다. 위쪽은 등수 라벨 8개가 같은 높이(y 69~85)에 모여 한 줄로 줄여도 8개 모두 겹쳤다(라운드 30 P2). 아이템 버튼(오른쪽 아래, 44~78px) 바로 위에 둔다. 왼쪽 아래는 #info 가 있어 배너가 마지막 줄을 78% 덮었다(라운드 31 P3) */
+  #tags div { position: fixed; transform: translate(-50%, -100%); font-weight: 800; font-size: 20px; pointer-events: none; z-index: 5; display: none; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; }
+  body.narrow #tags div { font-size: 13px; }
+</style>
+</head>
+<body>
+<canvas id="view" role="img" aria-label="트랙 미리보기. 경기 장면이 그려지는 화면이다. 조작은 화면 위 막대의 단추와 키보드로 한다"></canvas>
+<div id="top">
+  <b id="title">레이스 맵</b>
+  <button id="fold" aria-pressed="false">접기</button>
+  <label class="fold-target">시드 <input id="seed" type="number" min="0" step="1"></label>
+  <button id="restart">다시 시작</button>
+  <button id="cam-follow" class="fold-target" aria-pressed="true">따라가기</button>
+  <button id="cam-tour" class="fold-target" aria-pressed="false">둘러보기</button>
+  <button id="cam-top" class="fold-target" aria-pressed="false">위에서</button>
+  <label class="fold-target">토끼 <select id="who"></select></label>
+  <label class="fold-target">배속(0.5 = 느리게) <select id="rate"><option>0.5</option><option>1</option><option>2</option><option>4</option></select></label>
+  <button id="play" aria-pressed="false">직접 뛰기</button>
+  <button id="useitem" title="가진 아이템 쓰기(키보드는 X)">아이템 쓰기</button>
+  <button id="pause" class="fold-target" aria-pressed="false">멈춤</button>
+  <button id="tick" class="fold-target">한 틱</button>
+  <button id="hitbox" class="fold-target" aria-pressed="false">판정 상자</button>
+  <button id="hazards" class="fold-target" aria-pressed="true">방해물</button>
+  <button id="items" class="fold-target" aria-pressed="true">아이템</button>
+  <span id="hint">스페이스·화면 = 점프 · 톡 = 창틀·고리 · 끝까지 = 벽·구덩이</span>
+  <span id="note" class="fold-target">직접 뛰기: 스페이스 또는 화면 누르기 — 톡(아주 짧게, 0.07초 이하) = 창틀·고리 · 끝까지(0.17초 이상) = 벽·울타리·구덩이 · 머리 위 막대는 안 뛰기 · 어중간한 길이는 피한다 · 아이템 쓰기: X 키 또는 '아이템 쓰기' 버튼(4초 안에 안 쓰면 봇이 대신 씁니다) · 멈춤 P · 한 틱 . · 판정 상자 B · 길이는 경기 시간 기준(배속 0.5 면 눈으로는 2배 길다)</span>
+</div>
+<div id="overlay">
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<div id="big" role="status" aria-live="polite"></div>
+<div id="tags"></div>
+<div id="info"></div>
+<div id="ranks" aria-label="순위"></div>
+<div id="bar"><input id="scrub" type="range" min="-10" max="836" step="0.5" value="0" aria-label="코스 위치"></div>
+
+<script src="../vendor/three.min.js"></script>
+<script src="../base/sim.js"></script>
+<script src="../base/physics.js"></script>
+<script src="../core/dash.js"></script>
+<script src="../core/dash-bots.js"></script>
+<script src="../dash/maps.js"></script>
+<script src="../dash/track.js"></script>
+<script src="../dash/character.js"></script>
+<script>
+"use strict";
+// 레이스 맵 미리보기. 맵 하나를 그리고 봇 8명을 달리게 해서 길·장애물·배경을 확인한다.
+// 토끼는 기본 토끼 모델에 참가자별 차림새(털색, 표식색, 등번호 1~8, 윤곽선)를 입혀 그린다. 스킨을 읽기 전과 읽지 못했을 때는
+// 판정 상자(가로 0.4, 높이 1.0, 길이 0.6)로 그린다. 움직임은 `DashCharacter.createAnimator` 가 경기 상태(상태, 속도, 수직 속도)로 만든다.
+// 경기 중 방해물(돌풍·안개·땡볕·유성·불량 토끼)은 켜 두고 `DashTrack` 이 그린다('방해물' 버튼이나 ?hazards=0 으로 끈다). 고른 토끼의 레인에 예고가 뜨면 무엇이 오고 어떻게 하면 되는지 알린다.
+// 봇은 아이템을 줍고 쓴다. 날아가는 아이템과 맞았을 때의 상태를 DashTrack 이 그리므로 보이지 않는 것에 맞지 않는다('아이템' 버튼이나 ?items=0 으로 끈다).
+// 오른쪽 아래에 8명 순위판을 띄운다(순위, 위치 또는 도착 시간, 상태, 가진 아이템).
+// 주소 인자: ?seed=1&map=cloud-launch&cam=follow|tour|top&who=0&rate=1&s=300(둘러보기 위치)&hazards=0(방해물 끄기)&items=0(아이템 쓰지 않기)
+// 아이템(7단계): 봇이 아이템을 쓴다('아이템' 버튼이나 ?items=0 으로 끈다). 바나나 껍질은 놓일 자리의 바닥 예고와 판정 크기 그대로의 껍질로,
+// 던지는 것(코코넛·팽이·건전지·솜사탕)은 던진 토끼에서 맞을 토끼까지 날아가는 모습과 맞을 토끼 발밑의 테두리로 보인다. 맞은 뒤의 상태(미끄러짐·스턴·혼란)와 쓰는 중인 효과(방울·사탕·풍선·로켓)는 토끼 둘레에 표시된다.
+// 인자가 숫자가 아니거나 범위를 벗어나면 기본값을 쓴다.
+(function () {
+  const query = new URLSearchParams(location.search);
+  const { RULES, DT, HZ } = DashCore;
+  // 아이템을 쓰는 방법 안내: 터치 화면에는 X 키가 없고 '아이템 쓰기' 버튼뿐이다(라운드 26 이월). 포인터 종류로 가른다
+  const COARSE = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  // 조사까지 한 덩어리로 둔다("버튼" + "로" 로 이어 붙이면 "버튼로" 가 된다, 라운드 35 N35①). 토스트 만드는 곳과 좁은 화면 축약이 같은 문자열을 쓴다
+  const USE_HINT = COARSE ? "아이템 쓰기 버튼으로" : "X 키로";
+  const USE_FULL = COARSE ? "'아이템 쓰기' 버튼" : "X 키 또는 '아이템 쓰기' 버튼";
+  { const note = document.getElementById("note"); if (note) note.textContent = note.textContent.replace("X 키 또는 '아이템 쓰기' 버튼", USE_FULL); }   // 넓은 터치 기기(태블릿)에도 X 키 안내가 남아 있었다(라운드 26 이월, 35 에서 부분 미해소)
+  const map = DashMaps.get(query.get("map") || DashMaps.DEFAULT);
+  if (!map) { document.getElementById("info").textContent = "모르는 맵입니다: " + query.get("map"); return; }
+
+  const el = id => document.getElementById(id);
+  // 주소 인자를 숫자로 읽는다. 숫자가 아니면 기본값, 범위를 벗어나면 가장 가까운 값.
+  const num = (name, fallback, lo, hi, whole) => {
+    const raw = query.get(name);
+    const v = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    if (!Number.isFinite(v)) return fallback;
+    return Math.max(lo, Math.min(hi, whole ? Math.floor(v) : v));
+  };
+  const canvas = el("view");
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }); }
+  catch (error) { el("info").textContent = "그래픽을 시작하지 못했습니다(이 브라우저에서 WebGL 을 쓸 수 없습니다): " + error.message; return; }   // 라운드 15 G10: 실패하면 빈 화면이었다
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 140);
+
+  // 토끼 자리 표시(판정 상자). 3단계에서 캐릭터 모델로 바뀐다
+  const roster = DashBots.roster();
+  const boxGeo = new THREE.BoxGeometry(RULES.laneWidth * 0.25, RULES.bodyHeight, RULES.bodyLength);
+  boxGeo.translate(0, RULES.bodyHeight / 2, 0);
+  // 토끼 색은 밝은 파스텔이라 흰 길 위에서 잘 안 보인다. 짙은 테두리(뒤집어 그린 조금 큰 상자)를 둘러 윤곽을 만든다
+  const rimGeo = new THREE.BoxGeometry(RULES.laneWidth * 0.25 + 0.1, RULES.bodyHeight + 0.1, RULES.bodyLength + 0.1);
+  rimGeo.translate(0, RULES.bodyHeight / 2, 0);
+  const rimMat = new THREE.MeshBasicMaterial({ color: "#2b2340", side: THREE.BackSide });
+  const runners = roster.map(p => {
+    const holder = new THREE.Group();
+    const mesh = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: p.color }));
+    mesh.add(new THREE.Mesh(rimGeo, rimMat));
+    holder.add(mesh);
+    holder.userData.box = mesh;
+    scene.add(holder);
+    return holder;
+  });
+  // 기본 토끼 스킨을 읽어 참가자마다 차림새를 입힌다. 읽지 못하면 상자 그대로 둔다(파일을 직접 열었을 때 등)
+  const rigs = [];
+  (async () => {
+    try {
+      const response = await fetch("../assets/characters/rabbit.png");
+      if (!response.ok) throw Error(String(response.status));
+      const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const cv = document.createElement("canvas");
+      cv.width = bitmap.width; cv.height = bitmap.height;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bitmap, 0, 0);
+      const skin = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      // 색이 조금이라도 바뀌어 읽히면 차림새가 조용히 안 입혀진다. 표식 자리가 하나도 없으면 알린다
+      const m = DashCharacter.MARK.main;
+      let marks = 0;
+      for (let i = 0; i < skin.length; i += 4) if (skin[i] === m[0] && skin[i + 1] === m[1] && skin[i + 2] === m[2]) marks++;
+      if (!marks) throw Error("스킨의 표식 자리를 찾지 못했습니다");
+      const built = DashCharacter.build(DashCharacter.rabbit());
+      roster.forEach((p, i) => {
+        const look = DashCharacter.PALETTE[i % DashCharacter.PALETTE.length];
+        const texture = DashCharacter.textureFrom(THREE, DashCharacter.dressRabbit(skin, { fur: look.fur, mark: look.mark, number: i + 1 }), cv.width, cv.height);
+        const mats = DashCharacter.materials(THREE, texture);
+        const rig = DashCharacter.toThree(THREE, built, mats.skin, mats.plain, mats.outline, mats.overlay);
+        runners[i].add(rig.object);
+        runners[i].userData.box.visible = false;
+        rigs[i] = rig;
+      });
+    } catch (error) {
+      console.warn("기본 토끼 스킨을 읽지 못해 상자로 그립니다: " + error.message);
+    }
+  })();
+  const movers = roster.map(() => ({ animator: DashCharacter.createAnimator(), last: 0, dropY: null, dropV: 0 }));
+  const cues = roster.map(() => ({ x: 0, y: 0, s: 0, drunk: false, tired: false }));   // 상태이상 표시(머리 위)를 그릴 자리
+  const tagEls = roster.map(() => { const d = document.createElement("div"); el("tags").appendChild(d); return d; });
+  const projected = new THREE.Vector3();
+  const rankRows = roster.map(() => {
+    const row = document.createElement("div");
+    row.appendChild(document.createElement("i"));
+    row.appendChild(document.createElement("span"));
+    el("ranks").appendChild(row);
+    return row;
+  });
+
+  const state = {
+    seed: num("seed", 1, 0, 4294967295, true),
+    cam: query.get("cam") || "follow",
+    who: num("who", 0, 0, roster.length - 1, true),
+    rate: [0.5, 1, 2, 4].includes(Number(query.get("rate"))) ? Number(query.get("rate")) : 1,
+    play: false,
+    hazards: query.get("hazards") !== "0",
+    items: query.get("items") !== "0",
+    track: null, race: null, control: null, prev: null, snap: null,
+    acc: 0, last: 0, tourS: num("s", 0, -10, 10000, false), held: false,
+    frames: 0, fpsAt: 0, fps: 0, worst: 0, rows: new Array(RULES.lanes).fill(0), broke: new Array(RULES.lanes).fill(null)
+  };
+  window.__preview = state;      // 자동 확인용
+
+  // 코스는 그 자리에서 만든다(100~300ms). 워커로 따로 만들어 재시작의 멈춤을 없애 보았으나, 워커가 느리게 도는 환경(자동화 Chrome)에서 재시작이 15초 걸려 되돌렸다(2026-12-18, G9).
+  function start(done) {
+    build(DashCore.generateCourse(state.seed, map.course));
+    if (done) done();
+  }
+  function build(course) {
+    state.fresh = true;      // 다음에 그릴 때 토끼들의 움직임 장치를 새로 만든다
+    if (state.track) { scene.remove(state.track.group); scene.remove(state.track.lights); state.track.dispose(); }
+    const plan = DashTrack.layout(course, map);
+    state.plan = plan;
+    state.track = DashTrack.build(THREE, plan, map);
+    scene.add(state.track.group);
+    scene.add(state.track.lights);
+    scene.fog = state.track.fog;
+    scene.background = state.track.background;
+    state.race = DashCore.createRace({ seed: state.seed, players: roster, course, hazards: state.hazards, continueAfterWin: true });
+    state.control = DashBots.createController(state.seed, roster, state.race.course);
+    state.snap = state.race.snapshot();
+    state.prev = state.snap;
+    state.acc = 0;
+    state.lastEvent = null;
+    state.toast = null;
+    state.known = new Map();   // 본 방해물: id → { type, shape }. 날아오는 아이템은 "s" + id, 폭탄은 "b" + id, 불발 알림은 "f" + id
+    state.dice = new Map();    // 토끼 id → 방금 굴린 눈 { value, time }
+    state.coconutRef = null;   // 지난 경기의 코코넛 번호가 남아 2경기째 건전지 스턴이 코코넛 문구로 나오지 않게 한다(라운드 30 T3)
+    state.useItem = false;
+    el("scrub").max = String(plan.end);
+    el("title").textContent = map.name;
+    // 재질과 도형을 미리 올려 첫 화면에서 끊기지 않게 한다
+    renderer.compile(scene, camera);
+  }
+
+  function stepOnce() {
+    const snap = state.snap;
+    const inputs = state.control.inputs(snap);
+    // 아이템을 끄면 아무도 쓰지 않는다(받기만 한다). 켜면 봇이 제 판단으로 쓴다
+    if (!state.items) for (const id in inputs) inputs[id].item = false;
+    const mine = roster[state.who].id;
+    if (state.play) {
+      // 아이템은 직접 쓰는 것이 먼저다. 얻은 지 4초가 지나도 안 쓰면 봇이 대신 쓴다(쓰지 못한 채 끌고 다니지 않게)
+      const me = state.race.runners.find(r => r.id === mine);
+      if (me.item !== state.itemKind) { state.itemKind = me.item; state.itemSince = state.race.tick; }
+      const auto = !!(inputs[mine] && inputs[mine].item) && state.race.tick - state.itemSince >= 4 * HZ;
+      inputs[mine] = { jump: state.held, item: state.items && (auto || state.useItem) };
+      state.useItem = false;
+    }
+    for (const e of state.race.step(inputs)) {
+      // 고른 토끼에게 일어난 일 가운데 결과가 있는 것만 잠깐 적어 둔다
+      // 굴린 눈은 모든 토끼의 머리 위에 띄운다(누가 무엇을 뽑았는지 서로 보인다)
+      if (e.type === "dice") {
+        state.dice.set(e.id, { value: e.value, time: e.tick / HZ });
+        if (e.id === mine) state.toast = { text: DICE[e.value], tick: e.tick, hold: 3 };
+      }
+      if (e.id !== mine || !WORDS[e.type]) continue;
+      if (e.type === "rage") state.toast = { text: "분노! 충돌이 3번 쌓여 4초 동안 더 빨라집니다", tick: e.tick, hold: 2.5 };
+      // 획득 안내는 급한 안내(예고·맞음·걸림 — 무엇을 어떻게 하라는 지시)가 살아 있는 동안은 양보한다. 한 칸짜리 자리라 덮으면 4초짜리 지시가 0.1초에 잘렸다(라운드 21~34 이월)
+      if (e.type === "pickup" && !(state.toast && state.toast.urgent && e.tick - state.toast.tick < (state.toast.hold || 4) * HZ)) state.toast = { text: "아이템 획득: " + (ITEMS[e.item] || e.item) + " — 머리 위에 모양이 떠 있습니다" + (state.play ? ". " + USE_HINT + " 쓰기" : ""), tick: e.tick, hold: 2 };
+      if (e.type === "itemHit" && e.item === "coconut") state.coconutRef = e.ref;   // 코코넛에 맞은 스턴은 안내문이 건전지와 다르다
+      const what = e.how ? HOW[e.how] || e.how : e.status ? STATUS[e.status] || e.status : e.item ? ITEMS[e.item] || e.item : "";
+      state.lastEvent = { text: WORDS[e.type] + (what ? "(" + what + ")" : ""), tick: e.tick };
+      if (e.type === "stumble" || e.type === "pitFall") state.toast = { text: failText(e), tick: e.tick, urgent: true };
+      // 아이템에 당했을 때: 무엇에 맞았고 무슨 일이 생겼는지
+      else if (e.type === "status" && HIT[e.status] && String(e.ref)[0] !== "d") state.toast = { text: String(e.ref)[0] === "b" ? HIT.bomb : e.status === "stun" && state.coconutRef === e.ref ? HIT.coconut : HIT[e.status], tick: e.tick, hold: 3, urgent: true };
+      else if (e.type === "block") state.toast = { text: "방울이 막았어요", tick: e.tick, hold: 2 };
+    }
+    state.prev = snap;
+    state.snap = state.race.snapshot();
+    // 새로 예고된 방해물이 고른 토끼의 레인 앞쪽이면 무엇이 오고 어떻게 하면 되는지 알린다(예고는 0.8~1초뿐이라 2.5초 동안 띄워 둔다)
+    const p = state.snap.players[state.who];
+    for (const h of state.snap.hazards) {
+      if (state.known.has(h.id)) continue;
+      state.known.set(h.id, h);
+      if (WARN[h.shape || h.type] && h.lanes.includes(p.lane) && h.s + h.length > p.s) state.toast = { text: WARN[h.shape || h.type], tick: state.snap.tick, hold: 2.5, urgent: true };
+    }
+    // 고른 토끼를 노리고 날아오는 아이템도 같은 방식으로 한 번 알린다
+    for (const shot of state.snap.shots) {
+      if (state.known.has("s" + shot.id)) continue;
+      state.known.set("s" + shot.id, shot);
+      if (shot.target === p.id && WARN[shot.kind]) state.toast = { text: WARN[shot.kind], tick: state.snap.tick, hold: 2.5, urgent: true };
+    }
+    // 폭탄: 고른 토끼의 머리에 얹혔거나, 옆 레인의 가까운 토끼에게 얹혔으면 한 번 알린다(터질 때까지 3~5초라 넉넉히 띄운다)
+    for (const bomb of state.snap.bombs) {
+      // 알린 폭탄이 터졌는데 자리가 없으면(폭탄을 인 토끼가 먼저 결승선을 넘음) 불발이다 — 말없이 사라지지 않게 한 번 알린다
+      if (bomb.boomed && bomb.s === null && state.known.has("b" + bomb.id) && !state.known.has("f" + bomb.id)) {
+        state.known.set("f" + bomb.id, bomb);
+        state.toast = { text: "폭탄을 인 토끼가 먼저 결승선을 넘어서 — 폭탄이 불발됐어요", tick: state.snap.tick, hold: 2.5 };
+      }
+      if (bomb.boomed || state.known.has("b" + bomb.id)) continue;
+      const carrier = state.snap.players.find(x => x.id === bomb.target);
+      const mineNow = bomb.target === p.id, close = carrier && Math.abs(carrier.lane - p.lane) <= RULES.bombLanes && Math.abs(carrier.s - p.s) <= RULES.bombReach * 2;
+      if (!mineNow && !close) continue;
+      state.known.set("b" + bomb.id, bomb);
+      state.toast = { text: mineNow ? WARN.bomb : WARN.bombNear, tick: state.snap.tick, hold: 3.5, urgent: true };
+    }
+  }
+
+  const WORDS = { stumble: "걸림", pitFall: "추락", respawn: "다시 올라옴", clear: "통과", trampoline: "트램펄린", pickup: "아이템", rage: "분노", block: "방울이 막음", finish: "도착", bossStun: "불량 토끼를 밟음", status: "상태이상", candyHit: "솜사탕에 맞음", itemHit: "아이템에 맞음", useItem: "아이템 사용" };
+  const HOW = { trip: "넘어짐", bounce: "벽에 튕김(벽이 무너짐)", bonk: "머리 찧음", break: "고리 부서짐" };
+  // 실패했을 때 무엇이 어긋났고 다음에 어떻게 하면 되는지를 한 문장으로 크게 4초 동안 알린다(라운드 9~16 G1: 2초·12px 에 원인이 없었다).
+  const secs = n => Math.round(n / HZ * 10) / 10 + "초";   // 틱 → 초(문구의 길이는 RULES 에서 가져와 규칙과 어긋나지 않게 한다)
+  const FIX = { hurdle: "울타리는 끝까지 눌러 높게 뛰세요", pit: "구덩이는 끝까지 눌러 건너세요", wall: "벽은 끝까지 눌러 높게 뛰세요", window: "창틀은 톡 짧게 누르세요(길게 누르면 가로대에 부딪힙니다)", ring: "고리는 톡 짧게 누르세요", arch: "머리 위 막대는 뛰지 말고 그냥 지나가세요", spinner: "회전 막대는 박자를 보고 지나가세요", tramp: "트램펄린은 밟고 지나가세요", meteor: "유성 구덩이는 끝까지 눌러 건너세요", ram: "돌진하는 불량 토끼는 뛰어넘으세요" };
+  // 방해물 예고. 띠(돌풍·안개·땡볕)는 피할 수 없으니 무슨 일이 생기는지만 알린다.
+  const WARN = { gust: "돌풍 — 띠를 지나는 동안 느려집니다", mist: "당근주 안개 — 지나가면 3초 동안 점프가 조금 늦게 나갑니다", sun: "땡볕 — 지나가면 3초 동안 속도가 잘 붙지 않습니다", meteor: "유성이 떨어져요 — 표시된 자리가 구덩이가 됩니다. 끝까지 눌러 건너세요", hurdle: "불량 토끼가 울타리를 떨어뜨려요 — 끝까지 눌러 넘으세요", arch: "불량 토끼가 막대를 떨어뜨려요 — 뛰지 말고 지나가세요", ram: "불량 토끼가 돌진해요 — 뛰어넘으세요(위에서 밟으면 흐름 +2)",
+    banana: "바나나 껍질이 놓여요 — 뛰어넘으세요(밟으면 미끄러집니다)", coconut: "코코넛이 날아와요 — 방울로만 막습니다(맞으면 " + secs(RULES.coconutStunTicks) + " 동안 넘어져 못 뜁니다)", top: "팽이가 굴러와요 — 맞으면 3초 동안 점프가 거꾸로 나갑니다", battery: "건전지 번개가 와요 — 맞으면 " + secs(RULES.batteryStunTicks) + " 동안 멈춥니다", floss: "솜사탕이 날아와요 — 맞으면 비틀거립니다",
+    bomb: "머리에 폭탄이 얹혔어요 — 3~5초 뒤에 터집니다. 방울로만 막습니다(옆 레인의 가까운 토끼도 함께 걸립니다)", bombNear: "옆 토끼의 폭탄이 곧 터져요 — 바닥 테두리 안에 있으면 함께 걸립니다" };
+  // 아이템에 당한 뒤: 무슨 상태이고 어떻게 하면 되는지
+  const HIT = { slip: "바나나를 밟았어요 — " + secs(RULES.slipTicks) + " 동안 점프가 안 됩니다", confuse: "팽이에 맞았어요 — 3초 동안 톡 누르면 높게, 길게 누르면 낮게 뜁니다", coconut: "코코넛에 맞았어요 — " + secs(RULES.coconutStunTicks) + " 동안 점프와 아이템이 안 됩니다", stun: "건전지에 감전됐어요 — " + secs(RULES.batteryStunTicks) + " 동안 점프와 아이템이 안 됩니다", bomb: "폭탄이 터졌어요 — 잠깐 점프와 아이템이 안 됩니다" };
+  function failText(e) {
+    const id = Number(String(e.ref).slice(1));   // ref 는 "o" + 장애물 id("o0") 또는 "h" + 방해물 id("h3")다
+    const hz = String(e.ref)[0] === "h" ? state.known.get(id) : null;
+    const o = hz ? { type: hz.shape || hz.type } : state.race.course.obstacles.find(x => x.id === id);
+    const what = hz && hz.type === "meteor" && e.type === "stumble" ? "유성에 맞았어요" : e.type === "pitFall" ? "구덩이에 떨어졌어요" : e.how === "bonk" ? "머리를 찧었어요" : e.how === "bounce" ? "벽에 튕겼어요" : e.how === "break" ? "고리를 부수고 지나갔어요" : "걸려 넘어졌어요";
+    const fix = o && FIX[o.type];
+    return what + (fix ? " — " + fix : "");
+  }
+  const STATUS = { slip: "미끄러짐", stun: "스턴", confuse: "혼란", drunk: "음주", tired: "탈진", slow: "느려짐" };
+  // 주사위: 굴린 눈마다 무슨 일이 생겼는지
+  const DICE = { 1: "주사위 1 — 꽝! 잠깐 멈칫합니다(점프와 아이템이 안 됩니다)", 2: "주사위 2 — 꽝! " + secs(RULES.diceSlowTicks) + " 동안 느려집니다", 3: "주사위 3 — 다음 점프가 아주 높이 뜹니다(" + secs(RULES.diceJumpTicks) + " 안, 창틀·고리는 부딪힐 수 있음)", 4: "주사위 4 — " + secs(RULES.candyTicks) + " 동안 빨라집니다", 5: "주사위 5 — 방울이 한 번 막아 줍니다", 6: "주사위 6 — " + secs(RULES.diceRocketTicks) + " 동안 날아갑니다" };
+  const ITEMS = { shield: "방울", candy: "사탕", floss: "솜사탕", balloon: "풍선", rocket: "로켓", banana: "바나나", coconut: "코코넛", top: "팽이", battery: "건전지", bomb: "폭탄", dice: "주사위" };
+  const STATES = { run: "달림", air: "공중", stumble: "넘어짐", stun: "스턴", slip: "미끄러짐", fall: "추락", rocket: "로켓", done: "도착", out: "나감" };
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const look = new THREE.Vector3();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const raw = (now - state.last) / 1000 || 0;
+    const dt = Math.min(0.1, raw); // 경기 진행 시간만 100ms로 자른다
+    state.last = now;
+    state.frames++;
+    state.worst = Math.max(state.worst, raw * 1000); // 최장 프레임 표시는 자르지 않은 실제 간격이다(멈춤이 가려지지 않게)
+    if (now - state.fpsAt >= 1000) {
+      state.fps = Math.round(state.frames * 1000 / (now - state.fpsAt));
+      state.shownWorst = state.worst;
+      state.frames = 0; state.worst = 0; state.fpsAt = now;
+    }
+
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+    }
+
+    // 둘러보기에서는 경기를 멈추고 막대로 위치를 고른다
+    if (state.cam !== "tour" && !state.paused) {
+      state.acc += dt * state.rate;
+      let guard = 0;
+      while (state.acc >= DT && guard++ < 12) { stepOnce(); state.acc -= DT; }
+      if (guard >= 12) state.acc = 0;
+    }
+    const k = state.cam === "tour" || state.paused ? 1 : state.acc / DT;
+    const a = state.prev, b = state.snap;
+    let me = null;
+    b.players.forEach((p, i) => {
+      const q = a.players[i];
+      const s = lerp(q.s, p.s, k);
+      let y = lerp(q.y, p.y, k), vy = p.vy;
+      // 그리는 시각도 틱 사이를 보간한다(위치만 보간하면 주사율이 높은 화면에서 팔다리가 60Hz 로 끊겨 보인다)
+      const m = movers[i], shownAt = lerp(a.time, b.time, k);
+      // 다시 시작했으면 움직임 장치를 새로 만든다. 시각이 줄었는지로 가리지 않는다: 멈춤을 풀면 보간 때문에 그리는 시각이 조금 줄어든다
+      if (state.fresh) { m.animator = DashCharacter.createAnimator(); m.dropY = null; m.last = shownAt; }
+      const dt = Math.max(0, shownAt - m.last);
+      m.last = Math.max(m.last, shownAt);      // 멈춤을 풀어 시각이 조금 줄어도 같은 구간을 두 번 세지 않는다
+      // 공중에서 결승한 토끼는 코어가 더 움직이지 않는다. 화면에서 내려앉힌다
+      if (p.state === "done") {
+        if (m.dropY === null) { m.dropY = y; m.dropV = Math.min(0, p.vy); }
+        ({ y: m.dropY, vy: m.dropV } = DashCharacter.settle(m.dropY, m.dropV, dt));
+        y = m.dropY; vy = m.dropV;
+      } else m.dropY = null;
+      runners[i].position.set(p.x, y, -s);
+      runners[i].visible = true;
+      // 경기 시간으로 움직인다(멈추면 자세도 멈추고, 배속이면 같이 빨라진다)
+      if (rigs[i]) rigs[i].apply(m.animator.update({ state: p.state, v: p.v, vy, y, time: shownAt }, dt));
+      Object.assign(cues[i], { id: p.id, held: p.item || null, rage: p.rageUntil > shownAt, x: p.x, y, s, drunk: p.drunkUntil > shownAt, tired: p.tiredUntil > shownAt, slip: p.slipUntil > shownAt, stun: p.stunUntil > shownAt, confuse: p.confuseUntil > shownAt,
+        shield: p.shield > 0, candy: p.candyUntil > shownAt, balloon: p.balloonUntil > shownAt, rocket: p.state === "rocket",
+        slow: p.slowUntil > shownAt, bigJump: p.bigJumpUntil > shownAt, dice: state.dice.has(p.id) && shownAt >= state.dice.get(p.id).time ? { value: state.dice.get(p.id).value, age: shownAt - state.dice.get(p.id).time } : null });
+      state.rows[p.lane] = p.rows;
+      state.broke[p.lane] = p.broke;
+      if (i === state.who) me = { rank: b.ranks.indexOf(p.id) + 1, s, y, x: p.x, v: p.v, state: p.state, lane: p.lane, flow: p.flow, item: p.item, ill: ["drunk", "tired", "confuse", "slip", "stun", "slow"].filter(n => p[n + "Until"] > shownAt).map(n => STATUS[n] + " " + (p[n + "Until"] - shownAt).toFixed(1) + "초")
+          // 머리에 얹힌 폭탄은 터질 때까지 남은 시간을 계속 적어 둔다(안내문은 다른 안내에 덮일 수 있다)
+          .concat(p.bigJumpUntil > shownAt ? ["큰 점프 대기 " + (p.bigJumpUntil - shownAt).toFixed(1) + "초"] : [])
+          .concat(b.bombs.filter(x => !x.boomed && x.target === p.id).map(x => "머리 위 폭탄 " + Math.max(0, x.boomAt - shownAt).toFixed(1) + "초 뒤 터짐")).join(" · ") };
+    });
+    state.fresh = false;
+
+    let focus;
+    if (state.cam === "tour") {
+      focus = state.tourS;
+      camera.fov = 60;
+      camera.position.set(0, 4.2, -(focus - 8));
+      look.set(0, 1.0, -(focus + 10));
+    } else if (state.cam === "top") {
+      focus = me.s;
+      camera.fov = 50;
+      camera.position.set(0, 26, -(focus + 6));
+      look.set(0, 0, -(focus + 6.01));
+    } else {
+      // 3인칭: 토끼 뒤·위. 빠를수록 시야각이 넓어진다
+      focus = me.s;
+      camera.fov = 60 + Math.max(0, me.v - RULES.baseSpeed) * 1.6;
+      camera.position.set(me.x * 0.8, 3.3 + Math.max(0, me.y) * 0.35, -(focus - 6.4));
+      look.set(me.x * 0.9, 1.1 + Math.max(0, me.y) * 0.3, -(focus + 9));
+    }
+    camera.updateProjectionMatrix();
+    camera.lookAt(look);
+    if (state.cam !== "tour") { state.tourS = focus; el("scrub").value = String(focus); }
+
+    state.track.update({ s: focus, tick: b.tick, time: now / 1000, ghost: state.cam !== "tour" && state.cam !== "top", rows: state.cam === "tour" ? null : state.rows, broke: state.cam === "tour" ? null : state.broke,
+      at: lerp(a.time, b.time, k), hazards: b.hazards, boss: b.boss && a.boss ? Object.assign({}, b.boss, { s: lerp(a.boss.s, b.boss.s, k) }) : b.boss, runners: cues,
+      // 날아가는 아이템: 던진 토끼와 맞을 토끼의 지금 자리 사이를 날아간 정도(k)만큼 간다
+      shots: b.shots.map(x => ({ kind: x.kind, k: (lerp(a.time, b.time, k) - x.firedAt) / Math.max(DT, x.hitAt - x.firedAt), from: cues.find(c => c.id === x.from), to: cues.find(c => c.id === x.target) })),
+      // 폭탄: 터지기 전에는 인 토끼의 지금 자리를 따라가고, 터진 뒤에는 터진 자리에 남는다
+      bombs: b.bombs.map(x => ({ boomed: x.boomed, left: x.boomAt - lerp(a.time, b.time, k), age: lerp(a.time, b.time, k) - x.boomAt, at: cues.find(c => c.id === x.target), s: x.s, x: x.lane === null ? null : DashTrack.laneX(x.lane) })) });
+    renderer.render(scene, camera);
+
+    const zone = DashTrack.zoneAt(map, focus);
+    const info = renderer.info.render;
+    const fastest = roster.findIndex(p => p.id === b.ranks[0]);
+    el("info").textContent = narrowView()
+      // 라운드 34 R31④: 320×211 에서 보이는 줄은 3줄뿐이라(clientH 61) 위치·자동 진행 줄과 경기·선두 두 줄이 늘 잘렸다. 위치·자동 진행 안내는 넓은 화면과 상단 막대(직접 뛰기 단추)에 있으니 좁은 화면에서는 빼고, 경기 시간과 선두를 한 줄로 합친다
+      // 좁은 화면: 폭이 136px 라 한 줄이 10자 안팎이다. 넘치면 윗줄부터 잘리므로 덜 중요한 줄(위치 포함)을 위에, 내 아이템·순위·속도를 아래에, 가장 급한 상태이상을 맨 아래에 둔다(라운드 31 ④, 33 에서 위치 줄이 맨 아래를 차지해 상태이상이 잘려 순서를 바꿨다)
+      ? [
+        "경기 " + b.time.toFixed(1) + "초" + (b.winner ? " · 우승" : state.paused ? " · 멈춤" : " · 선두 " + (/(\d+)$/.exec(roster[fastest].name) || [0, roster[fastest].name])[1]),   // 멈춤·우승일 때는 선두를 뺀다(경기 시간이 한 줄에 온전히 보여야 한다)
+        // 라운드 35 R31④: 아이템·상태이상·최근이 한꺼번에 오면 5줄이 되어(scrollH 105, clientH 61) 맨 위 경기·선두 줄이 잘렸다. 어떤 경우에도 3줄(경기·선두 / 순위·속도 / 아이템·상태이상·최근 중 가장 급한 것)로 줄인다. 선두는 번호만 남긴다
+        me ? me.rank + "위 · 속도 " + me.v.toFixed(1) : "",
+        (() => {
+          const item = me && me.item ? (ITEMS[me.item] || me.item) + (state.play ? (COARSE ? " (버튼)" : " (X)") : "") : "", ill = me && me.ill ? me.ill : "";
+          const recent = state.lastEvent && b.tick - state.lastEvent.tick < 2 * HZ && state.lastEvent.text.length <= 9 ? "최근: " + state.lastEvent.text : "";
+          return ill ? "상태: " + ill : item ? "아이템: " + item : recent;   // 좁은 화면은 한 줄뿐이라 급한 상태이상을 먼저 보인다(상태이상 문구는 "기절 1.0초" 처럼 7자 이상이라 아이템과 합치면 한 줄에 안 들어간다)
+        })()
+      ].filter(Boolean).join("\n")
+      : map.name + " · 시드 " + state.seed + " · " + zone.name + "\n" +
+      "위치 " + focus.toFixed(1) + " / " + state.plan.length + " m" + (me ? " · 속도 " + me.v.toFixed(1) + " · " + me.state + " · 레인 " + (me.lane + 1) + " · " + me.rank + "위" : "") + "\n" +
+      (state.play ? "직접 뛰는 중 — 끄기: Esc 또는 '직접 뛰기' 버튼\n" : "자동 진행 중 — 직접 뛰려면 스페이스 또는 화면 누르기\n") +
+      (me && me.item ? "가진 아이템: " + (ITEMS[me.item] || me.item) + (state.play ? " — " + USE_FULL + "(4초 뒤엔 봇이 씁니다)" : "") + "\n" : "") +
+      (me && me.ill ? "상태이상: " + me.ill + "\n" : "") +
+      (state.lastEvent && b.tick - state.lastEvent.tick < 2 * HZ ? "최근: " + state.lastEvent.text + "\n" : "") +
+      "경기 " + b.time.toFixed(1) + "초(틱 " + b.tick + ") · " + b.phase + (state.paused ? " · 멈춤" : "") + (b.winner ? " · 우승 " + b.winner : "") +
+      "\n" + state.fps + " fps · 최장 프레임 " + (state.shownWorst || 0).toFixed(0) + "ms · 그리기 " + info.calls + "회 · 삼각형 " + info.triangles;
+    state.calls = info.calls; state.triangles = info.triangles;
+    const toast = state.toast && b.tick - state.toast.tick < (state.toast.hold || 4) * HZ ? state.toast.text : "";
+    // 좁은 화면은 " — " 뒤(어떻게 하면 되는지)만, 괄호 보충은 빼고 보인다(주사위 안내는 눈 번호와 괄호가 뜻이라 그대로 둔다). 앞부분(무엇이 왔는지)은 화면의 표시·움직임으로 이미 보인다. 그래야 한 줄(20px)에 들어간다
+    const narrow = narrowView();
+    const pick = /^아이템 획득: /.test(toast);   // 획득 문구는 뒤쪽이 11종 모두 같아서 아이템 이름을 남긴다("방울 획득 · X 키로 쓰기")
+    el("toast").textContent = narrow && pick ? toast.split(" — ")[0].replace("아이템 획득: ", "") + " 획득" + (toast.indexOf(USE_HINT + " 쓰기") >= 0 ? " · " + USE_HINT + " 쓰기" : "") : narrow && !/^주사위/.test(toast) ? toast.split(" — ").pop().replace(/\(.*$/, "") : toast; el("toast").style.display = toast ? "block" : "none";
+
+    // 출발 전 3·2·1, 출발 직후 GO!, 결승 뒤에는 Winner 와 3등까지 등수(박스 없는 큰 글자)
+    if (b.winner && state.winSeen === undefined) state.winSeen = b.tick;
+    if (!b.winner) state.winSeen = undefined;
+    const big = el("big");
+    if (b.phase === "countdown") { big.textContent = String(Math.max(1, Math.ceil(b.countdown))); big.className = ""; }
+    else if (b.winner && b.tick - state.winSeen < 8 * HZ) {
+      const top3 = b.ranks.filter(id => b.players[roster.findIndex(p => p.id === id)].finishTime !== null).slice(0, 3);
+      // 좁은 화면은 한 줄(Winner)만 둔다. 둘째 줄(1~3등)은 머리 위 등수 라벨과 같은 정보인데 320×211 에서 라벨 8개 중 7개를 덮었다(라운드 30 P2)
+      big.textContent = "Winner! " + roster[roster.findIndex(p => p.id === b.winner)].name + (narrowView() ? "" : "\n" + top3.map((id, n) => (n + 1) + "등 " + roster[roster.findIndex(p => p.id === id)].name).join("   "));
+      big.className = "small";
+    } else if (b.tick < 0.8 * HZ) { big.textContent = "GO!"; big.className = ""; }
+    else big.textContent = "";
+    // 결승선을 넘은 토끼는 머리 위에 등수를, 아이템을 든 토끼는 그 이름을 띄운다(등수가 이긴다). 화면 밖이면 숨긴다
+    // 이름 라벨은 든 아이템 도형(track.js r.y+1.8, 라운드 34 에서 2.55 에서 낮춤) 바로 위에 오도록 한 단계 더 높게 잡는다.
+    // 8마리 전원에 붙이면 겹쳐(320×211 에서 최대 12쌍) 고른 토끼와 그 바로 앞 순위 한 마리에게만 붙인다(사용자는 이름을 머리 위에 띄우라고만 했다 — 두 마리로 줄인 것은 겹침을 피하려는 구현 판단이다)
+    const myRank = b.ranks.indexOf(b.players[state.who].id);
+    b.players.forEach((p, i) => {
+      const tag = tagEls[i], done = p.finishTime !== null;
+      const named = i === state.who || b.ranks.indexOf(p.id) === myRank - 1;
+      const label = done ? (b.ranks.indexOf(p.id) + 1) + "등" : (p.item && named ? ITEMS[p.item] : null);
+      if (label === null) { tag.style.display = "none"; return; }
+      projected.set(runners[i].position.x, runners[i].position.y + (done ? 2.1 : 2.3), runners[i].position.z).project(camera);
+      const onScreen = projected.z < 1 && Math.abs(projected.x) < 1.1 && projected.y > -1.1 && projected.y < 1.1;
+      const topPx = (1 - projected.y) / 2 * innerHeight;
+      tag.style.display = onScreen && (done || topPx > el("top").offsetHeight + 24) ? "block" : "none";   // 상단 막대 밑으로 들어가는 이름은 숨긴다
+      if (tag.style.display === "none") return;
+      tag.textContent = label;
+      tag.style.left = ((projected.x + 1) / 2 * 100) + "vw"; tag.style.top = ((1 - projected.y) / 2 * 100) + "vh";
+    });
+
+    // 8명 순위판. 고른 토끼는 굵게.
+    b.ranks.forEach((id, place) => {
+      const i = roster.findIndex(p => p.id === id);
+      const p = b.players[i];
+      const row = rankRows[place];
+      row.className = i === state.who ? "me" : "";
+      row.firstChild.style.background = DashCharacter.PALETTE[i % DashCharacter.PALETTE.length].mark;
+      row.lastChild.textContent = (place + 1) + "위 " + roster[i].name + " · " + (p.finishTime !== null ? p.finishTime.toFixed(2) + "초" : p.s.toFixed(0).padStart(3) + "m") + " · " + (STATES[p.state] || p.state) + (p.item ? " · " + (ITEMS[p.item] || p.item) : "");
+    });
+  }
+
+  // 조작
+  function setCam(name) {
+    state.cam = name;
+    for (const c of ["follow", "tour", "top"]) el("cam-" + c).setAttribute("aria-pressed", String(c === name));
+  }
+  el("seed").value = String(state.seed);
+  // 코스를 만드는 데 0.2~0.9초가 걸린다. 그동안 화면이 멈춘 것처럼 보이지 않게 먼저 알리고 다음 차례에 만든다.
+  function restart() {
+    el("title").textContent = "코스를 만드는 중…";
+    setTimeout(start, 20);
+  }
+  el("seed").addEventListener("change", () => { const v = Number(el("seed").value); state.seed = Number.isFinite(v) && v >= 0 ? Math.floor(v) >>> 0 : 1; el("seed").value = String(state.seed); releaseFocus(); restart(); });
+  el("restart").addEventListener("click", restart);
+  for (const c of ["follow", "tour", "top"]) el("cam-" + c).addEventListener("click", () => setCam(c));
+  roster.forEach((p, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = (i + 1) + ". " + p.name; el("who").appendChild(o); });
+  el("who").value = String(state.who);
+  el("who").addEventListener("change", () => { const v = Number(el("who").value); if (Number.isInteger(v) && v >= 0 && v < roster.length) state.who = v; releaseFocus(); });
+  el("rate").value = String(state.rate);
+  el("rate").addEventListener("change", () => { const v = Number(el("rate").value); if ([0.5, 1, 2, 4].includes(v)) state.rate = v; releaseFocus(); });
+  function setPlay(on) { state.play = on; el("play").setAttribute("aria-pressed", String(on)); }
+  el("play").addEventListener("click", () => setPlay(!state.play));
+  function setPaused(on) { state.paused = on; state.acc = 0; el("pause").setAttribute("aria-pressed", String(on)); }
+  function oneTick() { setPaused(true); if (state.cam !== "tour") stepOnce(); }
+  el("pause").addEventListener("click", () => setPaused(!state.paused));
+  el("tick").addEventListener("click", oneTick);
+  el("scrub").addEventListener("input", () => { state.tourS = Number(el("scrub").value); setCam("tour"); });
+  // 판정 상자(앞뒤 0.6 × 높이 1.0, 규칙이 실제로 쓰는 몸)를 토끼 위에 겹쳐 본다. 보이는 몸과 얼마나 다른지 확인하는 용도다
+  const hitMat = new THREE.MeshBasicMaterial({ color: "#00a3ff", wireframe: true });
+  const hitBoxes = runners.map(r => { const m = new THREE.Mesh(boxGeo, hitMat); m.visible = false; r.add(m); return m; });
+  function setHitbox(on) {
+    state.hitbox = on;
+    el("hitbox").setAttribute("aria-pressed", String(on));
+    hitBoxes.forEach(m => { m.visible = on; });
+  }
+  el("hitbox").addEventListener("click", () => setHitbox(!state.hitbox));
+  // 방해물은 경기를 만들 때 정해지므로 바꾸면 다시 시작한다
+  el("hazards").setAttribute("aria-pressed", String(state.hazards));
+  el("hazards").addEventListener("click", () => { state.hazards = !state.hazards; el("hazards").setAttribute("aria-pressed", String(state.hazards)); restart(); });
+  // 아이템은 켜고 끄는 순간부터 적용된다(이미 놓인 바나나나 날아가는 것은 그대로 간다)
+  el("items").setAttribute("aria-pressed", String(state.items));
+  el("items").addEventListener("click", () => { state.items = !state.items; el("items").setAttribute("aria-pressed", String(state.items)); });
+  // 스페이스·화면 누르기로 바로 직접 뛰기를 켠다. 둘러보기·멈춤 상태면 따라가기·진행으로 되돌려, "재생 중"인데 0틱인 상태를 만들지 않는다(라운드 16 G8).
+  // 버튼·입력칸에 포커스가 있을 때의 스페이스는 그 컨트롤의 것이다(G7). 마우스로 버튼을 누른 뒤에는 포커스를 풀어 스페이스가 다시 점프로 간다.
+  const isControl = t => !!t && (/^(SELECT|TEXTAREA|A)$/.test(String(t.tagName || "")) || (String(t.tagName || "") === "INPUT" && t.type !== "range"));   // 버튼·스크러버는 Enter 로 누르고 스페이스는 점프다(G11)
+  const narrowView = () => window.innerWidth <= 800 || window.innerHeight <= 500;
+  function releaseFocus() { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); }   // 컨트롤에 갇힌 포커스를 풀어 스페이스가 다시 점프로 간다(G-17-01)
+  function startPlaying() { if (state.cam === "tour") setCam("follow"); if (state.paused) setPaused(false); if (!state.play) setPlay(true); }
+  window.addEventListener("keydown", e => {
+    if (e.code === "Space") { if (isControl(e.target)) return; startPlaying(); state.held = true; e.preventDefault(); }
+    else if (e.code === "Escape") { setPlay(false); state.held = false; releaseFocus(); }   // 켠 직접 뛰기를 끄는 키(G16)
+    else if (e.code === "KeyP") setPaused(!state.paused);
+    else if (e.code === "Period") oneTick();
+    else if (e.code === "KeyB") setHitbox(!state.hitbox);
+    else if (e.code === "KeyX") { if (isControl(e.target)) return; if (!state.play || state.paused) startPlaying(); else state.useItem = true; }   // 직접 뛰는 중에만 센다. 아니면 눌러 둔 것이 다음 플레이 첫 틱에 저절로 나간다
+  });
+  window.addEventListener("keyup", e => { if (e.code === "Space") state.held = false; });
+  el("useitem").addEventListener("click", () => { startPlaying(); state.useItem = true; });
+  canvas.addEventListener("pointerdown", () => { releaseFocus(); startPlaying(); state.held = true; });
+  window.addEventListener("pointerup", () => { state.held = false; });
+  window.addEventListener("click", e => { if (e.detail > 0 && e.target && e.target.blur && String(e.target.tagName) === "BUTTON") e.target.blur(); });
+  window.addEventListener("blur", () => { state.held = false; });   // 창을 벗어나면 누른 채로 남지 않는다(G14)
+  window.addEventListener("pointercancel", () => { state.held = false; });
+
+  // 상단 막대를 접는다(라운드 15 G2: 390×844 에서 상단이 24%). 좁은 화면에서는 처음부터 접어 둔다.
+  function setFold(on) { el("top").classList.toggle("folded", on); setTimeout(() => { if (typeof updateTopH === "function") updateTopH(); }, 0); el("fold").setAttribute("aria-pressed", String(on)); el("fold").textContent = on ? "펼치기" : "접기"; }
+  let foldByUser = false, lastNarrow = narrowView();
+  // 막대 높이를 오버레이 기준값으로 쓰되 화면 높이의 40% 를 넘기지 않는다(펼친 막대가 클 때 토스트가 도로 한가운데로 밀려 내려오지 않게). 글꼴 로딩·줄바꿈 변화도 자동으로 다시 잰다(G-19-04).
+  function updateTopH() { document.documentElement.style.setProperty("--top-h", Math.min(el("top").offsetHeight || 56, (window.innerHeight || 1e4) * 0.4) + "px"); }
+  if (typeof ResizeObserver === "function") new ResizeObserver(updateTopH).observe(el("top"));
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(updateTopH);
+  el("fold").addEventListener("click", () => { foldByUser = true; setFold(!el("top").classList.contains("folded")); });
+  function applyNarrow() { const n = narrowView(); if (n !== lastNarrow) { lastNarrow = n; foldByUser = false; } document.body.classList.toggle("narrow", n); if (!foldByUser) setFold(n); updateTopH(); }
+  applyNarrow();
+  window.addEventListener("resize", applyNarrow);   // 창 크기·확대가 바뀌면 다시 판단한다(G-17-07, 15)
+
+  setCam(["follow", "tour", "top"].includes(state.cam) ? state.cam : "follow");
+  el("info").textContent = "코스를 만드는 중…";
+  setTimeout(() => start(() => requestAnimationFrame(frame)), 20);
+})();
+</script>
+</body>
+</html>

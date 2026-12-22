@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4faff" />
+    <title>Jury Run! | 구름섬 토끼 달리기</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23bfe6ff'/%3E%3Cpath d='M17 22Q12 4 18 6q4 1 5 13h2q1-12 5-13 6-2 1 16 7 4 4 11-3 6-11 6t-11-6q-3-7 4-11z' fill='%23fa91ac' stroke='%232b2340' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="game/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap topbar">
+        <a href="#home" class="brand" id="brand" aria-label="Jury Run! 홈"
+          ><svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="22" fill="#bfe6ff" />
+            <path
+              d="M17 22Q12 4 18 6q4 1 5 13h2q1-12 5-13 6-2 1 16 7 4 4 11-3 6-11 6t-11-6q-3-7 4-11z"
+              fill="#fa91ac"
+              stroke="#2b2340"
+              stroke-width="2.4"
+              stroke-linejoin="round"
+            /></svg
+          ><span>Jury Run<span class="brand-dot">!</span></span></a
+        >
+        <div class="top-actions">
+          <button class="text-button" id="help"><i data-icon="book"></i><span>게임 방법</span></button>
+          <!-- 소리는 경기 화면(작업 순서 11단계)에서 넣는다. 그때까지 버튼은 숨겨 둔다. -->
+          <button id="audio" class="icon-button hidden" aria-label="소리 켜기" title="소리 켜기"><i data-icon="mute"></i></button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 홈 -->
+    <main class="wrap" id="home">
+      <section class="hero" aria-labelledby="title">
+        <div class="hero-copy">
+          <div class="world-tag"><i data-icon="flag"></i> 토끼 여덟 마리의 달리기 시합</div>
+          <h1 id="title" lang="en">Jury Run<span>!</span></h1>
+          <p class="subtitle">구름섬 토끼 달리기</p>
+          <p>달리기는 토끼가 알아서 해요. 장애물을 뛰어넘고 아이템으로 순위를 뒤집으세요.</p>
+          <div class="traits">
+            <span><i data-icon="users"></i> 최대 8명</span><span><i data-icon="timer"></i> 한 판 약 1분</span>
+          </div>
+        </div>
+        <div class="hero-stage stage-slot" id="heroSlot"></div>
+      </section>
+      <div class="setup-grid">
+        <section class="panel rider">
+          <div class="section-title">
+            <i data-icon="bunny"></i>
+            <h2>내 캐릭터</h2>
+          </div>
+          <div class="me-card">
+            <div class="me-chip" id="meChip" aria-hidden="true">1</div>
+            <div class="me-text"><strong id="meName"></strong><span id="meLook"></span></div>
+            <button id="dress" class="secondary">꾸미기</button>
+          </div>
+        </section>
+        <section class="panel play">
+          <div class="section-title">
+            <i data-icon="gamepad"></i>
+            <h2>플레이</h2>
+          </div>
+          <div class="play-buttons">
+            <button id="create" class="primary"><i data-icon="plus"></i> 방 만들기</button>
+            <button id="join" class="secondary"><i data-icon="key"></i> 코드로 참가</button>
+          </div>
+          <label class="hide-code" for="hideCode"><input type="checkbox" id="hideCode" disabled aria-describedby="hideCodeWhy" /> 입장 코드 가리기 <small id="hideCodeWhy">(방 접속이 준비되면 쓸 수 있어요)</small></label>
+          <div class="play-links">
+            <button id="solo" title="봇 일곱 마리와 달리기"><i data-icon="shoe"></i> 혼자 달리기</button><span></span
+            ><button id="spectate"><i data-icon="eye"></i> 관전하기</button>
+          </div>
+        </section>
+      </div>
+      <p class="notice" id="homeNotice" role="status"></p>
+    </main>
+
+    <!-- 캐릭터 로비: 닉네임·색·캐릭터를 고르고 확정한다 -->
+    <main class="wrap hidden" id="locker">
+      <section class="panel locker-panel">
+        <div class="section-title">
+          <i data-icon="bunny"></i>
+          <h1>캐릭터 로비</h1>
+        </div>
+        <p class="muted" id="lockerLead">닉네임과 색, 캐릭터를 정해요. 여기서 정한 모습으로 대기실에 들어가요.</p>
+        <div class="locker-grid">
+          <div>
+            <div class="locker-stage stage-slot" id="lockerSlot"></div>
+            <div class="stage-tools" role="group" aria-label="보는 방향과 자세">
+              <button class="chip-button" id="faceFront">앞</button>
+              <button class="chip-button" id="faceBack">뒤</button>
+              <button class="chip-button" id="poseRest" data-pose="rest" aria-pressed="true">서기</button>
+              <button class="chip-button" id="poseRun" data-pose="run" aria-pressed="false">달리기</button>
+              <button class="chip-button" id="poseCheer" data-pose="cheer" aria-pressed="false">환호</button>
+            </div>
+            <p class="stage-hint">끌어서 돌려 보세요. 그림을 누른 뒤 ← → 키로도 돌릴 수 있어요.</p>
+          </div>
+          <div class="locker-form identity">
+            <label for="nickname">닉네임</label
+            ><input id="nickname" maxlength="12" autocomplete="nickname" placeholder="닉네임 입력" aria-describedby="notice" />
+            <fieldset>
+              <legend>색 <span id="colorName"></span></legend>
+              <div id="swatches" class="swatches"></div>
+            </fieldset>
+            <fieldset>
+              <legend>캐릭터</legend>
+              <div class="kind-pick" role="group" aria-label="캐릭터 종류">
+                <button class="chip-button" data-kind="rabbit" aria-pressed="true">기본 토끼</button>
+                <button class="chip-button" data-kind="skin" aria-pressed="false">스킨 올리기</button>
+                <button class="chip-button" data-kind="model" aria-pressed="false">모델 올리기</button>
+              </div>
+              <div class="upload-row hidden" id="skinRow">
+                <label class="file-button">스킨 PNG 고르기<input type="file" id="skinFile" accept="image/png" /></label>
+              </div>
+              <label class="check-row hidden" id="earRow"><input type="checkbox" id="earBand" checked /> 토끼 귀 머리띠 씌우기</label>
+              <div class="upload-row hidden" id="modelRow">
+                <label class="file-button">모델 .geo.json<input type="file" id="modelFile" accept=".json,application/json" /></label>
+                <label class="file-button">모델의 그림 PNG<input type="file" id="textureFile" accept="image/png" /></label>
+              </div>
+              <p class="stage-hint hidden" id="kindHint"></p>
+            </fieldset>
+            <p class="locker-note" id="notice" role="status"></p>
+            <div class="hidden" id="codeRow">
+              <label for="code">접속 코드</label
+              ><input id="code" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="숫자 네 자리" />
+            </div>
+            <div class="locker-actions">
+              <button id="confirm" class="primary"><span id="confirmText">저장</span></button>
+              <button id="lockerBack" class="secondary">뒤로</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 게임 대기실: 참가자 전원을 한 장면에 세우고, 자리와 봇을 정하고, ready 뒤 시작한다 -->
+    <main class="wrap hidden" id="room">
+      <section class="panel lobby-panel">
+        <div class="lobby-head">
+          <div class="section-title">
+            <i data-icon="flag"></i>
+            <h1>게임 대기실</h1>
+          </div>
+          <div class="room-code hidden" id="roomCodeBox">
+            <div><small>접속 코드</small><strong id="roomCode"></strong></div>
+            <button class="icon-button" id="copy" aria-label="접속 코드 복사"><i data-icon="copy"></i></button>
+          </div>
+        </div>
+        <p class="muted" id="roomInfo"></p>
+        <div class="lobby-stage" id="lobbyStage">
+          <canvas id="lobbyCanvas" aria-label="참가자들"></canvas>
+          <div class="lobby-tags" id="lobbyTags" aria-hidden="true"></div>
+        </div>
+        <p class="stage-hint">끌어서 모두를 돌려 볼 수 있어요.</p>
+        <div class="room-heading">
+          <h2>자리</h2>
+          <span id="capacity"></span>
+        </div>
+        <div class="seat-tools hidden" id="seatTools">
+          <button class="chip-button" id="fillBots">빈자리를 모두 봇으로</button>
+          <button class="chip-button" id="clearBots">봇을 모두 빼기</button>
+        </div>
+        <ul id="roster" class="roster seats"></ul>
+        <div class="room-actions">
+          <button id="readyBtn" class="primary hidden" aria-pressed="false"><span id="readyText">준비 완료</span></button>
+          <button id="start" class="primary hidden"><i data-icon="flag"></i> <span id="startText">경기 시작</span></button>
+          <button id="leave" class="secondary">나가기</button>
+        </div>
+        <p id="roomNotice" class="notice" role="status"></p>
+      </section>
+    </main>
+
+    <!-- 경기 화면: 작업 순서 11단계에서 만든다 -->
+    <main class="hidden run-wrap" id="game">
+      <div class="run-view" id="runView">
+        <canvas id="runCanvas" aria-label="경기 화면. 화면을 누르거나 스페이스로 점프합니다."></canvas>
+        <div class="run-tags" id="runTags" aria-hidden="true"></div>
+        <div class="run-top">
+          <b id="runRank"></b>
+          <div class="run-progress" id="runProgress" aria-hidden="true"><i class="run-goal"></i></div>
+          <span id="runClock"></span>
+        </div>
+        <p class="run-status" id="runStatus"></p>
+        <div class="run-big" id="runBig" role="status"></div>
+        <p class="run-toast hidden" id="runToast" role="status"></p>
+        <button id="runItem" class="run-item" disabled><small>아이템</small><span id="runItemName">없음</span></button>
+        <button id="runExit" class="run-exit" aria-label="경기 나가기"><i data-icon="close"></i></button>
+        <div class="run-result hidden" id="runResult" role="status">
+          <div>
+            <h2 id="runResultTitle"></h2>
+            <ol id="runResultList"></ol>
+            <div class="run-result-actions">
+              <button id="runAgain" class="primary">대기실로</button>
+              <button id="runHome" class="secondary">홈으로</button>
+            </div>
+          </div>
+        </div>
+        <!-- 준비가 안 됐을 때(그래픽을 못 쓰는 브라우저 등)의 안내 -->
+        <section class="panel soon hidden" id="runFail">
+          <p id="gameSoon"></p>
+          <button id="gameBack" class="secondary">홈으로</button>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="dialog">
+      <div class="dialog-body">
+        <button class="dialog-close icon-button" aria-label="닫기"><i data-icon="close"></i></button>
+        <div id="dialogContent"></div>
+      </div>
+    </dialog>
+    <script src="vendor/three.min.js"></script>
+    <script src="base/sim.js"></script>
+    <script src="base/physics.js"></script>
+    <script src="core/dash.js"></script>
+    <script src="core/dash-bots.js"></script>
+    <script src="dash/character.js"></script>
+    <script src="dash/turntable.js"></script>
+    <script src="dash/maps.js"></script>
+    <script src="dash/track.js"></script>
+    <script src="vendor/peerjs.min.js"></script>
+    <script src="game/ui.js"></script>
+    <script src="game/home.js"></script>
+    <script src="game/network.js"></script>
+    <script src="game/lobby.js"></script>
+    <script src="game/race.js"></script>
+  </body>
+</html>

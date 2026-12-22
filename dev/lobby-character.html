@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jury Run! 대기실 캐릭터 돌려 보기</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: linear-gradient(#bfe6ff, #ffe9f3); color: #2b2340; font: 15px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; }
+  main { max-width: 420px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 10px; }
+  .card { background: #fffdfb; border: 2px solid #2b2340; border-radius: 16px; padding: 12px; }
+  #stage { width: 100%; aspect-ratio: 1 / 1; display: block; border-radius: 12px; background: radial-gradient(circle at 50% 35%, #ffffff, #ffe1ee); outline-offset: 3px; }
+  #stage:focus-visible { outline: 3px solid #0066db; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  .row > span { font-weight: 600; margin-right: 2px; }
+  button { min-width: 40px; min-height: 40px; padding: 4px 10px; border: 2px solid #2b2340; border-radius: 10px; background: #ffffff; color: #2b2340; font: inherit; font-weight: 600; cursor: pointer; }
+  button[aria-pressed="true"] { background: #2b2340; color: #ffffff; }
+  button:focus-visible { outline: 3px solid #0066db; outline-offset: 2px; }
+  #looks button { display: inline-flex; align-items: center; gap: 5px; }
+  #looks i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; display: inline-block; }
+  #note { margin-top: 10px; min-height: 1.5em; color: #521300; }
+  .hint { color: #4a4063; font-size: 13.5px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>대기실: 내 캐릭터</h1>
+  <p>끌어서 360도 돌려 본다. 가만히 두면 천천히 돈다.</p>
+  <div class="card">
+    <canvas id="stage"></canvas>
+    <div class="row"><label for="name">이름</label> <input id="name" maxlength="12" autocomplete="off" placeholder="참가자 이름" style="font:inherit;padding:6px 10px;border-radius:8px;border:1px solid #8886;width:9em"></div>
+    <div class="row" id="looks" role="group" aria-label="참가자 번호"><span>번호</span></div>
+    <div class="row" id="poses" role="group" aria-label="자세">
+      <span>자세</span>
+      <button data-pose="rest" aria-pressed="true">서기</button>
+      <button data-pose="run" aria-pressed="false">달리기</button>
+      <button data-pose="air" aria-pressed="false">공중</button>
+      <button data-pose="stumble" aria-pressed="false">넘어짐</button>
+      <button data-pose="cheer" aria-pressed="false">환호</button>
+    </div>
+    <div class="row">
+      <button id="front">앞</button>
+      <button id="back">뒤</button>
+      <button id="reset">처음 방향</button>
+    </div>
+    <div class="hint">마우스·손가락으로 끌기, 휠·두 손가락으로 당기기, 그림을 누른 뒤 ←/→ 15도씩, ↑/↓ 기울이기, Home 처음 방향.</div>
+    <div id="note" role="status" aria-live="polite"></div>
+  </div>
+</main>
+
+<script src="../vendor/three.min.js"></script>
+<script src="../base/physics.js"></script>
+<script src="../dash/character.js?v=names16"></script>
+<script src="../dash/turntable.js"></script>
+<script>
+(async function () {
+  "use strict";
+  const el = id => document.getElementById(id);
+  const C = DashCharacter;
+  const note = text => { el("note").textContent = text; };
+
+  const table = DashTurntable.create(THREE, el("stage"), { label: "내 캐릭터" });
+  window.__lobby = { table };      // 자동 확인용
+
+  let skin;
+  try {
+    const response = await fetch("../assets/characters/rabbit.png");
+    if (!response.ok) throw Error(String(response.status));
+    const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const cv = document.createElement("canvas");
+    cv.width = bitmap.width; cv.height = bitmap.height;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0);
+    skin = { width: cv.width, height: cv.height, rgba: ctx.getImageData(0, 0, cv.width, cv.height).data };
+  } catch (error) {
+    note("기본 토끼 스킨을 읽지 못했습니다(" + error.message + "). 저장소 루트에서 서버를 띄워 여세요.");
+    return;
+  }
+
+  const view = { index: 0, name: "", pose: "rest", rig: null, materials: null, texture: null };
+  function wear(index) {
+    if (view.rig) {
+      table.set(null);
+      view.rig.dispose();
+      for (const m of Object.values(view.materials)) m.dispose();
+      view.texture.dispose();
+    }
+    const look = C.lookFor(view.name, index);
+    view.index = index;
+    const dressed = C.dressLook(skin.rgba, look);
+    view.texture = C.textureFrom(THREE, dressed.rgba, dressed.width, dressed.height);
+    view.materials = C.materials(THREE, view.texture);
+    view.rig = C.toThree(THREE, C.builtFor(look), view.materials.skin, view.materials.plain, view.materials.outline, view.materials.overlay);
+    table.set(view.rig.object);
+    table.setFloor(look.mark);
+    el("looks").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+    note(look.special ? look.special + "의 차림새." : (index + 1) + "번 차림새.");
+  }
+  C.PALETTE.forEach((look, i) => {
+    const b = document.createElement("button");
+    b.setAttribute("aria-pressed", "false");
+    b.setAttribute("aria-label", (i + 1) + "번");
+    const dot = document.createElement("i");
+    dot.style.background = look.mark;
+    b.appendChild(dot);
+    b.appendChild(document.createTextNode(String(i + 1)));
+    b.addEventListener("click", () => wear(i));
+    el("looks").appendChild(b);
+  });
+  el("poses").addEventListener("click", e => {
+    const p = e.target.dataset.pose;
+    if (!p) return;
+    view.pose = p;
+    el("poses").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pose === p)));
+  });
+  el("front").addEventListener("click", () => table.face(0));
+  el("back").addEventListener("click", () => table.face(Math.PI));
+  el("reset").addEventListener("click", () => table.reset());
+
+  // 자세 버튼마다 움직임 장치에 넣을 상태를 만든다. 공중은 뛰어올랐다 내려오는 것을 되풀이한다
+  const synthetic = (pose, time) => {
+    if (pose === "rest") return { state: "idle", v: 0, vy: 0, y: 0, time };
+    if (pose === "run") return { state: "run", v: 9, vy: 0, y: 0, time };
+    if (pose === "air") { const t = time % 1.4; return t < 0.72 ? { state: "air", v: 9, vy: 10.9 - 30 * t, y: Math.max(0.03, 10.9 * t - 15 * t * t), time } : { state: "run", v: 9, vy: 0, y: 0, time }; }
+    return { state: pose, v: pose === "cheer" ? 0 : 4, vy: 0, y: 0, time };
+  };
+  const animator = C.createAnimator();
+  table.onFrame = (time, dt) => { if (view.rig) view.rig.apply(animator.update(synthetic(view.pose, time), dt)); };
+  const query = new URLSearchParams(location.search);
+  view.name = query.get("name") || "";
+  el("name").value = view.name;
+  el("name").addEventListener("input", e => { view.name = e.target.value; wear(view.index); });
+  const wanted = Number(query.get("n"));
+  wear(Number.isInteger(wanted) && wanted >= 1 && wanted <= 8 ? wanted - 1 : 0);
+  window.__lobby.view = view;
+})();
+</script>
+</body>
+</html>
