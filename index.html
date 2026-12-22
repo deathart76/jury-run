@@ -139,7 +139,7 @@
 
     <!-- 게임 대기실: 참가자 전원을 한 장면에 세우고, 자리와 봇을 정하고, ready 뒤 시작한다 -->
     <main class="wrap hidden" id="room">
-      <section class="panel lobby-panel">
+      <section class="panel lobby-panel" id="lobbyPanel">
         <div class="lobby-head">
           <div class="section-title">
             <i data-icon="flag"></i>
@@ -149,6 +149,10 @@
             <div><small>접속 코드</small><strong id="roomCode"></strong></div>
             <button class="icon-button" id="copy" aria-label="접속 코드 복사"><i data-icon="copy"></i></button>
           </div>
+        </div>
+        <div class="room-wait hidden" id="roomWait" role="status">
+          <p id="roomWaitText"></p>
+          <button id="roomWaitCancel" class="secondary">취소</button>
         </div>
         <p class="muted" id="roomInfo"></p>
         <div class="lobby-stage" id="lobbyStage">
@@ -208,6 +212,8 @@
       </div>
     </main>
 
+    <!-- 예상하지 못한 오류가 나면 조용히 멈추지 않고 여기에 알린다 -->
+    <p class="oops hidden" id="oops" role="alert"></p>
     <dialog id="dialog">
       <div class="dialog-body">
         <button class="dialog-close icon-button" aria-label="닫기"><i data-icon="close"></i></button>

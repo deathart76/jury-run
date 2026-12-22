@@ -415,7 +415,7 @@
   // 참가자·관전자는 받은 방 정보로 Model 의 자리를 통째로 갈아 끼운다(자리를 직접 바꾸지 않는다).
   let net = null, sharing = false, roomCode = '', hideCode = false;
   const characters = new Map();   // 참가자·관전자가 받은 캐릭터: 참가자 id → 캐릭터
-  let noticeUntil = 0;
+  let noticeUntil = 0, entered = false;
   let myCharacter = { kind: 'rabbit' };   // 내 캐릭터(방장이 내 것을 되돌려 보내 주지는 않는다)
   const C2 = window.DashCharacter;
   // 캐릭터를 보낼 모양으로. 그림은 PNG 글자열로 보낸다. 기본 토끼면 null.
@@ -462,10 +462,21 @@
       else model.seats[i] = { seat: i, kind: 'empty' };
     });
   }
+  // 닉네임은 앞뒤 공백과 대소문자를 무시하고 견준다.
+  const sameName = (a, b) => String(a).normalize('NFC').trim().toLowerCase() === String(b).normalize('NFC').trim().toLowerCase();
+  const freeColors = () => model.seats.filter((s) => s.kind !== 'human').map((s) => (s.seat + 1) + '번').join(', ') || '없음';
+  // 연결하는 동안에는 빈 대기실 대신 무엇을 하는 중인지 보인다.
+  function waiting(text) {
+    el('roomWait').classList.toggle('hidden', !text);
+    el('lobbyPanel').classList.toggle('is-connecting', !!text);
+    el('roomWaitText').textContent = text || '';
+  }
   function failRoom(message) {
+    const was = entered;
     close();
     window.JuryRunHome.home();
-    UI.dialog('<h2>방에서 나왔어요</h2><p id="roomFailText"></p><button class="primary" id="understood">알겠어요</button>');
+    UI.dialog('<h2 id="roomFailTitle"></h2><p id="roomFailText"></p><button class="primary" id="understood">알겠어요</button>');
+    el('roomFailTitle').textContent = was ? '방에서 나왔어요' : '방에 들어가지 못했어요';
     el('roomFailText').textContent = message;
     el('understood').onclick = () => el('dialog').close();
   }
@@ -479,20 +490,26 @@
       p: request.profile ? { name: request.profile.name, color: request.profile.color } : null,
       character: mine,
       room: roomInfo,
-      onProgress: (stageName, message) => { if (!host || !roomCode) noteRoom(message); },
+      onProgress: (stageName, message) => { if (!entered) waiting((host ? '방을 만드는 중이에요. ' : '방에 들어가는 중이에요. ') + message); },
       // 방장이 보낸 안내(거절 이유 등)는 곧이어 오는 방 정보에 지워지지 않게 잠깐 붙들어 둔다.
       onNotice: (message) => { noteRoom(message); noticeUntil = message ? Date.now() + 5000 : 0; },
       onError: (message) => failRoom(message),
       // 방장: 들어온 사람을 앉힌다. 고른 색의 자리에 사람이 있으면 빈 자리로 간다(색이 바뀐다).
+      // 같은 닉네임이나 같은 색을 쓰는 사람이 있으면 이유를 알려 거절한다(2026-12-22 사용자 요청). 봇이 쓰던 색이면 봇이 빠지고 앉는다.
       onJoin: (person) => {
         const seat = UI.colors.findIndex((v) => v[1] === person.color);
+        const people = model.humans();
+        if (people.length >= SEATS) return '참가자 여덟 명이 모두 모였어요. 관전으로 입장해 주세요.';
+        if (people.some((s) => sameName(s.name, person.name))) return '같은 닉네임(' + person.name + ')을 쓰는 참가자가 있어요. 닉네임을 바꿔 다시 들어와 주세요.';
+        if (people.some((s) => s.seat === seat)) return (seat + 1) + '번 ' + UI.colors[seat][0] + ' 색은 다른 참가자가 쓰고 있어요. 남은 색: ' + freeColors() + '. 색을 바꿔 다시 들어와 주세요.';
         return model.join({ id: person.id, name: person.name, seat, character: { kind: 'rabbit' } }) >= 0 ? true : '자리가 없어요. 관전으로 입장해 주세요.';
       },
       onLeave: (id, phase) => { if (model && model.leave(id) && phase === 'lobby') render(); if (typeof api.onLeave === 'function') api.onLeave(id); },
       onLobbyReady: (id, on) => { model.setReady(id, on); render(); },
       onProfile: (id, next) => {
         const seat = UI.colors.findIndex((v) => v[1] === next.color);
-        if (!model.update(id, { name: next.name, seat })) return '그 색은 다른 참가자가 쓰고 있어요.';
+        if (model.humans().some((s) => s.id !== id && sameName(s.name, next.name))) return '같은 닉네임(' + next.name + ')을 쓰는 참가자가 있어요.';
+        if (!model.update(id, { name: next.name, seat })) return (seat + 1) + '번 ' + UI.colors[seat][0] + ' 색은 다른 참가자가 쓰고 있어요. 남은 색: ' + freeColors() + '.';
         render();
         return true;
       },
@@ -506,6 +523,8 @@
       },
       onInput: (id, i) => { if (typeof api.onInput === 'function') api.onInput(id, i); },
       onRoom: (room, id) => {
+        entered = true;
+        waiting('');
         selfId = id;
         roomCode = room.code || roomCode;
         hideCode = room.hideCode === true;
@@ -546,6 +565,8 @@
     noteRoom('');
     UI.panel('room');
     render();
+    entered = request.intent === 'solo';
+    waiting(entered ? '' : request.intent === 'create' ? '방을 만드는 중이에요.' : '방에 들어가는 중이에요.');
     if (request.intent !== 'solo') connect(request);
     // 기본 토끼 그림을 읽은 뒤에 봇과 기본 토끼를 세울 수 있다. 읽고 나서 한 번 더 그린다.
     stage.start().then(() => { if (model) render(); });
@@ -599,6 +620,7 @@
     model.setReady(selfId, !me.ready);
     render();
   };
+  el('roomWaitCancel').onclick = () => { close(); window.JuryRunHome.home(); };
   el('leave').onclick = () => { close(); window.JuryRunHome.home(); };
   el('start').onclick = () => {
     if (!isHost() || !model.startState().ok) return;

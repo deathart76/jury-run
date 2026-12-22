@@ -368,6 +368,7 @@
       misses = 0;
       switch (m.k) {
         case 'reject':
+          endStage();   // 방장이 이유를 알려 준 거절이다. 연결 단계 표시([JOIN] 등)를 붙이지 않는다
           fail(m.msg);
           break;
         case 'kick':

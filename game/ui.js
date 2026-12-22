@@ -172,6 +172,15 @@
   selectColor(read('color'));
   el('nickname').value = read('name') || '';
   icons();
+  // 예상하지 못한 오류를 화면 아래에 알린다(빈 화면으로 조용히 멈추지 않게). 무엇이 어디서 났는지 적어 두어 그대로 전해 줄 수 있게 한다.
+  function oops(text) {
+    const box = el('oops');
+    if (!box) return;
+    box.textContent = '문제가 생겼어요. 새로고침해 주세요. (' + text + ')';
+    box.classList.remove('hidden');
+  }
+  window.addEventListener('error', (e) => { if (e.message) oops(e.message + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });
+  window.addEventListener('unhandledrejection', (e) => { oops(String((e.reason && e.reason.message) || e.reason)); });
   window.HopUI = {
     el, colors, identity, panel, current, dialog, sound, music, icons, device, roomSeed, read, save, forget, seat, selectColor,
     onColor: (f) => listeners.push(f),
