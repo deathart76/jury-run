@@ -359,7 +359,7 @@ const TAP = 2, FULL = RULES.tapMaxTicks + 2;
   c.item = "battery"; a.item = "candy";
   ev = run(race, 5 + RULES.batteryDelay + 1, i => ({ c: { jump: false, item: i === 5 } }));
   check("배터리: 앞선 모두가 스턴된다", statusOf(ev, "a").join() === "stun" && statusOf(ev, "b").join() === "stun" && statusOf(ev, "c").length === 0, ev.filter(e => e.type === "status"));
-  check("배터리 스턴은 기본 스턴보다 길다(1.0초)", RULES.batteryStunTicks > RULES.stunTicks && RULES.batteryStunTicks === Math.round(1.0 * Core.HZ), [RULES.batteryStunTicks, RULES.stunTicks]);
+  check("배터리 스턴은 당한 기본 스턴보다 길다(0.55초)", RULES.batteryStunTicks > RULES.hitStunTicks && RULES.batteryStunTicks === Math.round(0.55 * Core.HZ), [RULES.batteryStunTicks, RULES.stunTicks]);
   ev = run(race, 10, i => ({ a: { jump: i === 1, item: i === 1 } }));
   check("스턴: 점프와 아이템이 먹지 않는다", !has(ev, "jump", "a") && !has(ev, "useItem", "a") && a.item === "candy" && race.snapshot().players[0].state === "stun", ev.map(e => e.type));
   ev = run(race, RULES.batteryStunTicks + 30, i => ({ a: { jump: i === RULES.batteryStunTicks, item: false } }));

@@ -48,6 +48,15 @@
 
     // 걸렸을 때의 결과는 장애물마다 다르다: 울타리·말뚝은 넘어짐, 벽은 튕겨 뒤로 밀림, 가로대는 머리를 찧어 멈칫, 구덩이는 추락.
     stumbleSpeed: 4.0,
+    // 아이템·방해물에 당하면 그 자리에 멈춰 선다(2026-12-22 사용자: 계속 달리면 방해 효과가 무슨 소용인가). 공중에서는 착지할 때까지 나아가고 내려서서 멈춘다.
+    // 스스로 장애물에 걸린 것(넘어짐·머리 찧음·고리)은 전처럼 stumbleSpeed 로 느려진 채 나아간다 — 그것까지 멈추게 하면 어떤 시간 조합에서도
+    // 최하위 단계 승률이 6~7%로 내려갔다(1,000판 일곱 안, 2026-12-22. 잘하는 봇의 연달아 걸림만 줄어 실력 차가 벌어진다).
+    // 멈추면 같은 시간에 잃는 거리가 약 9/5배라, 당했을 때의 시간은 0.55배로 줄였다(기본 0.4 → 0.22초, 건전지 1.0 → 0.55초, 코코넛 0.8 → 0.45초. 방해물에 걸린 넘어짐도 0.55배).
+    // 다시 달릴 때는 stumbleSpeed 까지 haltKick 으로 빨리 붙고 그 뒤는 평소 가속이다(0 에서 평소 가속으로 올리면 그것만으로 4m 넘게 더 잃는다).
+    haltSpeed: 0,
+    haltKick: 30,
+    haltScale: 0.55,              // 방해물에 걸려 멈출 때 넘어짐 시간에 곱하는 값
+    hitStunTicks: ticks(0.22),    // 아이템에 당한 기본 스턴(폭탄, 주사위 1). 멈춰 선다
     breakStun: ticks(0.5),        // 고리를 부순 뒤의 스턴
     stumbleTicks: ticks(0.8),
     stumbleRankRelief: ticks(0.7),
@@ -115,8 +124,8 @@
     // 상태이상. 조작이 점프와 아이템뿐이라 모두 그 둘에만 작용한다.
     slipTicks: ticks(0.6),        // 미끄러짐: 속도는 그대로, 점프 불가
     stunTicks: ticks(0.4),        // 스턴: 점프·아이템 불가, 멈칫(넘어짐 속도), 흐름은 유지
-    batteryStunTicks: ticks(1.0), // 건전지에 맞은 스턴: 기본 스턴(0.4초)보다 길다(0.4초는 화면에서 거의 안 보인다는 사용자 지적, 2026-12-22)
-    coconutStunTicks: ticks(0.8), // 코코넛에 맞은 스턴: 건전지(stunTicks)보다 길다(뒤에서 날아오는데 뒤로 밀리면 어색해 스턴으로 바꿨다, 2026-12-19)
+    batteryStunTicks: ticks(0.55), // 건전지에 맞은 스턴: 기본 스턴(0.4초)보다 길다(0.4초는 화면에서 거의 안 보인다는 사용자 지적, 2026-12-22)
+    coconutStunTicks: ticks(0.45), // 코코넛에 맞은 스턴: 건전지(stunTicks)보다 길다(뒤에서 날아오는데 뒤로 밀리면 어색해 스턴으로 바꿨다, 2026-12-19)
     knockSpeed: 2.0,              // 넉백: 속도가 이 값으로 꺾이고
     knockPush: -8.0,              //       뒤로 밀리는 속도가 더해진다(실제로 1m쯤 뒤로 간다)
     bombPushFront: 1.0,           // 폭탄: 폭심보다 앞에 있던 토끼는 앞으로, 뒤에 있던 토끼는 뒤로 튕긴다(세기는 폭심에서 멀수록 줄어 가장자리는 절반). 앞쪽은 구덩이로 밀릴 수 있어 뒤쪽의 절반만 준다
@@ -559,7 +568,7 @@
       item: null, pendingItem: false,
       shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, staggerUntil: 0,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
-      slowUntil: 0, bigJumpUntil: 0, diceRoll: 0,
+      slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
       oi: 0, dirty: false, ghostObs: -1, ri: 0,
       hz: {}, rolled: {}, broke: [],
@@ -780,8 +789,15 @@
       }
       r.flow = 0;
       if (kind === "bounce") { r.v = Math.min(r.v, RULES.knockSpeed); Phys.impulse(r, RULES.knockPush); }
-      else if (kind === "bonk") { r.v = Math.min(r.v, RULES.stumbleSpeed); r.stunUntil = t + Math.min(RULES.stunTicks, ctx.rec); }
-      else { r.v = Math.min(r.v, RULES.stumbleSpeed); r.stumbleUntil = t + ctx.rec; }
+      else {
+        // 방해물(유성·떨어진 것·돌진)에 걸린 것은 당한 것이다: 멈춰 서고 시간은 줄인다. 스스로 장애물에 걸린 것은 느려진 채 나아간다.
+        const struck = String(ref)[0] === "h";
+        const rec = struck ? Math.round(ctx.rec * RULES.haltScale) : ctx.rec;
+        r.v = Math.min(r.v, struck ? RULES.haltSpeed : RULES.stumbleSpeed);
+        if (kind === "bonk") r.stunUntil = t + Math.min(struck ? RULES.hitStunTicks : RULES.stunTicks, rec);
+        else r.stumbleUntil = t + rec;
+        if (struck) r.haltUntil = t + rec;
+      }
       if (!r.grounded) { r.tumble = true; r.vy = Math.min(r.vy, 0); }
       this.emit(ev, "stumble", r, t, { ref, how: kind });
     }
@@ -846,7 +862,12 @@
     // 상태이상을 건다. 사건 하나로 화면과 기록이 알 수 있게 한다.
     afflict(r, t, status, ev, ref, ticksOverride) {
       if (status === "slip") r.slipUntil = t + RULES.slipTicks;
-      else if (status === "stun") r.stunUntil = t + (ticksOverride || RULES.stunTicks);
+      else if (status === "stun") {
+        // 당한 스턴은 멈춰 선다. 뜬 채로 당했으면 착지할 때까지는 나아가고, 내려선 순간부터 같은 시간만큼 멈춘다(뛰어서 방해를 흘려 버리지 못하게).
+        const span = ticksOverride || RULES.hitStunTicks;
+        r.stunUntil = t + span; r.haltUntil = r.stunUntil;
+        r.haltPending = r.grounded ? 0 : span;
+      }
       else if (status === "knockback") { r.v = Math.min(r.v, RULES.knockSpeed); Phys.impulse(r, RULES.knockPush); }
       else if (status === "confuse") r.confuseUntil = t + RULES.confuseTicks;
       else if (status === "drunk") r.drunkUntil = t + RULES.drunkTicks;
@@ -1034,7 +1055,11 @@
       const stumbling = t < r.stumbleUntil;
       const stunned = t < r.stunUntil;
       const locked = stunned || t < r.slipUntil;
-      let target = RULES.stumbleSpeed;
+      const halting = t < r.haltUntil;
+      let target = halting ? RULES.haltSpeed : RULES.stumbleSpeed;
+      // 땅에 있으면 바로 멈춘다. 공중에서 걸린 스턴은 착지하는 틱에 여기서 멈춘다(뜬 동안의 전진은 이륙 때 정한 airV 다).
+      if (halting && (stumbling || stunned) && r.grounded) { r.v = Math.min(r.v, RULES.haltSpeed); r.halted = true; }
+      else if (r.halted && r.v >= RULES.stumbleSpeed) r.halted = false;
       if (!stumbling && !stunned) {
         const cap = t < r.tiredUntil ? Math.min(ctx.cap, RULES.tiredCap) : ctx.cap;
         target = RULES.baseSpeed + RULES.flowStep * Math.min(r.flow, cap) + ctx.slip;
@@ -1044,7 +1069,7 @@
         if (gust) target -= RULES.gustSlow;
         target = Math.min(RULES.maxSpeed, target);   // 분노도 이 상한 안에서 합친다. 상한 밖에서 더하면 1,000판 최하위 승률이 7.5→7.2%(기준 8%)로 내려가 되돌렸다 — 사용자 결정 대기
       }
-      Phys.drive(r, target, RULES.accel, DT, t < r.slipUntil ? RULES.slipGrip : 1);
+      Phys.drive(r, target, !stumbling && !stunned && r.halted ? RULES.haltKick : RULES.accel, DT, t < r.slipUntil ? RULES.slipGrip : 1);
 
       // 수직 운동.
       let landed = false;
@@ -1097,6 +1122,7 @@
         if (Phys.fall(r, t < r.balloonUntil && r.vy <= 0 ? RULES.balloonGravity : RULES.gravity, DT)) {
           r.tramp = false; r.tumble = false; r.ghost = false;
           landed = true;
+          if (r.haltPending) { r.stunUntil = t + r.haltPending; r.haltUntil = r.stunUntil; r.haltPending = 0; }
           this.emit(ev, "land", r, t);
         }
       }
