@@ -324,7 +324,7 @@ for (let seed = first; seed < first + seeds; seed++) {
         for (let s = plan.start; s <= plan.end; s += 7) {
           built.update({ s, tick: Math.round(s * 7), time: s / 9, ghost: true, rows: null, broke: null });
           built.group.traverse(m => {
-            if (!m.isInstancedMesh || !m.material.transparent || m.material.opacity !== 0.12) return;
+            if (!m.isInstancedMesh || !m.material.transparent || m.material.opacity !== 0.28) return;
             let n = 0;
             for (let i = 0; i < m.count; i++) if (m.instanceMatrix.array[i * 16] !== 0) n++;
             most = Math.max(most, n);

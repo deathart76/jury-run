@@ -264,10 +264,12 @@
   //   solid·pad·trim·rim·deco 에는 o(장애물 id)가 붙고, 레인마다 따로 있는 것에는 lane 이 붙는다. rx·ry·rz 는 회전(라디안).
   // 카메라(높이 CAM_H, 토끼보다 CAM_BACK 뒤)에서 앞쪽 거리 d, 높이 y 의 점으로 가는 시선이 [w0,w1]×[b,t](카메라로부터의 거리 × 높이) 상자에 막히는가
   const CAM_H = 3.3, CAM_BACK = 6.4;
-  function sightBlocked(w0, w1, b, t, d, y) {
+  // camH 를 넘기면 그 높이의 카메라로 본다(경기 화면은 미리보기보다 낮고 가까운 카메라를 쓴다).
+  function sightBlocked(w0, w1, b, t, d, y, camH) {
+    const H = camH || CAM_H;
     const ta = Math.max(0, w0 / d), tb = Math.min(1, w1 / d);
     if (ta > tb) return false;
-    const ha = CAM_H + ta * (y - CAM_H), hb = CAM_H + tb * (y - CAM_H);
+    const ha = H + ta * (y - H), hb = H + tb * (y - H);
     return Math.min(ha, hb) <= t && Math.max(ha, hb) >= b;
   }
 
@@ -479,7 +481,7 @@
     const ordered = course.obstacles.slice().sort((a, b) => a.s - b.s);
     const ghostable = course.obstacles.filter(o => o.type === "wall" || o.type === "arch" || o.type === "window").map(o => {
       const next = ordered.find(q => q.s > o.s + 1e-9);
-      return { id: o.id, s0: o.s, s1: o.end, h: o.type === "window" ? [[o.h0, o.h1], [o.u0, o.u1]] : [[o.h0, o.h1]], next: next ? { s: next.s, top: next.h1 || 0 } : null };
+      return { id: o.id, type: o.type, s0: o.s, s1: o.end, h: o.type === "window" ? [[o.h0, o.h1], [o.u0, o.u1]] : [[o.h0, o.h1]], next: next ? { s: next.s, top: next.h1 || 0 } : null };
     });
     return {
       map: map.id, seed: course.seed, length: course.length, start, end,
@@ -969,7 +971,7 @@
         list.forEach((p, n) => {
           mesh.setMatrixAt(n, compose(p.x, p.y, p.s, p.w, p.h, p.l, p.rx, p.ry, p.rz));
           mesh.setColorAt(n, color.set(p.c));
-          if (p.o !== undefined && p.lane !== undefined && ghostIds.has(p.o) && (p.g === "solid" || p.g === "trim" || p.g === "rim")) {
+          if (p.o !== undefined && ghostIds.has(p.o) && (p.lane !== undefined ? (p.g === "solid" || p.g === "trim" || p.g === "rim") : p.g === "rim")) {
             if (!ghostRefs.has(p.o)) ghostRefs.set(p.o, []);
             ghostRefs.get(p.o).push({ mesh, n, p });
           }
@@ -1036,7 +1038,7 @@
     // 이름: 도형 그대로는 몸, "rim:" 이 붙으면 윤곽선, veil·bubble 은 반투명 장막(상자·공)
     const veilMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
     // 시야를 가리는 벽·가로대를 대신 그리는 반투명 몸(빛을 받는 재질이라 색과 입체감은 그대로 읽힌다)
-    const ghostMaterial = new THREE.MeshLambertMaterial({ flatShading: true, transparent: true, opacity: 0.12, depthWrite: false });   // 0.25 에서 낮췄다(2026-12-22 사용자: 더 투명해야 한다). 모양은 모서리선(0.55)이 알려 준다
+    const ghostMaterial = new THREE.MeshLambertMaterial({ flatShading: true, transparent: true, opacity: 0.28, depthWrite: false });   // 0.25 → 0.12 로 낮췄다가 0.28 로 되돌렸다(2026-12-22). 0.12 에서는 가까운 가로대가 아예 안 보였다. 뒤가 안 보이던 것은 투명도가 아니라 비치는 조건이 좁아서였다
     const pool = {
       box: dynamic(geometry.box, 256), ball: dynamic(geometry.ball, 128), cyl: dynamic(geometry.cyl, 16), cone: dynamic(geometry.cone, 16), dome: dynamic(geometry.dome, 16), petal: dynamic(geometry.petal, 96), banana: dynamic(geometry.banana, 16), rocket: dynamic(geometry.rocket, 16), balloon: dynamic(geometry.balloon, 32), bolt: dynamic(geometry.bolt, 24), flame: dynamic(geometry.flame, 16), top: dynamic(geometry.top, 16),
       "rim:box": dynamic(geometry.box, 96, rimMaterial), "rim:ball": dynamic(geometry.ball, 96, rimMaterial), "rim:cyl": dynamic(geometry.cyl, 8, rimMaterial), "rim:cone": dynamic(geometry.cone, 8, rimMaterial), "rim:banana": dynamic(geometry.banana, 16, rimMaterial), "rim:dome": dynamic(geometry.dome, 16, rimMaterial), "rim:rocket": dynamic(geometry.rocket, 16, rimMaterial), "rim:balloon": dynamic(geometry.balloon, 32, rimMaterial), "rim:top": dynamic(geometry.top, 16, rimMaterial),
@@ -1071,12 +1073,13 @@
     const ghostFor = view => {
       const want = new Set();
       if (view.ghost) {
-        const camS = view.s - CAM_BACK, timed = typeof view.time === "number";
+        // 화면이 쓰는 카메라 자리(view.camBack·camH)와 가까이에서 불투명으로 두는 거리(view.ghostNear)를 받는다. 없으면 미리보기의 값이다.
+        const camS = view.s - (view.camBack || CAM_BACK), camH = view.camH || CAM_H, near = typeof view.ghostNear === "number" ? view.ghostNear : GHOST_SOLID_NEAR, timed = typeof view.time === "number";
         for (const g of plan.ghostable) {
           if (g.next === null || g.next.s <= view.s + 1 || g.s1 < camS || g.s0 > view.s + 24) continue;
-          if (g.s1 > view.s && g.s0 - view.s < GHOST_SOLID_NEAR) { ghostLast.delete(g.id); continue; }
+          if (g.s1 > view.s && g.s0 - view.s < near) { ghostLast.delete(g.id); continue; }
           const d = g.next.s - camS, w0 = g.s0 - camS, w1 = g.s1 - camS;
-          if (g.h.some(([b, t]) => sightBlocked(w0, w1, b, t, d, 0) || sightBlocked(w0, w1, b, t, d, g.next.top))) {
+          if (g.h.some(([b, t]) => sightBlocked(w0, w1, b, t, d, 0, camH) || sightBlocked(w0, w1, b, t, d, g.next.top, camH))) {
             want.add(g.id);
             if (timed) ghostLast.set(g.id, view.time);
             continue;
@@ -1084,6 +1087,12 @@
           const last = ghostLast.get(g.id);
           if (timed && ghostNow.has(g.id) && last !== undefined && view.time >= last && view.time - last < GHOST_HOLD) want.add(g.id);
         }
+      }
+      // view.ghostRange(m): 단순한 규칙. 카메라부터 토끼 앞 이 거리까지에 걸친 큰 장애물(벽·가로대·창틀)은 무조건 비친다(2026-12-22 사용자 제안).
+      // 위의 시선 계산과 가까이에서 불투명으로 되돌리는 규칙을 덮는다. 경기 화면이 쓴다 — 낮고 가까운 카메라에서는 가까운 장애물이 길과 내 토끼를 가린다.
+      if (view.ghost && typeof view.ghostRange === "number") {
+        const camS0 = view.s - (view.camBack || CAM_BACK);
+        for (const g of plan.ghostable) if (g.s1 > camS0 && g.s0 - view.s < view.ghostRange) want.add(g.id);
       }
       for (const id of ghostNow) if (!want.has(id)) ghostToggle(id, false);
       for (const id of want) if (!ghostNow.has(id)) ghostToggle(id, true);
@@ -1107,7 +1116,7 @@
     edgeGeo.setAttribute("position", new THREE.BufferAttribute(edgePos, 3).setUsage(THREE.DynamicDrawUsage));
     edgeGeo.setAttribute("color", new THREE.BufferAttribute(edgeCol, 3).setUsage(THREE.DynamicDrawUsage));
     edgeGeo.setDrawRange(0, 0);
-    const edgeMaterial = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false });
+    const edgeMaterial = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false });
     const edgeLines = new THREE.LineSegments(edgeGeo, edgeMaterial);
     edgeLines.frustumCulled = false;
     group.add(edgeLines);

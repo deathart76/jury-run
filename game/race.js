@@ -17,6 +17,7 @@
 
   // 카메라: 내 토끼 뒤·위에서 따라간다. back·up 은 토끼에서 물러난 거리와 높이, ahead·lookUp 은 바라보는 곳, side 는 토끼의 좌우 자리를 따라가는 정도.
   // 토끼가 커 보이게 미리보기(물러남 6.4, 높이 3.3)보다 당겼다(화면 리뷰 2026-12-21: 자기 토끼가 한눈에 보여야 한다. 몸 크기는 바꾸지 않는다).
+  const GHOST_RANGE = 14;   // 내 토끼 앞 이 거리(m) 안의 큰 장애물은 무조건 비친다(카메라 쪽으로는 카메라까지)
   const SEND_EVERY = 3;   // 방장이 상태를 보내는 간격(틱). 3틱 = 0.05초
   const cam = { back: 5.0, up: 2.7, ahead: 9, lookUp: 1.2, fov: 62, side: 1, speedFov: 1.4 };
 
@@ -284,7 +285,8 @@
     camera.lookAt(look);
 
     const cues = g.actors.map((x) => x.cue);
-    g.track.update({ s: me.s, tick: b.tick, time: now / 1000, ghost: true, rows: g.rows, broke: g.broke, at, hazards: b.hazards,
+    // 내 토끼 둘레의 큰 장애물은 무조건 비친다(휴대폰에서 장애물 뒤가 안 보인다는 지적과 사용자가 제안한 단순한 규칙, 2026-12-22).
+    g.track.update({ s: me.s, tick: b.tick, time: now / 1000, ghost: true, camBack: cam.back, camH: cam.up, ghostRange: GHOST_RANGE, rows: g.rows, broke: g.broke, at, hazards: b.hazards,
       boss: b.boss && a.boss ? Object.assign({}, b.boss, { s: lerp(a.boss.s, b.boss.s, k) }) : b.boss, runners: cues,
       shots: b.shots.map((x) => ({ kind: x.kind, k: (at - x.firedAt) / Math.max(DT, x.hitAt - x.firedAt), from: cues.find((c) => c.id === x.from), to: cues.find((c) => c.id === x.target) })),
       bombs: b.bombs.map((x) => ({ boomed: x.boomed, left: x.boomAt - at, age: at - x.boomAt, at: cues.find((c) => c.id === x.target), s: x.s, x: x.lane === null ? null : window.DashTrack.laneX(x.lane) })) });

@@ -422,6 +422,7 @@
       }
       if (!image) {
         if (!rabbitSkin) return null;
+        built = C.builtFor(look);   // 이름 이스터에그의 옷·소품(수박 등)이 있으면 그 모델
         image = C.dressLook(rabbitSkin.rgba, look);
       }
       const texture = C.textureFrom(THREE, image.rgba, image.width, image.height);
