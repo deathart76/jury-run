@@ -1036,7 +1036,7 @@
     // 이름: 도형 그대로는 몸, "rim:" 이 붙으면 윤곽선, veil·bubble 은 반투명 장막(상자·공)
     const veilMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
     // 시야를 가리는 벽·가로대를 대신 그리는 반투명 몸(빛을 받는 재질이라 색과 입체감은 그대로 읽힌다)
-    const ghostMaterial = new THREE.MeshLambertMaterial({ flatShading: true, transparent: true, opacity: 0.25, depthWrite: false });
+    const ghostMaterial = new THREE.MeshLambertMaterial({ flatShading: true, transparent: true, opacity: 0.12, depthWrite: false });   // 0.25 에서 낮췄다(2026-12-22 사용자: 더 투명해야 한다). 모양은 모서리선(0.55)이 알려 준다
     const pool = {
       box: dynamic(geometry.box, 256), ball: dynamic(geometry.ball, 128), cyl: dynamic(geometry.cyl, 16), cone: dynamic(geometry.cone, 16), dome: dynamic(geometry.dome, 16), petal: dynamic(geometry.petal, 96), banana: dynamic(geometry.banana, 16), rocket: dynamic(geometry.rocket, 16), balloon: dynamic(geometry.balloon, 32), bolt: dynamic(geometry.bolt, 24), flame: dynamic(geometry.flame, 16), top: dynamic(geometry.top, 16),
       "rim:box": dynamic(geometry.box, 96, rimMaterial), "rim:ball": dynamic(geometry.ball, 96, rimMaterial), "rim:cyl": dynamic(geometry.cyl, 8, rimMaterial), "rim:cone": dynamic(geometry.cone, 8, rimMaterial), "rim:banana": dynamic(geometry.banana, 16, rimMaterial), "rim:dome": dynamic(geometry.dome, 16, rimMaterial), "rim:rocket": dynamic(geometry.rocket, 16, rimMaterial), "rim:balloon": dynamic(geometry.balloon, 32, rimMaterial), "rim:top": dynamic(geometry.top, 16, rimMaterial),

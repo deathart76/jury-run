@@ -2646,3 +2646,19 @@ h2[tabindex="-1"]:focus {
     height: 84px;
   }
 }
+
+/* 대기실 위에 겹쳐 띄운 캐릭터 로비 */
+#locker.as-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  background: #2b234080;
+}
+#locker.as-layer .locker-panel {
+  max-width: 920px;
+  margin: 0 auto;
+}

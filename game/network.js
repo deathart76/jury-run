@@ -12,6 +12,7 @@
 //         onRoom(room, selfId), onStart(info), onGo(), onState(state), onBack(room), onLook(id, character)
 //   방장  hideCode, self: { name, color }, room() → 방 정보,
 //         onJoin({ id, name, color }) → 참이면 받아들임, 문자열이면 그 이유로 거절,
+//         onProfile(id, { name, color }) → 참이면 바꿈, 문자열이면 그 이유로 거절,
 //         onLeave(id), onLobbyReady(id, on), onInput(id, i)
 //   참가  code, p: { name, color } (관전이면 null), character(보낼 캐릭터. 기본 토끼면 null)
 (function () {
@@ -80,7 +81,7 @@
       get code() { return code; },
       get latest() { return latest; },
       get phase() { return phase; },
-      ready, resync, close, input, start, back, state, kick, lobby, lobbyReady,
+      ready, resync, close, input, start, back, state, kick, lobby, lobbyReady, profile, look,
     };
     function send(c, m) {
       if (c?.open) c.send(m);
@@ -241,10 +242,19 @@
           return;
         }
         // 캐릭터는 대기실에서 한 번만 받는다. 형식과 크기만 여기서 보고, 내용은 받는 쪽이 검사기로 다시 세운다.
-        if (m.k === 'look' && p.id && phase === 'lobby' && !looks.has(p.id) && okLook(m.character)) {
-          looks.set(p.id, m.character);
+        if (m.k === 'look' && p.id && phase === 'lobby' && (m.character === null || okLook(m.character))) {
+          // 대기실에서는 다시 보내 바꿀 수 있다. null 은 기본 토끼로 되돌린다.
+          if (m.character) looks.set(p.id, m.character); else looks.delete(p.id);
           hooks.onLook(p.id, m.character);
           broadcast({ k: 'look', id: p.id, character: m.character }, c.peer);
+          return;
+        }
+        // 대기실에서 이름·색을 바꾼다. 받아들일지는 대기실이 정한다(색의 자리에 다른 사람이 있으면 거절).
+        if (m.k === 'profile' && p.id && phase === 'lobby') {
+          const name = typeof m.name === 'string' ? m.name.trim().slice(0, 12) : '';
+          const answer = name && HopUI.colors.some((v) => v[1] === m.color) ? hooks.onProfile(p.id, { name, color: m.color }) : '닉네임과 색을 확인해 주세요.';
+          if (answer !== true) send(c, { k: 'notice', msg: typeof answer === 'string' ? answer : '바꾸지 못했어요.' });
+          lobby();
           return;
         }
         if (m.k !== 'input' || !p.id || phase !== 'racing' || m.epoch !== epoch || !Number.isSafeInteger(m.seq) || m.seq <= p.ack) return;
@@ -281,6 +291,18 @@
       localReady = true;
       if (host) release();
       else send(upstream, { k: 'ready', epoch });
+    }
+    // 참가자 전용. 대기실에서 이름·색을 바꾸겠다고 방장에게 알린다.
+    function profile(next) {
+      if (host || closed || !localId || phase !== 'lobby') return;
+      send(upstream, { k: 'profile', name: next.name, color: next.color });
+    }
+    // 내 캐릭터를 알린다(null 이면 기본 토끼). 방장은 보관하고 모두에게, 참가자는 방장에게 보낸다.
+    function look(character) {
+      if (closed || !localId || phase !== 'lobby' || !(character === null || okLook(character))) return;
+      if (!host) return send(upstream, { k: 'look', character });
+      if (character) looks.set(localId, character); else looks.delete(localId);
+      broadcast({ k: 'look', id: localId, character });
     }
     // 참가자 전용. 대기실의 준비 완료·취소.
     function lobbyReady(on) {
@@ -370,7 +392,10 @@
           }
           break;
         case 'look':
-          if (joined && typeof m.id === 'string' && okLook(m.character)) hooks.onLook(m.id, m.character);
+          if (joined && typeof m.id === 'string' && (m.character === null || okLook(m.character))) hooks.onLook(m.id, m.character);
+          break;
+        case 'notice':
+          if (joined && typeof m.msg === 'string') hooks.onNotice(m.msg.slice(0, 200));
           break;
         case 'back':
           phase = 'lobby';

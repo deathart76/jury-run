@@ -44,6 +44,22 @@
         };
         return seat;
       },
+      // 대기실에서 이름·자리(색)를 바꾼다. 옮길 자리에 다른 사람이 있으면 거짓. 봇이 있던 자리면 봇이 빠진다. 바꾸면 준비가 풀린다.
+      update(id, next) {
+        const s = model.find(id);
+        if (!s) return false;
+        if (Number.isInteger(next.seat) && next.seat !== s.seat) {
+          const target = seats[next.seat];
+          if (!target || target.kind === 'human') return false;
+          seats[s.seat] = { seat: s.seat, kind: 'empty' };
+          s.seat = next.seat;
+          seats[next.seat] = s;
+        }
+        if (typeof next.name === 'string' && next.name) s.name = next.name;
+        if (next.character) s.character = next.character;
+        if (!s.host) { s.ready = false; s.since = now(); }
+        return true;
+      },
       leave(id) {
         const s = model.find(id);
         if (!s) return false;
@@ -133,7 +149,7 @@
     }
 
     // 그 자리에 세울 모습이 바뀌었는지 가리는 열쇠.
-    const keyOf = (s, look) => s.kind + '|' + (s.kind === 'human' ? s.name + '|' + (s.character.kind === 'rabbit' ? 'r' : s.character.image.dataUrl.length + ':' + (s.character.earBand !== false)) : '') + '|' + look.fur + look.mark;
+    const keyOf = (s, look) => s.kind + '|' + (s.kind === 'human' ? s.name + '|' + (s.character.kind === 'rabbit' ? 'r' : s.character.kind + s.character.image.dataUrl.length + ':' + (s.character.earBand !== false)) : '') + '|' + look.fur + look.mark;
     const lookOf = (s) => (s.kind === 'human' ? C.lookFor(s.name, s.seat, window.JuryRunHome.rollOf(s.name.normalize('NFC').trim())) : C.lookFor('', s.seat));
 
     function drop(seat) {
@@ -374,6 +390,7 @@
     // 버튼
     el('start').classList.toggle('hidden', !host);
     el('readyBtn').classList.toggle('hidden', host || !model.find(selfId));   // 관전자는 준비 버튼이 없다
+    el('editMe').classList.toggle('hidden', !model.find(selfId));
     const st = model.startState();
     if (host) {
       el('start').disabled = !st.ok;
@@ -398,6 +415,8 @@
   // 참가자·관전자는 받은 방 정보로 Model 의 자리를 통째로 갈아 끼운다(자리를 직접 바꾸지 않는다).
   let net = null, sharing = false, roomCode = '', hideCode = false;
   const characters = new Map();   // 참가자·관전자가 받은 캐릭터: 참가자 id → 캐릭터
+  let noticeUntil = 0;
+  let myCharacter = { kind: 'rabbit' };   // 내 캐릭터(방장이 내 것을 되돌려 보내 주지는 않는다)
   const C2 = window.DashCharacter;
   // 캐릭터를 보낼 모양으로. 그림은 PNG 글자열로 보낸다. 기본 토끼면 null.
   function wireOf(ch) {
@@ -438,7 +457,7 @@
     if (!room || !Array.isArray(room.seats) || room.seats.length !== SEATS) return;
     model.mode = 'room';
     room.seats.forEach((r, i) => {
-      if (r && r.kind === 'human') model.seats[i] = { seat: i, kind: 'human', id: String(r.id), name: String(r.name || '').slice(0, 12), host: r.host === true, ready: r.ready === true, since: 0, character: characters.get(r.id) || { kind: 'rabbit' } };
+      if (r && r.kind === 'human') model.seats[i] = { seat: i, kind: 'human', id: String(r.id), name: String(r.name || '').slice(0, 12), host: r.host === true, ready: r.ready === true, since: 0, character: (r.id === selfId ? myCharacter : characters.get(r.id)) || { kind: 'rabbit' } };
       else if (r && r.kind === 'bot' && r.level >= 1 && r.level <= SEATS) model.seats[i] = { seat: i, kind: 'bot', id: 'bot-' + (i + 1), name: BOT_NAMES[i], level: r.level };
       else model.seats[i] = { seat: i, kind: 'empty' };
     });
@@ -461,7 +480,8 @@
       character: mine,
       room: roomInfo,
       onProgress: (stageName, message) => { if (!host || !roomCode) noteRoom(message); },
-      onNotice: (message) => noteRoom(message),
+      // 방장이 보낸 안내(거절 이유 등)는 곧이어 오는 방 정보에 지워지지 않게 잠깐 붙들어 둔다.
+      onNotice: (message) => { noteRoom(message); noticeUntil = message ? Date.now() + 5000 : 0; },
       onError: (message) => failRoom(message),
       // 방장: 들어온 사람을 앉힌다. 고른 색의 자리에 사람이 있으면 빈 자리로 간다(색이 바뀐다).
       onJoin: (person) => {
@@ -470,9 +490,16 @@
       },
       onLeave: (id, phase) => { if (model && model.leave(id) && phase === 'lobby') render(); if (typeof api.onLeave === 'function') api.onLeave(id); },
       onLobbyReady: (id, on) => { model.setReady(id, on); render(); },
+      onProfile: (id, next) => {
+        const seat = UI.colors.findIndex((v) => v[1] === next.color);
+        if (!model.update(id, { name: next.name, seat })) return '그 색은 다른 참가자가 쓰고 있어요.';
+        render();
+        return true;
+      },
       onLook: async (id, wire) => {
-        const character = await readWire(wire);
-        if (!character || !model) return;
+        // null 은 기본 토끼로 되돌린 것이다. 읽지 못한 캐릭터도 기본 토끼로 선다.
+        const character = (wire ? await readWire(wire) : null) || { kind: 'rabbit' };
+        if (!model) return;
         characters.set(id, character);
         const seat = model.find(id);
         if (seat) { seat.character = character; if (UI.current() === 'room') stage.sync(model, selfId); }
@@ -485,7 +512,7 @@
         showCode();
         if (host) return;
         applyRoom(room);
-        if (room.message) noteRoom(room.message); else noteRoom('');
+        if (room.message) noteRoom(room.message); else if (Date.now() > noticeUntil) noteRoom('');
         render();
       },
       onStart: (info) => { if (typeof api.onNetStart === 'function') api.onNetStart(info, net, selfId, model); },
@@ -500,11 +527,14 @@
       },
     });
     api.onKick = (id) => net && net.kick(id);
+    // 방장이 올린 캐릭터도 참가자들이 보게 나눈다(방이 열린 뒤에 보낸다. 새로 들어오는 연결은 보관한 것을 받는다).
+    if (host && mine) { const wait = setInterval(() => { if (!net) return clearInterval(wait); if (net.id) { clearInterval(wait); net.look(mine); } }, 300); }
   }
 
   function open(request) {
     model = createModel(() => Date.now());
     characters.clear();
+    myCharacter = request.character || { kind: 'rabbit' };
     net = null; roomCode = ''; hideCode = false;
     const host = request.intent === 'create' || request.intent === 'solo';
     selfId = host ? 'host' : null;
@@ -530,6 +560,31 @@
     model = null;
   }
 
+  // 대기실에서 내 이름·색·캐릭터를 바꾼다. 캐릭터 로비를 겹쳐 띄우고, 확정하면 반영한다.
+  el('editMe').onclick = () => {
+    if (!model || !model.find(selfId)) return;
+    // 지금 방에서 쓰는 이름과 색에서 시작한다(들어올 때 색이 바뀌었을 수 있다).
+    const now = model.find(selfId);
+    el('nickname').value = now.name;
+    UI.selectColor(UI.colors[now.seat][1]);
+    window.JuryRunHome.editInRoom(({ profile, character }) => {
+      if (!model) return;
+      const wire = wireOf(character);
+      myCharacter = character;
+      if (isHost()) {
+        if (!model.update(selfId, { name: profile.name, seat: profile.seat, character })) { noteRoom('그 색은 다른 참가자가 쓰고 있어요. 이름과 캐릭터만 바꿨어요.'); model.update(selfId, { name: profile.name, character }); }
+        if (net) net.look(wire);
+        render();
+        return;
+      }
+      // 참가자: 방장에게 알리고, 방장이 나눠 주는 방 정보로 화면이 바뀐다. 내 캐릭터는 바로 바꿔 보인다.
+      const me = model.find(selfId);
+      if (me) me.character = character;
+      net.profile({ name: profile.name, color: profile.color });
+      net.look(wire);
+      stage.sync(model, selfId);
+    });
+  };
   el('copy').onclick = async () => {
     try { await navigator.clipboard.writeText(roomCode); noteRoom('접속 코드를 복사했어요.'); }
     catch (error) { noteRoom(hideCode ? '복사하지 못했어요. 가려진 코드는 방장에게 직접 물어봐 주세요.' : '복사하지 못했어요. 접속 코드는 ' + roomCode + '예요.'); }

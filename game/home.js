@@ -264,11 +264,12 @@
   el('faceBack').onclick = () => table && table.face(Math.PI);
 
   // ── 화면 흐름 ──
-  const CONFIRM = { dress: '저장', create: '이 모습으로 방 만들기', join: '이 모습으로 참가', solo: '이 모습으로 달리기' };
+  const CONFIRM = { dress: '저장', create: '이 모습으로 방 만들기', join: '이 모습으로 참가', solo: '이 모습으로 달리기', room: '이 모습으로 바꾸기' };
   const LEAD = {
     dress: '닉네임과 색, 캐릭터를 정해요. 여기서 정한 모습으로 대기실에 들어가요.',
     create: '방을 만들기 전에 모습을 확인해요. 대기실에 들어간 뒤에는 바꿀 수 없어요.',
-    join: '다른 사람의 방에 들어가는 기능은 아직 만드는 중이에요. 지금은 모습만 정해 둘 수 있어요.',
+    join: '접속 코드를 넣고 모습을 확인해요.',
+    room: '대기실에서 이름과 색, 캐릭터를 바꿔요. 바꾸면 준비가 풀려요.',
     solo: '봇 일곱 마리와 달려요. 모습을 확인하고 시작해요.',
   };
   let intent = 'dress';
@@ -277,12 +278,27 @@
     el('confirmText').textContent = CONFIRM[next];
     el('lockerLead').textContent = LEAD[next];
     el('codeRow').classList.toggle('hidden', next !== 'join');
-    note(next === 'join' ? '방 접속은 아직 준비 중이라 접속 코드를 넣어도 대기실에는 갈 수 없어요.' : '');
+    note('');
     homeNote('');
     showKind();
-    UI.panel('locker');
+    if (next === 'room') {
+      // 대기실 위에 겹쳐 띄운다(대기실은 그대로 둔다).
+      el('locker').classList.add('as-layer');
+      el('locker').classList.remove('hidden');
+      mount('lockerSlot');
+      if (table) { table.setSway(false); table.reset(); table.setTour(true); }
+      setPose('rest');
+    } else UI.panel('locker');
     (next === 'join' ? el('code') : el('nickname')).focus();
   }
+  // 겹쳐 띄운 캐릭터 로비를 닫는다.
+  function closeLayer() {
+    el('locker').classList.remove('as-layer');
+    el('locker').classList.add('hidden');
+    mount('heroSlot');
+    roomEdit = null;
+  }
+  let roomEdit = null;
   function goHome() {
     UI.panel('home');
   }
@@ -298,6 +314,7 @@
   el('join').onclick = () => openLocker('join');
   el('solo').onclick = () => openLocker('solo');
   el('lockerBack').onclick = () => {
+    if (intent === 'room') { picked = character.kind; closeLayer(); return; }
     // 뒤로 가도 닉네임과 색은 남는다. 올리다 만 종류는 확정된 것으로 되돌린다.
     UI.identity(false);
     picked = character.kind;
@@ -328,7 +345,7 @@
 
   el('confirm').onclick = () => {
     // 혼자 달릴 때와 저장만 할 때는 닉네임이 없어도 된다.
-    const profile = UI.identity(intent === 'create' || intent === 'join');
+    const profile = UI.identity(intent === 'create' || intent === 'join' || intent === 'room');
     if (!profile) return;
     if (picked !== character.kind) {
       note(picked === 'skin' ? '스킨 PNG를 올리거나 기본 토끼를 골라 주세요.' : '모델 파일과 그림을 올리거나 기본 토끼를 골라 주세요.');
@@ -340,6 +357,12 @@
       if (code.length !== 4) { note('접속 코드는 숫자 네 자리예요.'); el('code').focus(); return; }
     }
     const kept = keep();
+    if (intent === 'room') {
+      const done = roomEdit;
+      closeLayer();
+      if (done) done({ profile, character: publicCharacter() });
+      return;
+    }
     if (intent === 'dress') {
       goHome();
       homeNote(kept ? '저장했어요.' : '모습은 정했지만 이 기기에 보관하지 못했어요. 페이지를 닫으면 올린 캐릭터는 다시 골라야 해요.');
@@ -374,7 +397,9 @@
   el('hideCode').onchange = () => UI.save('hide-code', el('hideCode').checked ? '1' : '0');
 
   const api = {
-    onEnter: null, last: null, home: goHome, rollOf, visibleShare, VISIBLE_MIN,
+    onEnter: null, last: null, home: goHome,
+    // 대기실에서 이름·색·캐릭터를 바꾼다. 확정하면 done({ profile, character }) 를 부른다.
+    editInRoom(done) { roomEdit = done; openLocker('room'); }, rollOf, visibleShare, VISIBLE_MIN,
     get character() { return publicCharacter(); },
     get table() { return table; },
     // 기본 토끼 그림({ width, height, rgba }). 못 읽었으면 null. 대기실이 같은 그림으로 참가자를 세운다.
