@@ -46,6 +46,41 @@
     typeof ch.png === 'string' && ch.png.startsWith('data:image/png;base64,') &&
     (ch.kind === 'skin' || typeof ch.model === 'string') && JSON.stringify(ch).length <= LOOK_LIMIT;
 
+  // TURN 자격증명 Worker (turn-worker/). 허용 출처에서만 응답하고, 자격증명은 2시간 뒤 만료된다.
+  const ICE_URL = 'https://jury-run-turn.deathart.workers.dev/ice';
+  const ICE_TIMEOUT_MS = 3000;
+  const ICE_REUSE_MS = 3600000;
+  let iceCache = null;
+
+  // PeerJS 기본 ICE에서 이미 종료된 무료 TURN(turn.peerjs.com)을 빼고 STUN을 남긴다.
+  function fallbackConfig() {
+    const defaults = window.peerjs?.util?.defaultConfig;
+    if (!Array.isArray(defaults?.iceServers)) return null;
+    const stun = defaults.iceServers.filter((s) => !String(Array.isArray(s.urls) ? s.urls[0] : s.urls).startsWith('turn'));
+    return { ...defaults, iceServers: [...stun, { urls: 'stun:stun.cloudflare.com:3478' }] };
+  }
+
+  // Worker에서 ICE 서버를 받는다. 실패·지연(3초)·형식 오류면 STUN만 쓰는 기본값으로 넘어간다.
+  async function loadIce() {
+    if (iceCache && Date.now() - iceCache.at < ICE_REUSE_MS) return iceCache.config;
+    const fallback = fallbackConfig();
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => ctl?.abort(), ICE_TIMEOUT_MS);
+    try {
+      const res = await fetch(ICE_URL, { cache: 'no-store', signal: ctl?.signal });
+      if (!res.ok) return fallback;
+      const data = await res.json();
+      if (!Array.isArray(data?.iceServers) || !data.iceServers.length) return fallback;
+      const config = { ...(window.peerjs?.util?.defaultConfig || {}), iceServers: data.iceServers };
+      iceCache = { at: Date.now(), config };
+      return config;
+    } catch {
+      return fallback;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function open(hooks) {
     const channels = new Map(),
       pairs = new Map(),
@@ -438,13 +473,16 @@
       if (closed) return;
       if (host) code = String(random(10000)).padStart(4, '0');
       beginStage('broker');
-      // 명시적인 ID가 있으면 별도 HTTP ID 발급을 거치지 않는다. ICE는 설치된 PeerJS의 STUN·TURN 기본값에 STUN 하나를 더해 쓴다.
+      // 명시적인 ID가 있으면 별도 HTTP ID 발급을 거치지 않는다. ICE 서버는 TURN 자격증명 Worker에서 받고, 못 받으면 STUN만으로 접속한다.
       const peerId = host ? prefix + code : 'jury-run-guest-' + uniqueId();
-      const defaults = window.peerjs?.util?.defaultConfig;
+      loadIce().then((config) => {
+        if (closed) return;
+        startPeer(peerId, config);
+      });
+    }
+    function startPeer(peerId, config) {
       const options = { debug: 0 };
-      if (Array.isArray(defaults?.iceServers)) {
-        options.config = { ...defaults, iceServers: [...defaults.iceServers, { urls: 'stun:stun.cloudflare.com:3478' }] };
-      }
+      if (config) options.config = config;
       const instance = new Peer(peerId, options);
       peer = instance;
       const active = () => !closed && instance === peer;

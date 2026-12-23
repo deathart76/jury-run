@@ -1,0 +1,9 @@
+# Cloudflare Worker 설정. 비밀값(TURN_KEY_API_TOKEN)은 여기에 적지 않는다: `npx wrangler secret put TURN_KEY_API_TOKEN`
+name = "jury-run-turn"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# 대시보드에서 만든 TURN 키의 ID. 비밀이 아니다(비밀값은 따로 Secret 으로 등록).
+TURN_KEY_ID = "fb99e8fd2b84b54668a4b9a0c35f9417"
