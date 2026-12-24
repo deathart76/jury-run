@@ -393,7 +393,8 @@ for (let seed = first; seed < first + seeds; seed++) {
     const solid = inside(live, h).filter(p => p.y + p.h / 2 > 0.05);
     ok("작용 중인 " + (h.shape || h.type) + " 은 판정 높이(" + h.h0 + "~" + h.h1 + ")와 구간을 그대로 채운다", solid.length > 0 && near(Math.min(...solid.map(p => p.y - p.h / 2)), h.h0) && near(Math.max(...solid.map(p => p.y + p.h / 2)), h.h1) && solid.every(p => near(p.s - p.l / 2, h.s) && near(p.l, h.length)));
   }
-  ok("띠는 걸리는 레인과 구간 전체를 장막 하나로 덮는다", live.filter(p => p.veil && Math.abs(p.s - 187) < 8).length === 1 && live.some(p => p.veil && near(p.w, 3 * W) && near(p.l, 14) && near(p.s, 187) && near(p.x, Track.laneX(5))));
+  // 2026-12-23: 작용 중에는 높은 장막(veil)을 세우지 않는다(앞길을 가린다는 의견). 걸리는 레인과 구간은 바닥 줄무늬가 그대로 알려 준다.
+  ok("띠는 작용 중에 앞길을 가리는 장막을 세우지 않고, 걸리는 레인·구간의 바닥에 줄무늬를 깐다", live.filter(p => p.veil && Math.abs(p.s - 187) < 8).length === 0 && live.some(p => !p.veil && !p.rim && p.k === "box" && p.s > 187 - 8 && p.s < 187 + 8 && near(p.x, Track.laneX(5), 1.5 * W)));
 }
 ok("반투명: 켜고 훑어도 풀(256)을 넘지 않고, 실제로 쓰이는 코스가 있다", ghostUse.length > 0 && ghostUse.every(n => n <= 256) && ghostUse.some(n => n > 0), "최대 " + Math.max(0, ...ghostUse));
 ok("벽: 부딪힌 레인의 벽돌 10개와 거기 딸린 조각만 사라지고 다시 시작하면 되살아난다", wallChecks.length > 0 && wallChecks.every(Boolean), wallChecks.filter(Boolean).length + "/" + wallChecks.length);

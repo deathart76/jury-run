@@ -13,7 +13,8 @@
 //   방장  hideCode, self: { name, color }, room() → 방 정보,
 //         onJoin({ id, name, color }) → 참이면 받아들임, 문자열이면 그 이유로 거절,
 //         onProfile(id, { name, color }) → 참이면 바꿈, 문자열이면 그 이유로 거절,
-//         onLeave(id), onLobbyReady(id, on), onInput(id, i)
+//         onLeave(id), onLobbyReady(id, on), onInput(id, i),
+//         roster() → [{ name, seat, egg }] (입장 전 들여다보기에 보여 줄 참가자 목록. egg 는 이름 이스터에그)
 //   참가  code, p: { name, color } (관전이면 null), character(보낼 캐릭터. 기본 토끼면 null)
 (function () {
   'use strict';
@@ -201,6 +202,13 @@
       if (channels.has(c.peer)) return reject(c, '이미 이 방에 입장한 연결이에요.');
       // 내보내진 기기는 방이 살아 있는 동안 어느 시점에도 다시 들어올 수 없다.
       if (typeof hello.device === 'string' && kicked.has(hello.device)) return reject(c, '이 방에서 내보내진 기기예요.');
+      // 들여다보기: 입장하지 않고 지금 쓰는 닉네임·색만 알려 주고 연결을 닫는다(2026-12-23 사용자 요청). 채널·참가 목록에 넣지 않는다.
+      if (hello.peek === true) {
+        if (hello.v !== version) return reject(c, '게임 버전이 달라요. 페이지를 새로고침해 주세요.');
+        send(c, { k: 'roster', started: phase !== 'lobby', players: typeof hooks.roster === 'function' ? hooks.roster() : [] });
+        admissions.set(c, setTimeout(() => { admissions.delete(c); c.close(); }, 250));
+        return;
+      }
       if (phase !== 'lobby') return reject(c, '이미 시작된 방이에요. 다음 판 대기실에서 입장해 주세요.');
       if (hello.v !== version) return reject(c, hello.v === 8 ? '다른 게임(Jury Up!)의 방이에요. 주소를 확인해 주세요.' : '게임 버전이 달라요. 페이지를 새로고침해 주세요.');
       let id = null;
@@ -579,5 +587,39 @@
     });
     return api;
   }
-  window.JuryNet = { open, version, prefix };
+  // 입장하지 않고 방의 참가자 목록만 받아 온다. 임시 연결을 열었다 닫으므로 방에는 흔적이 남지 않는다.
+  // 성공하면 { started, players: [{ name, seat, egg }] }, 실패하면 사유 문장을 담은 Error 로 거절한다.
+  function peek(code) {
+    return new Promise((resolve, reject) => {
+      let done = false, instance = null, timer = null;
+      const finish = (fn, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { instance?.destroy(); } catch { /* 이미 닫힌 연결 */ }
+        fn(value);
+      };
+      timer = setTimeout(() => finish(reject, new Error('방장의 응답이 없어요.')), 15000);
+      loadIce().then((config) => {
+        if (done) return;
+        const options = { debug: 0 };
+        if (config) options.config = config;
+        instance = new Peer('jury-run-guest-' + uniqueId(), options);
+        instance.on('open', () => {
+          if (done) return;
+          const c = instance.connect(prefix + code, { reliable: true, serialization: 'binary' });
+          if (!c) return finish(reject, new Error(errors.webrtc));
+          c.on('open', () => c.send({ k: 'hello', v: version, peek: true }));
+          c.on('data', (m) => {
+            if (m && m.k === 'roster') finish(resolve, { started: m.started === true, players: Array.isArray(m.players) ? m.players : [] });
+            else if (m && m.k === 'reject') finish(reject, new Error(String(m.msg || '방을 확인하지 못했어요.')));
+          });
+          c.on('error', () => finish(reject, new Error(errors.webrtc)));
+          c.on('close', () => finish(reject, new Error('방장과의 연결이 닫혔어요.')));
+        });
+        instance.on('error', (e) => finish(reject, new Error(errors[e.type] || '방을 확인하지 못했어요. (' + e.type + ')')));
+      });
+    });
+  }
+  window.JuryNet = { open, peek, version, prefix };
 })();

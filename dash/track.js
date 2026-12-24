@@ -84,12 +84,14 @@
       wall: { brick: [B.pink, B.red], icing: L },                                      // 딸기 벽돌 탑: 맨 윗줄은 크림
       arch: { bar: [B.red, L], post: L, band: B.red },                                 // 사탕 지팡이: 빨강·흰 줄무늬
       ring: { bar: B.orange, post: deep(B.orange, 0.25) },                             // 캐러멜 고리
-      window: { sill: B.blue, ledge: tint(B.blue, 0.5), bar: [B.blue, tint(B.blue, 0.5)], post: deep(B.blue, 0.2) },   // 박하 창틀
-      tramp: { base: B.green, cushion: tint(B.green, 0.4), arrow: L },                 // 젤리 트램펄린
+      window: { sill: B.blue, ledge: tint(B.blue, 0.5), bar: [B.blue, tint(B.blue, 0.5)], post: deep(B.blue, 0.2), dough: mix(B.orange, B.yellow, 0.45), icing: tint(B.pink, 0.25) },   // 도너츠(반죽·분홍 아이싱, 스프링클은 파랑)
+      tramp: { base: B.green, cushion: tint(B.green, 0.4), arrow: L, pudding: tint(B.yellow, 0.35), caramel: deep(B.orange, 0.5), cherry: B.red },   // 푸딩(밟고 뛴다): 노란 몸·갈색 캐러멜·체리
       spinner: { body: B.purple, cap: L, slot: B.purple },                             // 포도 사탕 말뚝
       balloon: [B.pink, B.orange, B.blue, B.green, B.purple, B.red, B.teal, B.yellow], pickup: B.purple, string: tone.shade, gift: L,
       gate: { post: L, dark: tone.ink, light: L, start: B.blue, goal: B.pink },
-      gust: B.blue, mist: B.purple, sun: B.orange,                                     // 띠: 파란 바람, 보라 안개, 주황 볕
+      // 띠(환경 연출): 넘을 것이 아니다. 장애물과 같은 포화색(창틀 파랑·말뚝 보라·고리 주황)이면 장애물로 읽혀 오조작이 났으므로(R40 N3) 장애물 팔레트에서 빼
+      // 흰빛 쪽으로 옅게 푼다: 바람은 옅은 하늘, 안개는 옅은 라일락, 볕은 옅은 노랑.
+      gust: tint(B.blue, 0.6), mist: tint(B.purple, 0.6), sun: tint(B.yellow, 0.55),
       meteor: { mark: tone.warn, rock: B.yellow, tail: tint(B.yellow, 0.5), pit: tone.ink },
       drop: tone.shade,
       // 불량 토끼: 토끼 가운데 혼자 짙은 털(먹색 계열)에 선글라스. 비행접시는 참가자 색과 겹치지 않는 청록
@@ -324,12 +326,28 @@
         }
       }
     }
-    // 구덩이: 앞뒤 가장자리의 경고 띠와, 끊긴 길 밑으로 뭉게뭉게 삐져나온 구름(길 높이보다 낮아 건널 거리는 그대로 보인다)
+    // 구덩이: 구멍으로 읽혀야 한다. ① 끊긴 길 밑에 먹색 바닥을 깔고 건너편 벽(길의 단면)을 먹색으로 칠해 "깊은 구멍"이 보이게 한다
+    // ② 앞뒤 가장자리에는 경고색·흰색을 번갈아 칠한 줄무늬 띠(공사장 안전 띠)를 두른다 ③ 끊긴 자리 밑에서 구름이 삐져나온다(길 높이보다 낮아 건널 거리는 그대로 보인다)
+    const TAPE = 8, TAPE_W = HALF_TRACK * 2 / TAPE;
     for (const p of pits) {
-      slab("mark", p.s0 - 0.25, p.s0, 0, HALF_TRACK * 2, 0, MARK + 0.003, P.warn, { o: p.o });
-      slab("mark", p.s1, p.s1 + 0.25, 0, HALF_TRACK * 2, 0, MARK + 0.003, P.warn, { o: p.o });
+      slab("trim", p.s0, p.s1, 0, HALF_TRACK * 2, -THICK - 0.1, -THICK, P.ink, { o: p.o });
+      slab("trim", p.s1 - 0.05, p.s1, 0, HALF_TRACK * 2, -THICK, 0, mix(P.ink, P.light, 0.1), { o: p.o });
+      for (const [a, b] of [[p.s0 - 0.3, p.s0], [p.s1, p.s1 + 0.3]]) {
+        slab("mark", a, b, 0, HALF_TRACK * 2, 0, MARK + 0.003, P.warn, { o: p.o });
+        for (let i = 1; i < TAPE; i += 2) slab("trim", a, b, -HALF_TRACK + (i + 0.5) * TAPE_W, TAPE_W, MARK + 0.003, MARK + 0.006, P.light, { o: p.o });
+      }
       for (let lane = LANE_FIRST; lane < lanes; lane++) {
-        for (const s of [p.s0 + 0.12, p.s1 - 0.12]) put("ball", "trim", { s, x: laneX(lane), y: -0.64, w: W * 1.08, h: 0.9, l: 1.0, c: "#ffffff", o: p.o });
+        for (const s of [p.s0 + 0.12, p.s1 - 0.12]) put("ball", "trim", { s, x: laneX(lane), y: -0.86, w: W * 1.08, h: 0.7, l: 1.0, c: "#ffffff", o: p.o });
+      }
+      // 길 양옆 턱 위에 세운 줄무늬 말뚝(앞뒤 가장자리). 멀리서도 "여기 끊겼다"가 보이고, 구덩이는 장애물이 아니므로 가로로 잇지 않는다
+      const curbTop = map.lane.curbHeight;
+      for (const side of [-1, 1]) {
+        for (const ps of [p.s0 - 0.2, p.s1 + 0.2]) {
+          const px = side * (HALF_TRACK + 0.15);
+          put("cyl", "deco", { s: ps, x: px, y: curbTop + 0.4, w: 0.2, h: 0.8, l: 0.2, c: P.light, o: p.o });
+          for (const k of [0.25, 0.6]) put("cyl", "deco", { s: ps, x: px, y: curbTop + 0.8 * k, w: 0.22, h: 0.18, l: 0.22, c: P.warn, o: p.o });
+          put("ball", "deco", { s: ps, x: px, y: curbTop + 0.88, w: 0.26, h: 0.26, l: 0.26, c: P.warn, o: p.o });
+        }
       }
     }
     // 가장자리 턱. 구덩이 위로도 이어져 끊긴 자리가 잘 보인다
@@ -355,6 +373,8 @@
         if (o.type === "hurdle") {
           // 웨이퍼 울타리(넘는다): 바닥에 붙은 낮은 덩어리
           hurdleBody(solid, o.s, o.end, x, o.h0, o.h1, P, lane);
+          // 윗면에 뿌린 알록달록한 스프링클(장식. 판정과 무관하게 아주 작다)
+          [-0.3, -0.1, 0.12, 0.32].forEach((dx, i) => put("ball", "trim", { s: mid + ((i & 1) ? 0.05 : -0.05) * (o.end - o.s), x: x + dx, y: o.h1, w: 0.1, h: 0.08, l: 0.1, c: [P.wall.brick[0], P.window.sill, P.tramp.base, P.spinner.body][(i + lane) & 3], o: o.id, lane }));
         } else if (o.type === "wall") {
           // 딸기 벽돌 탑(넘는다, 긴 점프): 두 색 벽돌을 엇갈려 쌓고 맨 윗줄은 크림. 울타리와는 높이와 벽돌 무늬로 갈린다
           // 부딪히면 그 레인의 벽이 무너져 사라지므로 벽에 딸린 조각마다 표시(brk)를 달아 둔다
@@ -369,28 +389,39 @@
           // 흘러내린 크림(앞면에 2cm 붙인 장식)
           const drip = o.h1 - step;
           for (const [dx, dh] of [[-0.46, 0.3], [-0.05, 0.16], [0.4, 0.38]]) slab("trim", o.s - 0.02, o.s, x + dx, 0.22, drip - dh, drip, P.wall.icing, brick);
+          // 맨 위 크림 위의 체리. 장식은 판정 부피 위 5cm 안에 있어야 하므로(검사) 납작하게 눌러 얹는다. 벽이 무너지면 함께 사라진다
+          put("ball", "trim", Object.assign({ s: mid, x, y: o.h1, w: 0.3, h: 0.1, l: 0.3, c: P.wall.brick[1] }, brick));
           rim(o.s, o.end, x, W * 0.9, o.h0, o.h1, brick);
           shade(o.s, o.end, x, W * 0.9, brick);
         } else if (o.type === "ring") {
           // 고리: 부딪히면 그 레인의 것이 부서져 사라지므로 움직이는 묶음으로 둔다
           rings.push({ o: o.id, lane, x, s0: o.s, s1: o.end, h0: o.h0, h1: o.h1, u0: o.u0, u1: o.u1, w: W * 0.9 });
         } else if (o.type === "window") {
-          // 박하 창틀: 아래는 낮은 턱(위에 밝은 선반), 위는 줄무늬 가로대. 그 사이(짧은 점프의 높이)로만 지나간다
+          // 도너츠(구멍으로 지나간다): 아래 반죽 턱(h0~h1)과 위 분홍 아이싱 가로대(u0~u1)가 판정 부피이고, 그 사이 구멍(짧은 점프의 높이)이 도너츠의 구멍이다.
+          // 구멍 양옆에는 반죽 구슬을 레인 가장자리(토끼가 지나는 자리 밖)에 쌓아 둥근 테두리를 이루게 한다. 아이싱에는 스프링클.
           const ledge = o.h1 - (o.h1 - o.h0) * 0.2;
-          solid(o.s, o.end, x, W * 0.9, o.h0, ledge, P.window.sill);
-          solid(o.s, o.end, x, W * 0.9, ledge, o.h1, P.window.ledge);
+          solid(o.s, o.end, x, W * 0.9, o.h0, ledge, P.window.dough);
+          solid(o.s, o.end, x, W * 0.9, ledge, o.h1, mix(P.window.dough, P.light, 0.35));
           for (let i = 0; i < 4; i++) {
-            slab("solid", o.s, o.end, x - W / 2 + (i + 0.5) * W / 4, W / 4, o.u0, o.u1, P.window.bar[(i + lane) & 1], Object.assign({ upper: true }, tag));
+            slab("solid", o.s, o.end, x - W / 2 + (i + 0.5) * W / 4, W / 4, o.u0, o.u1, i & 1 ? P.window.icing : mix(P.window.icing, P.light, 0.3), Object.assign({ upper: true }, tag));
           }
+          const hole = o.u0 - o.h1, n = Math.max(2, Math.round(hole / 0.42));
+          for (const side of [-1, 1]) for (let k = 0; k < n; k++) {
+            const t = (k + 0.5) / n, bow = Math.sin(t * Math.PI) * 0.06;
+            put("ball", "deco", Object.assign({ s: mid, x: x + side * (W * 0.42 + bow), y: o.h1 + hole * t, w: 0.36, h: Math.min(0.5, hole / n + 0.08), l: Math.max(0.4, o.end - o.s), c: P.window.dough }, tag));
+          }
+          for (let i = 0; i < 4; i++) put("ball", "trim", Object.assign({ s: mid + ((i & 1) ? 0.05 : -0.05) * (o.end - o.s), x: x - 0.5 + i * 0.33, y: o.u1, w: 0.1, h: 0.06, l: 0.1, c: [P.wall.icing, P.tramp.base, P.window.sill, P.spinner.body][(i + lane) & 3] }, tag));
         } else if (o.type === "arch") {
           // 사탕 지팡이 가로대(뛰지 않는다): 기둥에 걸려 있고 아래가 뚫려 있다
           archBody(solid, o.s, o.end, x, o.h0, o.h1, P, lane);
         } else if (o.type === "tramp") {
-          // 젤리 트램펄린(밟는다): 낮은 받침 위에 볼록한 쿠션, 위에는 앞으로 튀는 화살 무늬
-          slab("pad", o.s, o.end, x, W * 0.86, 0, 0.1, P.tramp.base, tag);
-          put("dome", "pad", Object.assign({ s: mid, x, y: 0.145, w: W * 0.76, h: 0.09, l: o.end - o.s - 0.14, c: P.tramp.cushion }, tag));
-          for (const side of [-1, 1]) put("box", "trim", Object.assign({ s: mid, x: x + side * 0.17, y: 0.197, w: 0.46, h: 0.012, l: 0.09, ry: side * 0.7, c: P.tramp.arrow }, tag));
-          rim(o.s, o.end, x, W * 0.86, 0, 0.1, tag);
+          // 푸딩(밟고 뛴다. 밟지 않고 지나치면 걸린다): 노란 몸 위에 갈색 캐러멜을 얹고 맨 위에 체리. 길이 2.5m 전체가 밟는 자리다.
+          const len = o.end - o.s;
+          // 높이는 판정 부피(0.2m)를 넘지 않게 낮게 눌러 놓는다(검사: 보이는 부피 = 판정 부피). 캐러멜과 체리는 그 위 5cm 안의 장식이다.
+          put("dome", "pad", Object.assign({ s: mid, x, y: 0.1, w: W * 0.86, h: 0.2, l: len, c: P.tramp.pudding }, tag));
+          put("dome", "trim", Object.assign({ s: mid, x, y: 0.2, w: W * 0.6, h: 0.09, l: len * 0.7, c: P.tramp.caramel }, tag));
+          put("ball", "trim", Object.assign({ s: mid, x, y: 0.215, w: 0.22, h: 0.07, l: 0.22, c: P.tramp.cherry }, tag));
+          rim(o.s, o.end, x, W * 0.86, 0, 0.2, tag);
           shade(o.s, o.end, x, W * 0.86, tag);
         } else if (o.type === "spinner") {
           // 솟는 사탕 말뚝: 움직이는 몸통은 따로 그리고, 바닥에는 솟을 자리를 표시해 둔다
@@ -400,23 +431,20 @@
       }
       // 레인을 가로질러 하나로 이어진 것은 윤곽선도 하나로 두른다(레인 사이의 틈은 먹색 금으로 보인다)
       if (o.type === "hurdle") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
-      if (o.type === "window") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); rim(o.s, o.end, 0, LANE_COUNT * W, o.u0, o.u1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
+      if (o.type === "window") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); rim(o.s, o.end, 0, lanes * W, o.u0, o.u1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
       if (o.type === "arch") rim(o.s, o.end, 0, LANE_COUNT * W, o.h0, o.h1, { o: o.id });
-      if (o.type === "arch" || o.type === "window") {
-        // 가로대를 받치는 기둥은 레인 경계에 세운다(토끼가 지나는 자리 밖). 기둥이 "걸려 있다 = 밑으로 지나간다"를 말한다
+      if (o.type === "arch") {
+        // 큰 캔디케인이 길 위로 머리를 내밀고 있다: 왼쪽 가장자리에 굵은 지팡이가 서서 위에서 꺾여 가로대(굵은 줄무늬 막대)가 되고,
+        // 오른쪽 끝은 아래로 처진 끝자락이다. 레인 사이에 기둥을 세우지 않아 앞길이 트인다. 판정은 가로대(h0~h1) 그대로.
         const ends = o.end - o.s > 1 ? [o.s + 0.2, o.end - 0.2] : [mid];
-        const top = o.type === "window" ? o.u0 : o.h0;
+        const left = -HALF_TRACK - 0.12, right = HALF_TRACK + 0.12, thick = 0.34;
         for (const ps of ends) {
-          for (let i = LANE_FIRST; i <= lanes; i++) {
-            const px = laneX(i) - W / 2;
-            if (o.type === "window") { slab("deco", ps - 0.07, ps + 0.07, px, 0.14, 0, top, P.window.post, { o: o.id }); continue; }
-            // 사탕 지팡이 기둥: 흰 막대에 빨간 띠 둘
-            put("cyl", "deco", { s: ps, x: px, y: top / 2, w: 0.14, h: top, l: 0.14, c: P.arch.post, o: o.id });
-            for (const k of [0.3, 0.66]) put("cyl", "deco", { s: ps, x: px, y: top * k, w: 0.15, h: 0.16, l: 0.15, c: P.arch.band, o: o.id });
-            put("cyl", "rim", { s: ps, x: px, y: top / 2, w: 0.14 + 0.05, h: top, l: 0.14 + 0.05, c: P.ink, o: o.id });
-          }
-          // 지팡이의 굽은 끝: 길 양쪽 바깥으로 넘어간다
-          if (o.type === "arch") for (const side of [-1, 1]) put("arc", "deco", { s: ps, x: side * (HALF_TRACK + 0.36), y: o.h1 - 0.1, w: 0.86, h: 0.6, l: 0.16, c: P.arch.band, o: o.id });
+          put("cyl", "deco", { s: ps, x: left, y: o.h1 / 2, w: thick, h: o.h1, l: thick, c: P.arch.post, o: o.id });
+          for (const k of [0.18, 0.4, 0.62, 0.84]) put("cyl", "deco", { s: ps, x: left, y: o.h1 * k, w: thick + 0.02, h: 0.2, l: thick + 0.02, c: P.arch.band, o: o.id });
+          put("cyl", "rim", { s: ps, x: left, y: o.h1 / 2, w: thick + 0.06, h: o.h1, l: thick + 0.06, c: P.ink, o: o.id });
+          put("ball", "deco", { s: ps, x: left, y: o.h1 - 0.02, w: thick + 0.1, h: thick + 0.1, l: thick + 0.1, c: P.arch.band, o: o.id });      // 꺾이는 모서리
+          put("cyl", "deco", { s: ps, x: right, y: (o.h0 - 0.1 + o.h1) / 2, w: thick * 0.8, h: o.h1 - o.h0 + 0.1, l: thick * 0.8, c: P.arch.post, o: o.id });    // 처진 끝자락
+          put("ball", "deco", { s: ps, x: right, y: o.h0 - 0.1, w: thick * 0.8, h: thick * 0.8, l: thick * 0.8, c: P.arch.band, o: o.id });
         }
       }
     }
@@ -531,7 +559,7 @@
         if (!live) frame(s0, s1, x0, x1, c);      // 작용 중에는 아래 높은 장막이 범위를 칠한다
         rows(s0, s1, x0, x1, c, k);
         if (!live) continue;
-        slab(s0, s1, x, x1 - x0, 0, 1.8, c, { veil: true });
+        // 작용 중에도 높은 장막은 두지 않는다: 바닥과 장애물이 파랗게 가려져 길 읽기가 어려웠다(사용자 의견 2026-12-23). 범위는 바닥 줄무늬와 흐르는 무늬로 보인다.
         h.lanes.forEach((lane, i) => {
           for (let j = 0; j < 2; j++) {
             const u = (at * (h.type === "gust" ? 0.9 : 0.25) + i * 0.37 + j * 0.5) % 1, lx = laneX(lane) + (j ? 0.3 : -0.3);
@@ -1036,7 +1064,9 @@
     for (const m of [spinBody, spinCap, spinBand, spinRim, ringBar, ringPost, ringRim, balloon, balloonRim, gift, string]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
     // 경기 중 방해물: 조각 수가 프레임마다 달라 넉넉한 묶음을 두고 앞에서부터 채운다(넘치면 뒤의 것을 버린다)
     // 이름: 도형 그대로는 몸, "rim:" 이 붙으면 윤곽선, veil·bubble 은 반투명 장막(상자·공)
-    const veilMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
+    // 막(장막)은 환경 연출·방울·폭발 같은 '넘을 것이 아닌 것'이다. 시야를 비켜 주려고 반투명으로 그리는 장애물(유령, 아래 0.28)과 같은 투명도면 둘이 구분되지 않아
+    // 넘을 것과 아닌 것이 뒤바뀌어 보였다(R40 N2: 0.28 대 0.22). 막은 절반 가까이 더 옅게 해 둘을 가른다(유령은 사용자가 정한 대로 둔다).
+    const veilMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.13, depthWrite: false });
     // 시야를 가리는 벽·가로대를 대신 그리는 반투명 몸(빛을 받는 재질이라 색과 입체감은 그대로 읽힌다)
     const ghostMaterial = new THREE.MeshLambertMaterial({ flatShading: true, transparent: true, opacity: 0.28, depthWrite: false });   // 0.25 → 0.12 로 낮췄다가 0.28 로 되돌렸다(2026-12-22). 0.12 에서는 가까운 가로대가 아예 안 보였다. 뒤가 안 보이던 것은 투명도가 아니라 비치는 조건이 좁아서였다
     const pool = {

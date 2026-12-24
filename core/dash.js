@@ -232,14 +232,15 @@
     tunnel: { len: 3.0, h0: 1.35, h1: 2.3, type: "arch" },
     pit: { len: 2.5 },
     widePit: { len: 4.2, type: "pit" },
-    tramp: { len: 1.0 },
+    // 푸딩: 밟고 뛰어야 한다. 뛰는 순간의 창(0.15초 × 속도)이 푸딩 안에 들어와야 하므로 길이를 2.5m 로 늘렸다(전에는 1.0m 에 밟지 않아도 그냥 지나갈 수 있었다).
+    tramp: { len: 2.5 },
     spinner: { len: 0.4, h0: 0, h1: 0.6, period: ticks(1.6), block: ticks(0.8) }
   });
 
   // 구간 조각. parts 는 [모양, 조각 시작점에서의 거리].
   // 구간 조각. parts 는 [모양, 앞 부품의 끝에서부터의 간격 최소, 최대]. 첫 부품의 간격은 쓰지 않는다.
   // 한 조각 안에는 서로 다른 입력이 필요한 장애물을 붙여 둔다(짧게 / 길게 / 안 뛰기 / 박자 / 발판).
-  const PIECES = Object.freeze([
+  const PIECES_BASE = Object.freeze([
     { name: "울타리", grade: 1, parts: [["hurdle"]] },
     { name: "고리", grade: 1, parts: [["ring"]] },
     { name: "창틀", grade: 2, parts: [["window"]] },
@@ -247,7 +248,7 @@
     { name: "고리 가로대 고리", grade: 3, parts: [["ring"], ["arch", 3, 4.5], ["ring", 4, 5.5]] },
     { name: "구덩이 고리 벽", grade: 4, parts: [["pit"], ["ring", 6, 7.5], ["wall", 11, 12.5]] },
     { name: "좁은 구덩이", grade: 1, parts: [["pit"]] },
-    { name: "쌍울타리", grade: 1, parts: [["hurdle"], ["hurdle", 0.75, 1.75]] },
+    // "쌍울타리"(간격 0.75~1.75m 의 붙은 울타리 둘)는 없앴다. 반응 시간 규칙(REACT_GAP)으로 간격을 4m 로 벌리면 속도 9m/s 이상에서 둘 사이에 내려앉을 수 없어 통과할 수 없고, 간격을 더 벌리면 아래 "울타리 둘"과 같다.
     { name: "울타리 둘", grade: 1, parts: [["hurdle"], ["hurdle", 7.5, 9]] },
     { name: "높은 벽", grade: 2, parts: [["wall"]] },
     { name: "가로대", grade: 2, parts: [["arch"]] },
@@ -260,6 +261,7 @@
     { name: "울타리 가로대 울타리", grade: 3, parts: [["hurdle"], ["arch", 3, 4.5], ["hurdle", 3.75, 5.25]] },
     { name: "벽 가로대 구덩이", grade: 3, parts: [["wall"], ["arch", 5, 6.5], ["pit", 1.75, 3.25]] },
     { name: "말뚝 둘", grade: 3, parts: [["spinner"], ["spinner", 7.25, 8.75]] },
+    { name: "푸딩과 구덩이", grade: 2, parts: [["tramp"], ["pit", 1.25, 1.25]] },
     { name: "트램펄린과 넓은 구덩이", grade: 3, parts: [["tramp"], ["widePit", 1.25, 1.25]] },
     { name: "터널과 창틀", grade: 3, parts: [["tunnel"], ["window", 3, 4.5]] },
     { name: "구덩이 가로대 창틀", grade: 3, parts: [["pit"], ["arch", 1.75, 3.25], ["window", 4.25, 5.75]] },
@@ -267,22 +269,44 @@
     { name: "창틀과 벽", grade: 3, parts: [["window"], ["wall", 9.5, 11]] },
     { name: "벽 가로대 넓은 구덩이 가로대", grade: 4, parts: [["wall"], ["arch", 5, 6.5], ["widePit", 3, 4.5], ["arch", 1.75, 3.25]] },
     { name: "말뚝 가로대 벽", grade: 4, parts: [["spinner"], ["arch", 3, 4.5], ["wall", 5.75, 7.25]] },
-    { name: "쌍울타리 가로대 징검다리", grade: 4, parts: [["hurdle"], ["hurdle", 0.75, 1.75], ["arch", 3, 4], ["pit", 2.5, 3.5], ["pit", 6.5, 7.5]] },
-    { name: "트램펄린 울타리 구덩이", grade: 4, parts: [["tramp"], ["hurdle", 2.5, 2.5], ["pit", 0.25, 0.25]] },
+    // "쌍울타리 가로대 징검다리"(울타리 둘이 1m 안에 붙은 밀집 조각)는 없앴다. 반응 시간 규칙으로 간격을 벌리면 가로대 뒤 구덩이가 통과할 수 없다(2026-12-23).
+    // "트램펄린 울타리 구덩이"는 없앴다: 푸딩(2.5m)을 밟고 뛰어야 하는 규칙과 울타리·구덩이 사이 간격 규칙을 함께 만족하는 통과 구간이 없다(2026-12-23).
     { name: "창틀 가로대 창틀 구덩이", grade: 4, parts: [["window"], ["arch", 3.25, 4.75], ["window", 4.25, 5.75], ["pit", 7, 8.5]] },
     { name: "터널 구덩이 가로대 울타리", grade: 4, parts: [["tunnel"], ["pit", 4, 5.5], ["arch", 1.75, 3.25], ["hurdle", 4, 5.5]] }
   ]);
 
+  // 반응 시간 보장(사용자 의견 2026-12-23): 밀집한 곳에서도 장애물 사이에 플레이어가 반응할 시간 0.5초는 있어야 한다.
+  // 기본 속도 8m/s 에서 0.5초 = 4m 이므로 한 조각 안의 앞뒤 장애물 사이도 4m 이상 띄운다(속도가 붙어 11m/s 가 되면 0.36초).
+  // 쌍울타리(0.75~1.75m)·턱 구덩이(0~0.25m)처럼 한 번에 넘기던 붙은 조합은 이 규칙으로 따로 넘는 둘이 된다.
+  // 트램펄린 바로 뒤 장애물은 발판이 쏘아 올리는 흐름이라 그대로 둔다. 조각 사이의 빈 길도 구간별 gap 이 4m 이상이다.
+  const REACT_GAP = 4;
+  // 앞뒤가 모두 "뛰어야 하는" 장애물이면 첫 점프가 내려앉아 땅에 닿을 거리까지 필요하다(그보다 가까우면 속도 9m/s 이상에서 둘 사이에 내려앉을 수 없어 통과할 수 없다).
+  const JUMP_NEEDS = new Set(["hurdle", "wall", "ring", "window", "spinner", "pit", "widePit"]);
+  const JUMP_GAP = 7.5, JUMP_GAP_PIT = 5.75;
+  const PIECES = Object.freeze(PIECES_BASE.map(p => Object.freeze(Object.assign({}, p, {
+    parts: p.parts.map((x, i) => {
+      if (i === 0 || p.parts[i - 1][0] === "tramp") return x;
+      const both = JUMP_NEEDS.has(p.parts[i - 1][0]) && JUMP_NEEDS.has(x[0]);
+      const need = both ? (x[0] === "pit" || x[0] === "widePit" ? JUMP_GAP_PIT : JUMP_GAP) : REACT_GAP;
+      return x[1] >= need ? x : [x[0], need, Math.max(x[2], need + 0.75)];
+    })
+  }))));
+
   // 구간. grades 는 쓸 수 있는 조각 등급, gap 은 조각 뒤 빈 길의 범위.
   // 구간. grades 는 쓸 수 있는 조각 등급, gap 은 조각 뒤 빈 길의 범위(m), rest 는 숨 돌릴 긴 길이 끼는 확률.
+  // cluster 가 참인 구간(후반·결승 직선)에서만 밀집 조각(아래 isCluster)을 쓴다. 나머지 구간은 듬성듬성 놓는다.
+  // 사용자 의견(2026-12-23): "장애물 배치는 특별한 1~2구간 외에는 밀집되지 않게 하고, 개수는 전체에서 2/3 정도로". 이전 간격은 아래 주석의 값.
   const SECTIONS = Object.freeze([
-    // 첫 장애물 두세 개는 낮은 울타리뿐이다(아무 점프로나 넘는다). 고리·구덩이는 그 뒤부터 나온다.
-    { name: "출발", from: 0, to: 80, grades: [1], gap: [5, 9], rest: 0.3, easeUntil: 50, easeOnly: ["울타리", "쌍울타리", "울타리 둘"] },
-    { name: "중반", from: 80, to: 210, grades: [1, 2], gap: [4, 8], rest: 0.25 },
-    { name: "중후반", from: 210, to: 340, grades: [2, 3], gap: [3, 7], rest: 0.2 },
-    { name: "후반", from: 340, to: 425, grades: [3, 4], gap: [3, 6], rest: 0.15 },
-    { name: "결승 직선", from: 425, to: 500, grades: [4], gap: [3, 5], rest: 0.1 }
+    // 첫 장애물 두세 개는 낮은 울타리뿐이다(아무 점프로나 넘는다). 고리·구덩이는 그 뒤부터 나온다. (이전 gap [5, 9])
+    { name: "출발", from: 0, to: 80, grades: [1], gap: [12, 18], rest: 0.3, easeUntil: 50, easeOnly: ["울타리", "울타리 둘"] },
+    { name: "중반", from: 80, to: 210, grades: [1, 2], gap: [18, 27], rest: 0.25 },       // 이전 [4, 8]
+    { name: "중후반", from: 210, to: 340, grades: [2, 3], gap: [17, 26], rest: 0.2 },     // 이전 [3, 7]
+    { name: "후반", from: 340, to: 425, grades: [3, 4], gap: [10, 16], rest: 0.15, cluster: true },     // 이전 [3, 6]
+    { name: "결승 직선", from: 425, to: 500, grades: [4], gap: [8, 12], rest: 0.1, cluster: true }   // 이전 [3, 5]
   ]);
+
+  // 밀집 조각: 부품이 넷 이상인 긴 조합(간격은 위의 REACT_GAP 로 4m 이상 보장된다).
+  const isCluster = p => p.parts.length >= 4;
 
   const needsJump = o => o.type === "hurdle" || o.type === "window" || o.type === "ring" || o.type === "wall" || o.type === "pit" || o.type === "spinner" || o.type === "ram";
   const isBox = o => o.type !== "pit" && o.type !== "tramp";
@@ -408,7 +432,10 @@
       const key = i + "|" + Math.round(from * 20);
       if (dead.has(key)) return null;
       for (const kind of ["tap", "full"]) {
-        for (const r of takeoffRanges(obstacles, target, speed, kind, g, from)) {
+        // 아직 지나지 않은 푸딩이 이 장애물 앞에 있으면, 그 푸딩을 밟고 뛰어야 한다(지나치면 걸린다). 이륙은 푸딩 안으로 한정한다.
+        const pad = obstacles.find(o => o.type === "tramp" && o.end > from && o.s < target.s);
+        const clip = r => pad ? { a: Math.max(r.a, pad.s, from), b: Math.min(r.b, pad.end) } : r;
+        for (const r of takeoffRanges(obstacles, target, speed, kind, g, from).map(clip).filter(r => r.b >= r.a)) {
           // 격자 위에서 통과한 두 끝 사이의 거리가 그대로 여유 이상이어야 한다(격자 한 칸을 봐주면 실제 여유가 143ms까지 내려간다).
           if (r.b - r.a < window - EPS) continue;
           const margin = Math.min(window / 2, (r.b - r.a) / 2);
@@ -502,7 +529,7 @@
           // 결승선 앞에 남은 길에 들어가는 조각만 고른다. 그 등급에 없으면 더 낮은 등급에서 고르고,
           // 어느 것도 안 들어가면 코스를 여기서 끝낸다(긴 조각 하나 때문에 결승 직선이 비지 않게).
           const room = length - 12 - cursor;
-          const fits = p => p.name !== last && minLength(p) <= room && (safe || !(cursor < section.easeUntil) || section.easeOnly.includes(p.name));
+          const fits = p => p.name !== last && minLength(p) <= room && (safe || section.cluster || !isCluster(p)) && (safe || !(cursor < section.easeUntil) || section.easeOnly.includes(p.name));
           let pool = PIECES.filter(p => p.grade === grade && fits(p));
           if (!pool.length) pool = PIECES.filter(p => p.grade <= grade && fits(p));
           if (!pool.length) { chosen = { stop: true }; build.stopped++; break; }
@@ -938,7 +965,12 @@
       this.emit(ev, "useItem", r, t, { item });
     }
 
-    passStatic(r, t, o, ev) {
+    passStatic(r, t, o, ev, ctx, immune) {
+      // 푸딩은 밟고 뛰어야 한다. 밟지 않고 지나치면(걸어서든 뛰어넘어서든) 걸린다. 넘어짐·스턴 중에는 면역이다.
+      if (o.type === "tramp" && r.padId !== o.id && !immune && !r.ghost) {
+        this.strike(r, t, ctx, ev, "o" + o.id, "trip");
+        r.dirty = true;
+      }
       if (!r.dirty && o.type !== "tramp") {
         r.flow = Math.min(RULES.flowMax, r.flow + 1);
         r.clears += 1;
@@ -1089,6 +1121,7 @@
           const pad = obstacles[r.oi] && obstacles[r.oi].type === "tramp" && r.s >= obstacles[r.oi].s && r.s <= obstacles[r.oi].end;
           if (pad) {
             r.tramp = true; r.cut = true; Phys.launch(r, RULES.trampSpeed);
+            r.padId = obstacles[r.oi].id;
             r.flow = Math.min(RULES.flowMax, r.flow + 2);
             this.emit(ev, "trampoline", r, t, { ref: "o" + obstacles[r.oi].id });
           } else if (t < r.bigJumpUntil) {
@@ -1152,10 +1185,10 @@
       while (r.oi < obstacles.length) {
         const o = obstacles[r.oi];
         if (o.type === "pit") {
-          if (r.s >= o.end) { this.passStatic(r, t, o, ev); continue; }
+          if (r.s >= o.end) { this.passStatic(r, t, o, ev, ctx, immune); continue; }
           break;
         }
-        if (r.s - HALF >= o.end) { this.passStatic(r, t, o, ev); continue; }
+        if (r.s - HALF >= o.end) { this.passStatic(r, t, o, ev, ctx, immune); continue; }
         if (o.type !== "tramp" && r.s + HALF > o.s) {
           const blocking = o.type !== "spinner" || (t + o.phase) % SHAPES.spinner.period < SHAPES.spinner.block;
           // 고리와 벽은 몸이 닿는 틱마다 그 레인의 것이 부서진다. 방울로 막았든, 넘어짐·스턴 중이든,

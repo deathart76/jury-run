@@ -20,7 +20,7 @@
     timingErrorMs: Math.round(14 + i * 84 / 7),
     wrongJump: lerp(0.01, 0.08, i / 7),
     mash: lerp(0.01, 0.06, i / 7),
-    trampoline: lerp(0.8, 0.3, i / 7),
+    trampoline: lerp(0.95, 0.6, i / 7),   // 푸딩을 밟고 뛸 확률. 밟지 않으면 걸리는 규칙(2026-12-23)이 생겨 전보다 높였다(이전 0.8 → 0.3).
     watchesLane: i < 4
   })));
 

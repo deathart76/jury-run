@@ -134,7 +134,10 @@
       resize();
       // 캐릭터의 앞면은 −Z 다. yaw 0 일 때 앞모습이 보이게 반 바퀴 돌려 둔다
       pivot.rotation.y = Math.PI + state.yaw;
-      const dist = 3.6 * state.zoom * (height / 1.1), cp = Math.cos(state.pitch);
+      // 세로 시야각이 고정이라 캔버스가 좁아지면(종횡비 0.6 미만, 폰 320 폭 히어로 0.45) 가로 시야가 줄어 팔과 받침이 가장자리에서 잘린다(R39 H).
+      // 0.6 은 팔이 여백을 두고 들어오는 390 폭 히어로의 종횡비다. 그보다 좁을 때만 그 비율만큼 물러난다(넓은 화면은 그대로).
+      const fit = Math.max(1, 0.6 / camera.aspect);
+      const dist = 3.6 * state.zoom * fit * (height / 1.1), cp = Math.cos(state.pitch);
       camera.position.set(0, height * 0.52 + Math.sin(state.pitch) * dist, cp * dist);
       camera.lookAt(0, height * 0.5, 0);
       renderer.render(scene, camera);
@@ -227,6 +230,10 @@
     let running = true, raf = 0, before = now();
     function frame() {
       if (!running) return;
+      // 화면에서 숨은 캔버스(display:none 의 안쪽)는 그리지 않는다. 경기 화면이 열린 동안에도 꾸미기 화면의 장면이
+      // 몰래 초당 수백 번 그려지고(경기 화면의 약 15%), 크기를 못 읽어 300 폭 대체값으로 큰 버퍼를 잡던 것을 막는다.
+      // 다시 보이면 이어서 그린다(시간만 건너뛴다).
+      if (!canvas.getClientRects().length) { before = now(); raf = requestAnimationFrame(frame); return; }
       const t = now(), dt = Math.min(0.1, t - before);
       before = t;
       advance(state, dt, autoSpin && sway ? "sway" : autoSpin && tour ? "tour" : autoSpin);

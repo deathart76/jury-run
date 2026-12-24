@@ -9,7 +9,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23bfe6ff'/%3E%3Cpath d='M17 22Q12 4 18 6q4 1 5 13h2q1-12 5-13 6-2 1 16 7 4 4 11-3 6-11 6t-11-6q-3-7 4-11z' fill='%23fa91ac' stroke='%232b2340' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="game/style.css?v=20261223151500" />
+    <link rel="stylesheet" href="game/style.css?v=20261224210500" />
   </head>
   <body>
     <header class="top">
@@ -84,7 +84,7 @@
       <section class="panel locker-panel">
         <div class="section-title">
           <i data-icon="bunny"></i>
-          <h1>캐릭터 로비</h1>
+          <h1 id="lockerTitle">캐릭터 로비</h1>
         </div>
         <p class="muted" id="lockerLead">닉네임과 색, 캐릭터를 정해요. 여기서 정한 모습으로 대기실에 들어가요.</p>
         <div class="locker-grid">
@@ -127,6 +127,7 @@
             <div class="hidden" id="codeRow">
               <label for="code">접속 코드</label
               ><input id="code" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="숫자 네 자리" />
+              <div class="room-peek hidden" id="codeRoster" role="status" aria-live="polite"></div>
             </div>
             <div class="locker-actions">
               <button id="confirm" class="primary"><span id="confirmText">저장</span></button>
@@ -171,7 +172,7 @@
         <ul id="roster" class="roster seats"></ul>
         <div class="room-actions">
           <button id="readyBtn" class="primary hidden" aria-pressed="false"><span id="readyText">준비 완료</span></button>
-          <button id="start" class="primary hidden"><i data-icon="flag"></i> <span id="startText">경기 시작</span></button>
+          <button id="start" class="primary hidden" aria-describedby="roomNotice"><i data-icon="flag"></i> <span id="startText">경기 시작</span></button>
           <button id="editMe" class="secondary">내 모습 바꾸기</button>
           <button id="leave" class="secondary">나가기</button>
         </div>
@@ -192,12 +193,13 @@
         <p class="run-status" id="runStatus"></p>
         <div class="run-big" id="runBig" role="status"></div>
         <p class="run-toast hidden" id="runToast" role="status"></p>
-        <button id="runItem" class="run-item" disabled><small>아이템</small><span id="runItemName">없음</span></button>
+        <button id="runItem" class="run-item" aria-disabled="true"><small>아이템</small><span id="runItemName">없음</span></button>
         <button id="runExit" class="run-exit" aria-label="경기 나가기"><i data-icon="close"></i></button>
         <div class="run-result hidden" id="runResult" role="status">
           <div>
             <h2 id="runResultTitle"></h2>
             <ol id="runResultList"></ol>
+            <p class="run-result-note" id="runResultNote"></p>
             <div class="run-result-actions">
               <button id="runAgain" class="primary">대기실로</button>
               <button id="runHome" class="secondary">홈으로</button>
@@ -220,20 +222,20 @@
         <div id="dialogContent"></div>
       </div>
     </dialog>
-    <script src="vendor/three.min.js?v=20261223151500"></script>
-    <script src="base/sim.js?v=20261223151500"></script>
-    <script src="base/physics.js?v=20261223151500"></script>
-    <script src="core/dash.js?v=20261223151500"></script>
-    <script src="core/dash-bots.js?v=20261223151500"></script>
-    <script src="dash/character.js?v=20261223151500"></script>
-    <script src="dash/turntable.js?v=20261223151500"></script>
-    <script src="dash/maps.js?v=20261223151500"></script>
-    <script src="dash/track.js?v=20261223151500"></script>
-    <script src="vendor/peerjs.min.js?v=20261223151500"></script>
-    <script src="game/ui.js?v=20261223151500"></script>
-    <script src="game/home.js?v=20261223151500"></script>
-    <script src="game/network.js?v=20261223151500"></script>
-    <script src="game/lobby.js?v=20261223151500"></script>
-    <script src="game/race.js?v=20261223151500"></script>
+    <script src="vendor/three.min.js?v=20261224210500"></script>
+    <script src="base/sim.js?v=20261224210500"></script>
+    <script src="base/physics.js?v=20261224210500"></script>
+    <script src="core/dash.js?v=20261224210500"></script>
+    <script src="core/dash-bots.js?v=20261224210500"></script>
+    <script src="dash/character.js?v=20261224210500"></script>
+    <script src="dash/turntable.js?v=20261224210500"></script>
+    <script src="dash/maps.js?v=20261224210500"></script>
+    <script src="dash/track.js?v=20261224210500"></script>
+    <script src="vendor/peerjs.min.js?v=20261224210500"></script>
+    <script src="game/ui.js?v=20261224210500"></script>
+    <script src="game/home.js?v=20261224210500"></script>
+    <script src="game/network.js?v=20261224210500"></script>
+    <script src="game/lobby.js?v=20261224210500"></script>
+    <script src="game/race.js?v=20261224210500"></script>
   </body>
 </html>

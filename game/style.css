@@ -1830,12 +1830,10 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   height: 100%;
   border-radius: 18px;
 }
+/* 캔버스를 품은 칸(히어로·꾸미기)은 둘 다 overflow:hidden 이라 바깥으로 그린 포커스 링이 통째로 잘린다
+   (히어로는 320 폭에서 오른쪽 4px, 꾸미기는 링 전부 0px — R38·R39). 링은 안쪽으로 그린다. 칸마다 따로 고치지 않고 공통 규칙에 둔다. */
 .stage-slot canvas:focus-visible {
   outline: 3px solid #825abd;
-  outline-offset: 2px;
-}
-/* 히어로는 overflow:hidden 이라 바깥으로 그린 포커스 링이 가장자리에서 잘린다(320 폭에서 오른쪽 4px). 안쪽으로 그린다. */
-.hero .stage-slot canvas:focus-visible {
   outline-offset: -3px;
 }
 .hero-cta {
@@ -2301,6 +2299,17 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   gap: 12px;
   margin-top: 16px;
   justify-content: flex-start;
+  /* 화면 크기와 상관없이 주 행동('경기 시작')이 첫 화면 아래에 붙어 있게 한다(R41 P2-E: 1280×720 에서 단추가 문서 맨 아래 281px 밖에 있었다).
+     내용이 화면보다 짧으면 sticky 는 아무 일도 하지 않는다. 낮은 화면에서 더 얇게 줄이는 규칙은 아래 max-height 규칙에 있다. */
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  padding: 8px 0;
+  background: linear-gradient(180deg, #ffffff00, #ffffff 35%);
+}
+html {
+  /* Tab 으로 옮긴 초점이 아래에 붙은 바 뒤에 숨지 않게 바 높이만큼 비켜 스크롤한다(WCAG 2.4.11) */
+  scroll-padding-bottom: 80px;
 }
 .lobby-panel .room-actions .primary {
   flex: 1 1 220px;
@@ -2347,21 +2356,102 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
     display: inline;
   }
 }
-/* 낮은 화면(가로로 눕힌 폰 등): 무대를 눕혀 첫 화면에 무대 위쪽과 '경기 시작' 이 함께 오게 한다.
-   max-height:44vh 로 누르면 두 줄 이름표가 겹치고 잘리므로(R37 F-7) 높이를 줄이는 대신 가로로 눕히고, 주 버튼을 화면 아래에 붙인다. */
+/* 낮은 화면(가로로 눕힌 폰 등): 첫 화면에 무대 위쪽과 '경기 시작' 이 함께 오게 하고, 화면 아래에 붙인 바가 아무것도 덮지 않게 한다.
+   - 바를 붙이면 그 높이만큼 아래 내용이 가려지므로(R39 A) 무대 높이를 '화면 높이 - 위쪽 머리 - 바' 로 맞춰 바가 무대를 덮지 않게 하고,
+     Tab 으로 옮긴 초점이 바 뒤에 숨지 않게 scroll-padding-bottom 으로 바 높이만큼 비켜 스크롤한다(WCAG 2.4.11).
+   - 무대 높이의 아래쪽 한계는 120px: 이보다 낮으면 앞뒤 두 줄 이름표가 겹친다(R37 F-7, 4개 뷰포트에서 겹침 0 실측).
+   - 262px = 위쪽 머리(약 180~220px) + 바(약 46~52px). 머리 높이는 폭에 따라 달라 가장 큰 쪽에 맞춘다. */
 @media (max-height: 460px) {
+  html {
+    scroll-padding-bottom: 80px;
+  }
   .lobby-stage {
-    aspect-ratio: 16 / 6;
-    min-height: 200px;
+    aspect-ratio: auto;
+    min-height: 0;
+    height: clamp(120px, calc(100svh - 262px), 260px);
   }
   .lobby-panel .room-actions {
     position: sticky;
     bottom: 0;
     z-index: 5;
-    padding: 8px 0;
+    gap: 8px;
+    margin-top: 4px;
+    padding: 4px 0;
     background: linear-gradient(180deg, #ffffff00, #ffffff 35%);
   }
+  .lobby-panel .room-actions button {
+    min-height: 38px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    font-size: 14px;
+  }
 }
+/* 아주 낮은 화면(200% 확대한 320×211 등, R40 S7): 위의 낮은 화면 규칙만으로는 머리 영역(제목·안내 문장)이 화면을 거의 채워
+   스크롤 0 에서 무대와 이름표가 하나도 안 보이고, 두 줄로 접힌 바(75px)가 이름표를 덮었다.
+   - 안내 문장은 무대 아래로 보낸다(order). 내용은 그대로 두고 첫 화면에서 비킨다.
+   - 바는 버튼을 한 줄로 줄여 높이를 낮추고(아이콘 생략), 무대는 바 위에 들어오는 높이로 맞춘다.
+   기준은 R40 판정서: 스크롤 0 에서 보이는 이름표 ≥ 1, 이름표가 바에 덮이지 않음, 무대가 화면 안. */
+@media (max-height: 260px) {
+  /* 머리말이 화면의 4분의 1 을 차지하므로 40px 로 줄이고, 경기 화면은 그만큼 더 쓴다. */
+  .top {
+    height: 40px;
+  }
+  .brand {
+    font-size: 22px;
+    gap: 6px;
+  }
+  .brand img {
+    width: 28px;
+    height: 28px;
+  }
+  .top .text-button {
+    padding: 4px;
+  }
+  .run-view {
+    height: calc(100vh - 40px);
+    height: calc(100dvh - 40px);
+  }
+  .lobby-panel {
+    display: flex;
+    flex-direction: column;
+    margin: 4px auto;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .lobby-panel h1 {
+    font-size: 18px;
+  }
+  .lobby-head {
+    gap: 4px;
+  }
+  .lobby-panel #roomInfo {
+    order: 4;
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .lobby-stage {
+    height: 88px;
+    margin-top: 6px;
+  }
+  .lobby-panel .room-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .lobby-panel .room-actions button,
+  .lobby-panel .room-actions .primary {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 30px;
+    padding-left: 4px;
+    padding-right: 4px;
+    font-size: 12px;
+  }
+  .lobby-panel .room-actions button i {
+    display: none;
+  }
+}
+#leave { white-space: nowrap; }
 /* 패널을 바꿀 때 초점을 옮겨 받는 제목에는 테두리를 그리지 않는다(누를 수 있는 것이 아니다). */
 h1[tabindex="-1"]:focus,
 h2[tabindex="-1"]:focus {
@@ -2397,6 +2487,11 @@ h2[tabindex="-1"]:focus {
   height: 100%;
   outline: none;
 }
+/* Tab 으로 닿은 경기 캔버스에는 꾸미기 캔버스(.stage-slot canvas)와 같은 안쪽 링을 그린다(R40 S4, WCAG 2.4.7). */
+.run-view canvas:focus-visible {
+  outline: 3px solid #825abd;
+  outline-offset: -3px;
+}
 .run-tags {
   position: absolute;
   inset: 0;
@@ -2415,6 +2510,7 @@ h2[tabindex="-1"]:focus {
   white-space: nowrap;
 }
 .run-tag.is-me {
+  transform: translate(-50%, 6px);
   background: var(--run-ink);
   color: #ffffff;
 }
@@ -2492,7 +2588,7 @@ h2[tabindex="-1"]:focus {
   position: absolute;
   left: 0;
   right: 0;
-  top: 26%;
+  top: 12%;
   text-align: center;
   color: #ffffff;
   font: 950 clamp(72px, 20vw, 150px) / 1 ui-rounded, 'Avenir Next', system-ui, sans-serif;
@@ -2504,11 +2600,15 @@ h2[tabindex="-1"]:focus {
   font-size: clamp(22px, 5vw, 34px);
   -webkit-text-stroke: 3px var(--run-ink);
 }
+.run-toast.pop { animation: toast-pop 0.28s ease-out; }
+@keyframes toast-pop { 0% { transform: translateX(-50%) scale(0.92); } 55% { transform: translateX(-50%) scale(1.06); } 100% { transform: translateX(-50%) scale(1); } }
 .run-toast {
   position: absolute;
   left: 50%;
   top: 92px;
   transform: translateX(-50%);
+  /* left 50% 로 놓은 상자는 줄 수 있는 폭이 컨테이너의 절반뿐이라 좁은 화면에서 불필요하게 꺾인다. 내용 폭으로 두고 최대 폭만 제한한다. */
+  width: max-content;
   max-width: min(92%, 520px);
   margin: 0;
   padding: 8px 16px;
@@ -2544,10 +2644,10 @@ h2[tabindex="-1"]:focus {
   font-size: 17px;
   font-weight: 900;
 }
-.run-item:not(:disabled) {
+.run-item[aria-disabled='false'] {
   background: #ffe066;
 }
-.run-item:disabled {
+.run-item[aria-disabled='true'] {
   opacity: 0.55;
 }
 .run-exit {
@@ -2579,7 +2679,12 @@ h2[tabindex="-1"]:focus {
   border: 2px solid var(--run-ink);
 }
 .run-result h2 {
-  margin: 0 0 10px;
+  position: sticky;
+  top: -22px;
+  z-index: 1;
+  margin: -22px -24px 10px;
+  padding: 22px 24px 8px;
+  background: #fffefe;
   font-size: 28px;
   letter-spacing: -0.05em;
   text-align: center;
@@ -2594,10 +2699,25 @@ h2[tabindex="-1"]:focus {
 .run-result li.is-me {
   font-weight: 900;
 }
+.run-result-note {
+  margin: 10px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+.run-result-note:empty {
+  display: none;
+}
 .run-result-actions {
   display: flex;
   gap: 10px;
-  margin-top: 16px;
+  /* 낮은 화면에서 단추가 카드 아래로 잘리지 않게 카드 바닥에 붙인다(장부 U70). 제목을 위에 붙인 것과 같은 방식이다. */
+  position: sticky;
+  bottom: -22px;
+  margin: 16px -24px -22px;
+  padding: 10px 24px 22px;
+  background: #fffefe;
 }
 .run-result-actions .primary {
   flex: 1;
@@ -2644,6 +2764,56 @@ h2[tabindex="-1"]:focus {
   .run-item {
     width: 84px;
     height: 84px;
+  }
+}
+/* 가로로 눕힌 낮은 화면(높이 460 이하): 안내 말풍선이 토끼와 이름표를 가리지 않게 위쪽 띠 바로 아래로 붙이고 얇게 줄인다.
+   장애물이 처음 보이는 길 위쪽 절반을 덮으면 점프 판단에 쓸 줄이 사라지므로(R41 P2-D: 320×211 에서 불투명 두 줄 말풍선이 내 레인 앞 장애물 줄을 가렸다),
+   한 줄에 가깝게 얇게 하고 뒤가 비치게 반투명으로 한다. 기본 규칙보다 뒤에 있어야 덮어쓴다. */
+@media (max-height: 460px) {
+  .run-toast {
+    top: 46px;
+    padding: 1px 8px;
+    font-size: 12px;
+    line-height: 1.25;
+    border-width: 1.5px;
+    border-radius: 10px;
+    background: #ffffffbf;
+  }
+  /* 240px 바닥값이 있으면 머리(57px)와 합쳐 문서가 뷰포트보다 길어져 내 토끼·아이템 칸이 화면 밖으로 밀린다(R40 S2: 320×211 에서 297 대 211). */
+  .run-view {
+    min-height: 0;
+  }
+  .run-result {
+    padding: 8px;
+  }
+  .run-result > div {
+    padding: 14px 18px;
+  }
+  .run-result h2 {
+    top: -14px;
+    margin: -14px -18px 6px;
+    padding: 14px 18px 6px;
+    font-size: 22px;
+  }
+  .run-result ol {
+    line-height: 1.6;
+  }
+  .run-result-actions {
+    bottom: -14px;
+    margin: 10px -18px -14px;
+    padding: 8px 18px 14px;
+  }
+}
+
+/* 아주 낮은 화면(200% 확대한 320×211 등)의 경기 화면. 위 기본 규칙보다 뒤에 있어야 덮어쓴다.
+   - 아이템 칸이 나가기 × 와 겹치지 않게 아래로 내린다(R41 P3-①: 2px 겹쳐 위쪽 띠를 누르면 '나가기 무장'으로 샜다).
+   - 카운트다운 숫자는 위쪽 띠(진행 띠·시계)를 가리지 않게 길 위로 내린다(R41 P3-④: 6,332px² 겹침). */
+@media (max-height: 260px) {
+  .run-item {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .run-big {
+    top: 40%;
   }
 }
 
@@ -2697,3 +2867,10 @@ h2[tabindex="-1"]:focus {
   font-weight: 750;
   word-break: break-all;
 }
+
+/* 코드를 넣었을 때 보이는 방의 닉네임·색 목록(2026-12-23). 이스터에그 참가자는 색 대신 ? */
+.room-peek { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.05); font-size: 0.9rem; }
+.room-peek p { margin: 0 0 6px; }
+.room-peek ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.room-peek li { display: flex; align-items: center; gap: 6px; }
+.swatch-mini { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, 0.25); font-weight: 700; font-size: 0.8rem; flex: none; background: #fff; }

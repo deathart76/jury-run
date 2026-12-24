@@ -278,32 +278,71 @@
     el('confirmText').textContent = CONFIRM[next];
     el('lockerLead').textContent = LEAD[next];
     el('codeRow').classList.toggle('hidden', next !== 'join');
+    peekRoom();
     note('');
     homeNote('');
     showKind();
     if (next === 'room') {
       // 대기실 위에 겹쳐 띄운다(대기실은 그대로 둔다).
+      layerOpener = document.activeElement;
       el('locker').classList.add('as-layer');
       el('locker').classList.remove('hidden');
+      setLayerModal(true);
       mount('lockerSlot');
       if (table) { table.setSway(false); table.reset(); table.setTour(true); }
       setPose('rest');
     } else UI.panel('locker');
-    (next === 'join' ? el('code') : el('nickname')).focus();
+    // 입력에 초점을 줄 때 브라우저가 입력이 보이게 문서를 스크롤하면 좁은 화면에서 캐릭터 미리보기가 화면 위로 밀려난다(R39 B). 스크롤은 막고 초점만 둔다.
+    // 이 화면의 목적물은 캐릭터라서 미리보기를 먼저 화면에 들인다. 이미 다 보이면 움직이지 않고(block:'nearest'), 320x211 처럼 입력과 함께 들어갈 수 없는 화면에서는 입력이 아니라 캐릭터를 택한다(입력은 스크롤로 닿는다).
+    (next === 'join' ? el('code') : el('nickname')).focus({ preventScroll: true });
+    el('lockerSlot').scrollIntoView({ block: 'nearest' });
+  }
+  // 겹쳐 띄운 캐릭터 로비는 모달이다(R40 S3): 뒤의 대기실과 머리말은 inert 로 막아 Tab 이 새거나 가려진 버튼이 눌리지 않게 하고,
+  // Escape 로 닫고, 닫으면 초점을 연 단추로 돌려준다.
+  let layerOpener = null;
+  const behindLayer = () => [el('room'), document.querySelector('header.top')].filter(Boolean);
+  function setLayerModal(on) {
+    const box = el('locker');
+    if (on) {
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'lockerTitle');
+    } else {
+      box.removeAttribute('role');
+      box.removeAttribute('aria-modal');
+      box.removeAttribute('aria-labelledby');
+    }
+    for (const node of behindLayer()) node.inert = on;
   }
   // 겹쳐 띄운 캐릭터 로비를 닫는다.
   function closeLayer() {
     el('locker').classList.remove('as-layer');
     el('locker').classList.add('hidden');
+    setLayerModal(false);
     mount('heroSlot');
     roomEdit = null;
+    const back = layerOpener;
+    layerOpener = null;
+    if (back && document.contains(back) && !back.closest('.hidden')) back.focus({ preventScroll: true });
   }
+  el('locker').addEventListener('keydown', (e) => {
+    if (!el('locker').classList.contains('as-layer')) return;
+    if (e.key === 'Escape') { e.preventDefault(); el('lockerBack').onclick(); return; }
+    if (e.key !== 'Tab') return;
+    // 초점이 층 안에서만 돈다(맨 끝에서 Tab 은 처음으로, 처음에서 Shift+Tab 은 끝으로).
+    const items = [...el('locker').querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+      .filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length > 0);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   let roomEdit = null;
   function goHome() {
     UI.panel('home');
   }
   UI.onPanel((id) => {
-    if (id === 'home') { mount('heroSlot'); if (table) { table.setTour(false); table.setSway(true); } setPose('run'); }
+    if (id === 'home') { mount('heroSlot'); if (table) { table.setTour(false); table.reset(); table.setSway(true); } setPose('run'); }
     else if (id === 'locker') { mount('lockerSlot'); if (table) table.setSway(false); setPose('rest'); if (table) { table.reset(); table.setTour(true); } }
   });
   UI.onColor(() => wear());
@@ -324,7 +363,53 @@
   el('gameBack').onclick = goHome;
 
   const cleanCode = (text) => text.replace(/\D/g, '').slice(0, 4);
-  el('code').addEventListener('input', () => { el('code').value = cleanCode(el('code').value); });
+  // 코드를 네 자리 다 넣으면 방을 잠깐 들여다보고 쓰고 있는 닉네임·색을 보여 준다(2026-12-23 사용자 요청).
+  // 이름 이스터에그의 참가자는 색 대신 ? 로 그린다(번호는 하나를 차지한다). 내 색이 이미 쓰이고 있으면 비어 있는 색으로 바꿔 둔다.
+  let peekSeq = 0;
+  // 받침이 있으면 으로, 없거나 ㄹ 받침이면 로
+  const withRo = (word) => { const c = word.charCodeAt(word.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 !== 0 && c % 28 !== 8 ? '으로' : '로'; };
+  function showRoster(text, rows) {
+    const box = el('codeRoster');
+    box.replaceChildren();
+    box.classList.toggle('hidden', !text && !rows);
+    if (text) { const p = document.createElement('p'); p.textContent = text; box.append(p); }
+    if (!rows) return;
+    const list = document.createElement('ul');
+    for (const who of rows) {
+      const li = document.createElement('li');
+      const chip = document.createElement('span');
+      chip.className = 'swatch-mini';
+      if (who.egg) { chip.textContent = '?'; chip.title = '비밀 차림새'; }
+      else { chip.style.background = UI.colors[who.seat][1]; chip.title = who.seat + 1 + '번 ' + UI.colors[who.seat][0]; }
+      const name = document.createElement('span');
+      name.textContent = ' ' + who.name + (who.egg ? '' : ' · ' + (who.seat + 1) + '번 ' + UI.colors[who.seat][0]);
+      li.append(chip, name);
+      list.append(li);
+    }
+    box.append(list);
+  }
+  function peekRoom() {
+    const code = cleanCode(el('code').value);
+    const mine = ++peekSeq;
+    if (code.length !== 4 || intent !== 'join') { showRoster('', null); return; }
+    showRoster('방을 확인하는 중이에요…', null);
+    window.JuryNet.peek(code).then((room) => {
+      if (mine !== peekSeq) return;
+      if (room.started) { showRoster('이미 시작된 방이에요. 다음 판 대기실에서 입장해 주세요.', null); return; }
+      const rows = room.players.filter((p) => Number.isInteger(p.seat) && p.seat >= 0 && p.seat < UI.colors.length).map((p) => ({ name: String(p.name || ''), seat: p.seat, egg: p.egg === true }));
+      const used = new Set(rows.map((p) => p.seat));
+      const free = UI.colors.map((_, n) => n).filter((n) => !used.has(n));
+      if (!free.length) { showRoster('참가자 여덟 명이 모두 모였어요. 관전으로 입장해 주세요.', rows); return; }
+      let note = '쓰고 있는 닉네임과 색이에요. 닉네임만 겹치지 않으면 들어갈 수 있어요.';
+      if (used.has(UI.seat())) {
+        const pick = free.reduce((best, n) => (Math.abs(n - UI.seat()) < Math.abs(best - UI.seat()) ? n : best), free[0]);
+        UI.selectColor(UI.colors[pick][1]);
+        note += ' 고른 색을 다른 참가자가 쓰고 있어서 ' + (pick + 1) + '번 ' + UI.colors[pick][0] + withRo(UI.colors[pick][0]) + ' 바꿔 두었어요.';
+      }
+      showRoster(note, rows);
+    }, (error) => { if (mine === peekSeq) showRoster(error && error.message ? error.message : '방을 확인하지 못했어요.', null); });
+  }
+  el('code').addEventListener('input', () => { el('code').value = cleanCode(el('code').value); peekRoom(); });
 
   // 관전은 캐릭터가 필요 없으므로 로비를 거치지 않고 코드만 묻는다.
   el('spectate').onclick = () => {

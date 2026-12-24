@@ -1,7 +1,7 @@
 {
   "node": "v24.22.1",
-  "date": "2026-12-22",
-  "sourceFingerprint": "432440ddc062be40",
+  "date": "2026-12-23",
+  "sourceFingerprint": "19758e1a7c190270",
   "base": {
     "passed": 62,
     "failed": 0,
@@ -21,8 +21,8 @@
     "passed": 2524,
     "failed": 0,
     "exit": 0,
-    "partsMean": 5448,
-    "partsMax": 6355
+    "partsMean": 5192,
+    "partsMax": 5834
   },
   "course": {
     "passed": null,
@@ -35,8 +35,8 @@
     "exit": 0
   },
   "simulate": {
-    "exit": 0,
-    "passed": 13,
-    "failed": 0
+    "exit": 1,
+    "passed": 12,
+    "failed": 1
   }
 }

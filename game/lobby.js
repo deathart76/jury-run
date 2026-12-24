@@ -7,6 +7,8 @@
 //   화면    Model 을 그려 주고 버튼을 잇는다.
 // 지금은 접속 없이 이 기기 혼자 방장인 방만 연다(방 만들기, 혼자 달리기). 다른 사람이 들어오는 길은 Model 의 join·leave·setReady 로 이미 나 있다.
 // 시작하면 JuryRunLobby.onStart({ seed, mode, players }) 를 부른다. 경기 화면(11단계)이 이 함수를 채운다.
+// 대기실에 있는 동안 JuryRunLobby.onPrepare({ seed, count }) 로 다음 판 시드와 달리는 수를 알린다(경기 화면이 코스·트랙을 미리 만든다).
+// seedHint 는 홈에서 미리 뽑아 둔 첫 시드다. 대기실이 열릴 때 한 번 이어받는다.
 //   players: [{ id, name, seat, color, bot, grade(봇만), character(사람만) }]  자리 번호 순. 이 순서대로 왼쪽 레인부터 선다.
 (function () {
   'use strict';
@@ -374,6 +376,11 @@
     return li;
   }
 
+  // 다음 판 코스를 미리 만들어 달라고 경기 화면에 알린다. 같은 시드·레인 수면 경기 화면이 알아서 넘어간다.
+  function prepareNext() {
+    if (!model || !isHost() || typeof api.onPrepare !== 'function') return;
+    api.onPrepare({ seed, count: model.runners().length });
+  }
   function render() {
     if (!model) return;
     const host = isHost(), runners = model.runners().length, people = model.humans().length;
@@ -408,6 +415,7 @@
     }
     stage.sync(model, selfId);
     if (!sharing && net && host) { sharing = true; try { net.lobby(); } finally { sharing = false; } }
+    prepareNext();
   }
 
   // ── 방 접속 ──
@@ -490,19 +498,25 @@
       p: request.profile ? { name: request.profile.name, color: request.profile.color } : null,
       character: mine,
       room: roomInfo,
+      // 들여다보기용 참가자 목록. 이름이 이스터에그면 egg 를 참으로 알려 화면이 색 대신 ? 로 그린다.
+      roster: () => model.humans().map((s) => ({ name: s.name, seat: s.seat, egg: !!C.lookFor(s.name, s.seat).special })),
       onProgress: (stageName, message) => { if (!entered) waiting((host ? '방을 만드는 중이에요. ' : '방에 들어가는 중이에요. ') + message); },
       // 방장이 보낸 안내(거절 이유 등)는 곧이어 오는 방 정보에 지워지지 않게 잠깐 붙들어 둔다.
       onNotice: (message) => { noteRoom(message); noticeUntil = message ? Date.now() + 5000 : 0; },
       onError: (message) => failRoom(message),
       // 방장: 들어온 사람을 앉힌다. 고른 색의 자리에 사람이 있으면 빈 자리로 간다(색이 바뀐다).
-      // 같은 닉네임이나 같은 색을 쓰는 사람이 있으면 이유를 알려 거절한다(2026-12-22 사용자 요청). 봇이 쓰던 색이면 봇이 빠지고 앉는다.
+      // 같은 닉네임을 쓰는 사람이 있으면 이유를 알려 거절한다(2026-12-22 사용자 요청). 색은 겹쳐도 거절하지 않고 빈 색으로 앉힌다(2026-12-23). 봇이 쓰던 색이면 봇이 빠지고 앉는다.
       onJoin: (person) => {
         const seat = UI.colors.findIndex((v) => v[1] === person.color);
         const people = model.humans();
         if (people.length >= SEATS) return '참가자 여덟 명이 모두 모였어요. 관전으로 입장해 주세요.';
         if (people.some((s) => sameName(s.name, person.name))) return '같은 닉네임(' + person.name + ')을 쓰는 참가자가 있어요. 닉네임을 바꿔 다시 들어와 주세요.';
-        if (people.some((s) => s.seat === seat)) return (seat + 1) + '번 ' + UI.colors[seat][0] + ' 색은 다른 참가자가 쓰고 있어요. 남은 색: ' + freeColors() + '. 색을 바꿔 다시 들어와 주세요.';
-        return model.join({ id: person.id, name: person.name, seat, character: { kind: 'rabbit' } }) >= 0 ? true : '자리가 없어요. 관전으로 입장해 주세요.';
+        // 고른 색을 다른 사람이 쓰고 있으면 거절하지 않고 남은 색 가운데 가장 가까운 번호로 앉힌다(2026-12-23 사용자 요청: 코드를 넣으면 없는 색을 골라 바로 재접속).
+        // 이름 이스터에그의 참가자도 자리 번호는 하나를 차지하므로 여덟 명 정원은 그대로다.
+        const free = [...Array(SEATS).keys()].filter((n) => !people.some((s) => s.seat === n));
+        const pick = free.includes(seat) ? seat : free.reduce((best, n) => (Math.abs(n - seat) < Math.abs(best - seat) ? n : best), free[0]);
+        if (pick === undefined) return '참가자 여덟 명이 모두 모였어요. 관전으로 입장해 주세요.';
+        return model.join({ id: person.id, name: person.name, seat: pick, character: { kind: 'rabbit' } }) >= 0 ? true : '자리가 없어요. 관전으로 입장해 주세요.';
       },
       onLeave: (id, phase) => { if (model && model.leave(id) && phase === 'lobby') render(); if (typeof api.onLeave === 'function') api.onLeave(id); },
       onLobbyReady: (id, on) => { model.setReady(id, on); render(); },
@@ -560,7 +574,9 @@
     model.mode = request.intent === 'solo' ? 'solo' : 'room';
     if (host) model.join({ id: selfId, name: request.profile.name, seat: request.profile.seat, host: true, character: request.character });
     if (model.mode === 'solo') model.fillBots(SOLO_LEVELS);
-    seed = (crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0;
+    // 홈에서 쉬는 동안 경기 화면이 이 시드의 코스를 미리 만들어 두었으면 이어받는다(R41 P2-A). 없으면 새로 뽑는다.
+    seed = Number.isInteger(api.seedHint) ? api.seedHint : (crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0;
+    api.seedHint = null;
     showCode();
     noteRoom('');
     UI.panel('room');
@@ -570,6 +586,10 @@
     if (request.intent !== 'solo') connect(request);
     // 기본 토끼 그림을 읽은 뒤에 봇과 기본 토끼를 세울 수 있다. 읽고 나서 한 번 더 그린다.
     stage.start().then(() => { if (model) render(); });
+    armTimer();
+  }
+  // 방장은 기다리는 사람의 남은 시간을 1초마다 다시 그린다. 대기실 화면이 열려 있을 때만 돈다(경기 중에는 멈춘다).
+  function armTimer() {
     clearInterval(timer);
     timer = setInterval(() => { if (model && isHost() && model.startState().waiting.length) render(); }, 1000);
   }
@@ -624,12 +644,14 @@
   el('leave').onclick = () => { close(); window.JuryRunHome.home(); };
   el('start').onclick = () => {
     if (!isHost() || !model.startState().ok) return;
-    // 판마다 코스가 달라지게 시작할 때마다 시드를 새로 뽑는다.
+    // 판마다 코스가 달라지게 시드는 판마다 새로 뽑는다. 미리 만들어 둔 코스를 쓰려고 대기실에 들어올 때 뽑아 두고,
+    // 이 판에 쓴 뒤 곧바로 다음 판 것을 뽑는다(경기 화면이 닫히고 대기실로 돌아오면 그 시드로 다시 미리 만든다).
+    const used = seed;
     seed = (crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0;
-    const request = { seed, mode: model.mode, self: selfId, players: model.players() };
+    const request = { seed: used, mode: model.mode, self: selfId, players: model.players() };
     api.last = request;
     // 방이면 모두에게 시작을 알린다. 캐릭터는 이미 나눠 가졌으므로 명단에는 싣지 않는다.
-    if (net) { net.start({ seed, mode: model.mode, players: request.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, color: p.color, bot: p.bot, grade: p.grade })) }); return; }
+    if (net) { net.start({ seed: used, mode: model.mode, players: request.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, color: p.color, bot: p.bot, grade: p.grade })) }); return; }
     if (typeof api.onStart === 'function' && api.onStart(request) === true) return;
     // 경기 화면(11단계)이 붙기 전의 안내.
     el('gameSoon').textContent = '경기 화면은 아직 만드는 중이에요. 넘길 준비는 됐어요: 달리는 토끼 ' + request.players.length + '마리(사람 ' + request.players.filter((p) => !p.bot).length + ', 봇 ' + request.players.filter((p) => p.bot).length + '), 레인 ' + request.players.length + '개.';
@@ -638,13 +660,13 @@
   };
   // 대기실을 떠나면 그리기를 멈추고, 돌아오면 다시 그린다.
   UI.onPanel((id) => {
-    if (id === 'room' && model) stage.start();
-    else if (id !== 'room') stage.stop();
+    if (id === 'room' && model) { stage.start(); armTimer(); prepareNext(); }
+    else if (id !== 'room') { stage.stop(); clearInterval(timer); }
     if (id === 'home' && model) close();
   });
 
   const api = {
-    onStart: null, onKick: null, onLeave: null, onInput: null, onNetStart: null, onGo: null, onState: null, onNetBack: null, last: null, createModel, gradeOf, FORCE_AFTER, MIN_RUNNERS,
+    onStart: null, onPrepare: null, seedHint: null, onKick: null, onLeave: null, onInput: null, onNetStart: null, onGo: null, onState: null, onNetBack: null, last: null, createModel, gradeOf, FORCE_AFTER, MIN_RUNNERS,
     get model() { return model; },
     get stage() { return stage; },
     get net() { return net; },

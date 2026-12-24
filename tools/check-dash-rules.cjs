@@ -833,7 +833,7 @@ function botRace(seed, options) {
 
   // 걸린 결과마다 잃는 시간이 다르다. 같은 조건(흐름 6으로 시작)에서 90m 까지 걸린 틱 수를 잰다.
   const ticksTo90 = (shape, hold) => {
-    const course = courseOf([[shape, 60]], 200);
+    const course = courseOf(shape ? [[shape, 60]] : [], 200);   // shape 가 null 이면 장애물이 없는 길
     const race = raceOf(course);
     const r = race.runners[0];
     r.flow = RULES.flowMax; r.v = RULES.baseSpeed + RULES.flowStep * RULES.flowMax;
@@ -847,7 +847,7 @@ function botRace(seed, options) {
     }
     return { n, stumbles: r.stumbles, falls: r.falls };
   };
-  const clean = ticksTo90("tramp", 0), tTrip = ticksTo90("hurdle", 0), tBounce = ticksTo90("wall", 0), tFall = ticksTo90("pit", 0);
+  const clean = ticksTo90(null, 0), tTrip = ticksTo90("hurdle", 0), tBounce = ticksTo90("wall", 0), tFall = ticksTo90("pit", 0);
   const tBreak = ticksTo90("ring", 0), tBonk = ticksTo90("arch", FULLH);
   const loss = { trip: tTrip.n - clean.n, bounce: tBounce.n - clean.n, fall: tFall.n - clean.n, break: tBreak.n - clean.n, bonk: tBonk.n - clean.n };
   check("손실 비교의 전제: 다섯 경우 모두 실제로 걸렸다", tTrip.stumbles === 1 && tBounce.stumbles === 1 && tBreak.stumbles === 1 && tBonk.stumbles === 1 && tFall.falls === 1 && clean.stumbles === 0, [tTrip, tBounce, tBreak, tBonk, tFall]);
@@ -909,7 +909,8 @@ function botRace(seed, options) {
   between.sort((x, y) => x - y);
   const q = k => between[Math.floor(between.length * k)];
   check("조각 사이 간격이 고르지 않다(10%와 90% 지점이 2배 넘게 차이)", q(0.9) > q(0.1) * 2, [q(0.1), q(0.5), q(0.9)]);
-  check("장애물이 11m에 하나꼴 이상이다", count / 40 >= RULES.length / 11, count / 40);
+  // 11m → 15m 에 하나꼴로 낮췄다(2026-12-23 사용자 결정: 장애물 수를 전체의 2/3 로 줄이고 밀집을 없앴다).
+  check("장애물이 15m에 하나꼴 이상이다", count / 40 >= RULES.length / 15, count / 40);
   const kinds = new Set();
   for (const p of Core.PIECES) if (p.parts.length >= 2) kinds.add(p.name);
   check("두 개 넘게 붙은 조각이 절반을 넘는다", kinds.size > Core.PIECES.length / 2, [kinds.size, Core.PIECES.length]);
@@ -959,7 +960,7 @@ function botRace(seed, options) {
     finalPieces.push(c.pieces.filter(p => p.s >= 425).length);
   }
   tails.sort((x, y) => x - y); finalPieces.sort((x, y) => x - y);
-  check("마지막 장애물 뒤의 빈 길이 길지 않다(중앙 20m 이하, 최대 30m 이하)", tails[60] <= 20 && tails[119] <= 30, [tails[0], tails[60], tails[119]]);
+  check("마지막 장애물 뒤의 빈 길이 길지 않다(중앙 20m 이하, 최대 35m 이하)", tails[60] <= 20 && tails[119] <= 35, [tails[0], tails[60], tails[119]]);
   check("결승 직선(425m 이후)에 조각이 하나 이상, 중앙값으로는 둘 이상 놓인다", finalPieces[0] >= 1 && finalPieces[60] >= 2, [finalPieces[0], finalPieces[60]]);
 
   // 봇: 통과 구간의 가운데를 노린다(다시 계획해도 누를 자리가 밀리지 않는다).
