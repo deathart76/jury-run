@@ -3,7 +3,7 @@
 // 규칙 코어는 한 줄(거리 s)로만 달린다. 길이 내려가거나 올라가는 모양은 화면에서만 만든다:
 // 모든 재질의 꼭짓점 셰이더가 "그 자리의 길 높이 - 내가 있는 자리의 길 높이"만큼 위아래로 옮긴다.
 // 그래서 내 토끼와 카메라는 늘 같은 자리에 있고, 앞의 내리막은 아래로 꺼져 보인다. 판정에는 아무 영향이 없다.
-// 높이는 코스의 지형 구간(course.terrain, core/dash.js)에서 나온다: 구간마다 drop(m)만큼 부드럽게 내려간다(음수면 올라간다).
+// 높이는 코스의 지형 구간(course.terrain, core/dash.js)에서 나온다: 구간마다 drop(m)만큼 부드럽게 내려간다. lift(m)가 있으면 구간의 뒤 28%에서 그만큼 다시 휘어 올라가고(스키점프 도약대. 끝이 가장 가파르다), 그 뒤 30m 는 내려앉는 비탈이다.
 // three.js 를 실은 뒤에 실어야 한다. 재질에 따로 손대지 않아도 되게 Material 의 기본 onBeforeCompile 을 바꾼다
 // (경기 밖 화면의 재질에도 같은 코드가 들어가지만 구간이 비어 있으면 높이가 0 이라 그대로 그려진다).
 // 브라우저 전역 DashBend.
@@ -18,12 +18,18 @@
   const DECLARE = [
     "uniform float uBendS;",
     "uniform vec4 uBendZ[" + MAX + "];",
+    "const float RAMP_AT = 0.72;",
+    "const float LAND = 30.0;",
     "float bendH(float s) {",
     "  float h = 0.0;",
     "  for (int i = 0; i < " + MAX + "; i++) {",
     "    vec4 z = uBendZ[i];",
     "    float k = clamp((s - z.x) / max(z.y - z.x, 0.001), 0.0, 1.0);",
-    "    h -= z.z * k * k * (3.0 - 2.0 * k);",
+    "    float a = z.w > 0.0 ? RAMP_AT : 1.0;",
+    "    float kd = clamp(k / a, 0.0, 1.0);",
+    "    float ku = clamp((k - a) / max(1.0 - a, 0.001), 0.0, 1.0);",
+    "    float kl = z.w > 0.0 ? clamp((s - z.y) / LAND, 0.0, 1.0) : 0.0;",
+    "    h += z.w * ku * ku - z.z * kd * kd * (3.0 - 2.0 * kd) - (z.w + 3.0) * kl * kl * (3.0 - 2.0 * kl);",
     "  }",
     "  return h;",
     "}"
@@ -56,7 +62,10 @@
     let h = 0;
     for (const z of list) {
       const k = Math.min(1, Math.max(0, (s - z.s) / Math.max(z.end - z.s, 0.001)));
-      h -= z.drop * k * k * (3 - 2 * k);
+      const a = z.lift > 0 ? 0.72 : 1;
+      const kd = Math.min(1, Math.max(0, k / a)), ku = Math.min(1, Math.max(0, (k - a) / Math.max(1 - a, 0.001)));
+      const kl = z.lift > 0 ? Math.min(1, Math.max(0, (s - z.end) / 30)) : 0;
+      h += z.lift * ku * ku - z.drop * kd * kd * (3 - 2 * kd) - (z.lift + 3) * kl * kl * (3 - 2 * kl);
     }
     return h;
   }
@@ -65,7 +74,7 @@
     // 코스의 지형 구간을 건다. 없으면(null) 평평하다.
     set(terrain) {
       list = (terrain || []).filter(z => z.drop).slice(0, MAX);
-      zones.forEach((v, i) => { const z = list[i]; if (z) v.set(z.s, z.end, z.drop, 0); else v.set(0, 0, 0, 0); });
+      zones.forEach((v, i) => { const z = list[i]; if (z) v.set(z.s, z.end, z.drop, z.lift || 0); else v.set(0, 0, 0, 0); });
       shared.uBendS.value = 0;
     },
     // 기준이 되는 자리(내 토끼의 s)를 옮긴다. 프레임마다 부른다.

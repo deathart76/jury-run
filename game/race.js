@@ -661,7 +661,7 @@
     // 아이템 칸
     const item = me.watching ? null : me.p.item;
     // 못 쓸 때도 눌림은 받는다(disabled 단추는 아무 반응이 없어 '고장 났나' 싶다, R40 N5). 대신 이유를 안내로 띄운다.
-    const usable = !!item && (b.phase === 'racing' || (b.phase === 'finished' && !g.over)) && me.p.state !== 'done';
+    const usable = !!item && (b.phase === 'racing' || (b.phase === 'finished' && !g.over)) && me.p.state !== 'done' && !onSlide(g, me.p.s);
     el('runItem').setAttribute('aria-disabled', usable ? 'false' : 'true');
     el('runItemName').textContent = item ? ITEMS[item] || item : '없음';
     // 상태이상
@@ -772,6 +772,8 @@
   window.addEventListener('pointercancel', release);
   window.addEventListener('blur', () => { pointersDown.clear(); keysDown.clear(); if (game) game.held = false; });
   // 아이템을 못 쓰는 이유. 쓸 수 있으면 빈 문자열이다.
+  // 미끄럼틀 위인가(규칙: 미끄럼틀에서는 아이템을 쓰지 못한다)
+  const onSlide = (g, s) => !!g.course.terrain && (window.DashCore.terrainAt(g.course, s) || {}).type === 'slide';
   function itemWhy(g) {
     if (g.mine < 0 || !g.snap) return '';
     const snap = g.snap, p = snap.players[g.mine];
@@ -780,6 +782,7 @@
     if (p.state === 'done') return '이미 결승선에 들어왔어요';
     if (!p.item) return '아직 아이템이 없어요';
     if (p.state === 'rocket') return '로켓을 타는 동안은 쓸 수 없어요';
+    if (onSlide(g, p.s)) return '미끄럼틀에서는 쓸 수 없어요';
     if (p.stunUntil > snap.time) return '멈칫하는 동안은 쓸 수 없어요 (' + (p.stunUntil - snap.time).toFixed(1) + '초)';
     return '';
   }

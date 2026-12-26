@@ -208,8 +208,8 @@
     "sherbet-peak": { trait: "긴 빙판과 얼음 틈. 속도가 붙는 만큼 한 번의 실수가 크다", course: {
       weights: { pit: 3, widePit: 3, tramp: 1.5, hurdle: 0.5, wall: 0.4, arch: 0.4, tunnel: 0.3, spinner: 0.3, window: 0.5, ring: 0.6 },
       sections: { "중반": { gap: [22, 32], rest: 0.4 }, "중후반": { gap: [20, 30], rest: 0.35 }, "후반": { gap: [12, 18] } },
-      // 미끄럼 내리막 둘. 규칙(속도)은 들어갔고 화면의 경사는 아직 그리지 않는다(계획서 4.14절 "맵의 특성" 순서 1).
-      terrain: [{ type: "slide", section: "중반", length: [36, 48], pull: 2.5, drop: 7 }, { type: "slide", section: "중후반", length: [30, 42], pull: 2.5, drop: 6 }] } },
+      // 미끄럼틀 둘. 뒤의 것은 끝이 위로 휜 스키점프 도약대다(lift). 화면의 높낮이는 dash/bend.js 가 그린다.
+      terrain: [{ type: "slide", section: "중반", length: [36, 48], pull: 2.5, drop: 7 }, { type: "slide", section: "중후반", length: [34, 44], pull: 2.5, drop: 7, lift: 2.5 }] } },
     // 낮은 울타리와 푸딩이 촘촘하게 이어진다. 어렵지는 않지만 쉴 틈이 적어 박자를 놓치면 줄줄이 걸린다.
     "carrot-farm": { trait: "낮은 울타리와 푸딩이 촘촘하다. 박자를 타는 맵", course: {
       weights: { hurdle: 3, tramp: 2.5, pit: 1.2, wall: 0.4, arch: 0.5, tunnel: 0.3, spinner: 0.3, window: 0.6, ring: 0.8 },

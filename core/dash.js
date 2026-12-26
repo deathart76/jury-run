@@ -138,6 +138,9 @@
     jostlePasser: 0,              //       앞지른 쪽이 받는 밀림
     jostleFrom: ticks(6.5),       //       출발 직후의 무리에서는 일어나지 않는다(맞바람과 같은 시각부터)
     jostleWait: ticks(0.5),       //       같은 두 토끼는 이 시간 안에 다시 부딪치지 않는다(엎치락뒤치락하며 매번 밀리지 않게)
+    skiLift: 0.40, skiPush: 0.55, // 스키점프: 뜨는 세기 = 속도 × 이 값(그냥 탔을 때 / 끝에서 점프를 누르고 있을 때). 19m/s 면 0.95초·18m / 1.3초·25m
+    skiGravity: 16,               // 스키점프로 나는 동안의 중력
+    slideOver: 5,                 // 미끄럼틀 위에서만 상한(maxSpeed)보다 이만큼 더 빨라진다(사용자 결정 2026-12-26)
     glideGrip: 0.15,              // 미끄럼틀을 나온 뒤: 붙은 속도가 천천히 빠진다(초당 0.9m/s)
     slipGrip: 0.15,               // 미끄러짐: 바닥을 못 딛어 속도가 거의 안 바뀐다(관성)
     confuseTicks: ticks(3),       // 혼란: 짧게 누르면 긴 점프, 길게 누르면 짧은 점프
@@ -520,10 +523,10 @@
   }
 
   // 지형 구간(계획서 4.14절 "맵의 특성"). 코스의 terrain 은 [{ type, s, end, boost, drop }] 이고 s 순서다.
-  //   slide  내리막 미끄럼: 바닥에 마찰이 없다. 속도가 줄지 않고 초당 pull(m/s²)만큼 계속 붙는다(상한 maxSpeed 는 그대로라 풀이가 본 속도 범위를 넘지 않는다). pull 이 0 이면 빙판(들어온 속도 그대로). drop 은 내려가는 높이(m, 화면용).
+  //   slide  내리막 미끄럼: 바닥에 마찰이 없다. 속도가 줄지 않고 초당 pull(m/s²)만큼 계속 붙는다(상한은 maxSpeed + slideOver. 구간을 나오면 상한 위의 속도는 바로 빠져서, 구간 뒤 첫 장애물에서는 풀이가 본 속도 범위 안이다). pull 이 0 이면 빙판(들어온 속도 그대로). lift(m)가 있으면 끝이 그만큼 위로 휜 스키점프 도약대다: 끝까지 타면 달려온 속도로 날아오른다. drop 은 내려가는 높이(m, 화면용).
   // 구간 안에는 장애물을 놓지 않는다. 맵의 course.terrain 한 줄: { type, section(구간 이름), length: [최소, 최대], pull, drop }
   const terrainAt = (course, s) => { const list = course.terrain; if (list) for (const z of list) { if (s < z.s) break; if (s < z.end) return z; } return null; };
-  const TERRAIN_LEAD = 3, TERRAIN_OUT = 6;   // 구간 앞에 비워 두는 길, 구간이 끝난 뒤 첫 장애물까지의 길(m)
+  const TERRAIN_LEAD = 3, TERRAIN_OUT = 18, TERRAIN_OUT_RAMP = 45;   // 스키점프는 날아가는 길(최대 25m)과 내려앉아 속도가 빠질 길(14m)이 더 필요하다   // 구간 앞에 비워 두는 길, 구간이 끝난 뒤 첫 장애물까지의 길(m)
   function placeTerrain(rng, specs, length) {
     const out = [];
     for (const spec of specs) {
@@ -534,7 +537,7 @@
       if (to <= from) continue;
       const s = Math.round(from + rng() * (to - from));
       if (out.some(z => s < z.end + 20 && s + len > z.s - 20)) continue;
-      out.push({ type: spec.type, s, end: Math.round(s + len), pull: spec.pull || 0, drop: spec.drop || 0 });
+      out.push({ type: spec.type, s, end: Math.round(s + len), pull: spec.pull || 0, drop: spec.drop || 0, lift: spec.lift || 0, out: spec.lift ? TERRAIN_OUT_RAMP : TERRAIN_OUT });
     }
     return out.sort((a, b) => a.s - b.s);
   }
@@ -552,8 +555,8 @@
     const terrain = profile && profile.terrain.length ? placeTerrain(rng, profile.terrain, length) : [];
     while (guard++ < 400) {
       // 지형 구간에 닿으면 구간 뒤로 건너뛴다. 조각은 다음 지형 구간 앞(wall)까지만 놓는다.
-      const inside = terrain.find(z => cursor >= z.s - TERRAIN_LEAD - 4 && cursor < z.end + TERRAIN_OUT);
-      if (inside) { cursor = inside.end + TERRAIN_OUT; continue; }
+      const inside = terrain.find(z => cursor >= z.s - TERRAIN_LEAD - 4 && cursor < z.end + z.out);
+      if (inside) { cursor = inside.end + inside.out; continue; }
       const ahead = terrain.find(z => z.s > cursor);
       const wall = ahead ? ahead.s - TERRAIN_LEAD : Infinity;
       const section = sectionAt(cursor);
@@ -574,7 +577,7 @@
           const fits = p => p.name !== last && minLength(p) <= room && (safe || section.cluster || !isCluster(p)) && (safe || !(cursor < section.easeUntil) || section.easeOnly.includes(p.name));
           let pool = PIECES.filter(p => p.grade === grade && fits(p));
           if (!pool.length) pool = PIECES.filter(p => p.grade <= grade && fits(p));
-          if (!pool.length && ahead) { chosen = { hop: ahead.end + TERRAIN_OUT }; break; }
+          if (!pool.length && ahead) { chosen = { hop: ahead.end + ahead.out }; break; }
           if (!pool.length) { chosen = { stop: true }; build.stopped++; break; }
           if (profile) {
             // 비중대로 하나 뽑는다(난수는 한 번만 쓴다). 비중이 모두 0 이면 고르게 뽑는다.
@@ -646,7 +649,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, glide: false,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, glide: false, ramp: false, ski: false,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -1094,7 +1097,9 @@
         this.emit(ev, "respawn", r, t);
       }
 
-      if ((input.item || r.pendingItem) && r.item && r.rocketUntil === 0 && t >= r.stunUntil) this.useItem(r, t, ctx, ev);
+      // 미끄럼틀 위에서는 아이템을 쓰지 못한다(사용자 결정 2026-12-26). 누른 것은 버린다.
+      const sliding = !!this.course.terrain && (terrainAt(this.course, r.s) || {}).type === "slide";
+      if ((input.item || r.pendingItem) && r.item && r.rocketUntil === 0 && t >= r.stunUntil && !sliding) this.useItem(r, t, ctx, ev);
       r.pendingItem = false;
 
       const obstacles = this.course.obstacles;
@@ -1157,10 +1162,25 @@
       // 미끄럼틀(지형 slide): 바닥에 마찰이 없다. 속도는 목표 속도로 끌려가지 않고(줄지 않는다) 경사가 당기는 만큼(pull) 계속 붙는다. 상한은 maxSpeed.
       // 구간을 나온 뒤에도 붙은 속도는 관성으로 천천히 빠진다(glide). 넘어지거나 스턴에 걸리면 평소대로 멈춘다.
       const ground = !stumbling && !stunned ? terrainAt(this.course, r.s) : null;
-      if (ground && ground.type === "slide") { r.v = Math.min(RULES.maxSpeed, Math.max(r.v, RULES.stumbleSpeed) + ground.pull * DT); r.glide = true; r.halted = false; }
+      if (ground && ground.type === "slide") { r.v = Math.min(RULES.maxSpeed + RULES.slideOver, Math.max(r.v, RULES.stumbleSpeed) + ground.pull * DT); r.glide = true; r.halted = false; r.ramp = !!ground.lift; }
       else {
+        // 스키점프: 끝이 위로 휜 미끄럼틀(lift 가 있는 구간)을 땅에 붙은 채 끝까지 타면 달려온 속도로 날아오른다(발판이 튕겨 주는 것이 아니다).
+        // 뜨는 세기는 속도에 비례한다. 도약대 끝에서 점프를 누르고 있으면 더 크게 뜬다. 나는 동안은 중력이 약하고(skiGravity) 속도가 줄지 않는다.
+        if (r.ramp && r.grounded && !stumbling && !stunned && r.s < this.course.length) {
+          const push = !!input.jump;
+          r.airTicks = RULES.tapMaxTicks + 1; r.released = !input.jump; r.tumble = false; r.bufferTick = -1; r.coyote = 0;
+          r.airV = Math.max(r.v, RULES.minAirSpeed);
+          r.tramp = false; r.padJump = false; r.cut = true; r.ski = true;
+          Phys.launch(r, r.v * (push ? RULES.skiPush : RULES.skiLift));
+          if (push) r.flow = Math.min(RULES.flowMax, r.flow + 1);
+          this.emit(ev, "jump", r, t, { ski: true, push });
+        } else if (r.grounded) r.ski = false;
+        r.ramp = false;
         if (r.glide && (stumbling || stunned || r.v <= target)) r.glide = false;
-        Phys.drive(r, target, !stumbling && !stunned && r.halted ? RULES.haltKick : RULES.accel, DT, t < r.slipUntil ? RULES.slipGrip : r.glide ? RULES.glideGrip : 1);
+        // 상한(maxSpeed)을 넘은 속도는 미끄럼틀을 나오자마자 평소 마찰로 빨리 빠진다(풀이가 통과를 확인한 속도 범위는 상한까지다. 구간 뒤 TERRAIN_OUT 안에서 상한 아래로 돌아온다). 그 아래는 관성으로 천천히 빠진다. 공중에서도 같다.
+        const over = r.v > RULES.maxSpeed || (!r.grounded && r.airV > RULES.maxSpeed);
+        if (over && !r.grounded && !r.ski) r.airV = Math.max(RULES.maxSpeed, r.airV - RULES.accel * DT);
+        Phys.drive(r, target, !stumbling && !stunned && r.halted ? RULES.haltKick : RULES.accel, DT, t < r.slipUntil ? RULES.slipGrip : r.glide && !over ? RULES.glideGrip : 1);
       }
 
       // 수직 운동.
@@ -1212,7 +1232,7 @@
           }
         }
         // 풍선 다발은 내려올 때만 중력을 줄인다(뜨는 높이는 그대로, 더 멀리 간다).
-        if (Phys.fall(r, t < r.balloonUntil && r.vy <= 0 ? RULES.balloonGravity : RULES.gravity, DT)) {
+        if (Phys.fall(r, r.ski ? RULES.skiGravity : t < r.balloonUntil && r.vy <= 0 ? RULES.balloonGravity : RULES.gravity, DT)) {
           // 보호는 푸딩을 실제로 밟고 뛴 점프에만 준다(주사위 3 큰 점프는 같은 세기지만 푸딩이 아니다 — R43 P8-1).
           if (r.tramp && r.padJump) r.padGuardUntil = t + RULES.padGuard;
           r.padJump = false;
