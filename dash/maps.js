@@ -98,7 +98,7 @@
   // 공유구역이 있는 둘(수박 해변·달빛 야시장)은 아직 초안(drafts)이다. 공유구역 규칙이 없어서 경기·검사는 이 둘을 모른다.
   //   초안은 견본 화면(dev/track.html?map=아이디)에서만 본다. 공유구역 규칙을 넣은 뒤 list 로 옮긴다(계획서 4.14절).
   // 소품은 dash/props.js 에 있다(index.html 과 견본 화면이 dash/track.js 다음에 싣는다).
-  // 코스 성격(course)은 아직 모두 비어 있다. 장애물·아이템 배치는 기본 맵과 같고 겉모습만 다르다.
+  // 코스 성격(course)은 아래 COURSES 에서 맵마다 준다. 공유구역 맵 둘은 아직 비어 있다.
   // 길 색은 모두 밝게 둔다(몸 색 2.2:1, 먹 4.5:1, 참가자 표식색 3:1 기준이 밝은 길을 전제로 한다). 밤 맵도 하늘만 어둡고 길은 달빛처럼 밝다.
   const BODY = cloudLaunch.tone.body;
   const tone = (ink, light, shade, warn, body) => ({ ink, light, shade, warn, body: Object.assign({}, BODY, body) });
@@ -198,6 +198,38 @@
         zone("보름달 무대", 425, 500, "#473c80", ["#fffaf6", "#f6e2ee"], "#ffb37a", [both("flag", 8, [1.2, 1.2]), both("stand", 17, [3.2, 4.5]), both("lantern", 9, [1.3, 1.6])])
       ]), ["#fff3d6", "#ffe6b0"])
   ];
+  // ───────────────────────── 맵의 코스 성격 (2026-12-26) ─────────────────────────
+  // 맵은 겉모습만 다르면 안 된다(사용자 의견 2026-12-26). 맵마다 "무엇이 자주 나오고 어디가 촘촘한가"를 다르게 준다.
+  // 값의 뜻은 core/dash.js 의 courseProfile 에 있다. 구간 이름은 규칙 코어의 것(출발·중반·중후반·후반·결승 직선)이다.
+  // 기본 맵(구름섬 발사장)은 성격을 주지 않는다(course: {}). 기준이 되는 고른 코스다.
+  // trait 는 대기실에서 맵 이름 옆에 보이는 한 줄 설명이다.
+  const COURSES = {
+    // 빈 길이 길어 속도가 붙고, 얼음 틈(구덩이)이 자주 나온다. 한 번 빠지면 쌓은 속도를 잃는다.
+    "sherbet-peak": { trait: "긴 빙판과 얼음 틈. 속도가 붙는 만큼 한 번의 실수가 크다", course: {
+      weights: { pit: 3, widePit: 3, tramp: 1.5, hurdle: 0.5, wall: 0.4, arch: 0.4, tunnel: 0.3, spinner: 0.3, window: 0.5, ring: 0.6 },
+      sections: { "중반": { gap: [22, 32], rest: 0.4 }, "중후반": { gap: [20, 30], rest: 0.35 }, "후반": { gap: [12, 18] } },
+      // 미끄럼 내리막 둘. 규칙(속도)은 들어갔고 화면의 경사는 아직 그리지 않는다(계획서 4.14절 "맵의 특성" 순서 1).
+      terrain: [{ type: "slide", section: "중반", length: [36, 48], pull: 2.5, drop: 7 }, { type: "slide", section: "중후반", length: [30, 42], pull: 2.5, drop: 6 }] } },
+    // 낮은 울타리와 푸딩이 촘촘하게 이어진다. 어렵지는 않지만 쉴 틈이 적어 박자를 놓치면 줄줄이 걸린다.
+    "carrot-farm": { trait: "낮은 울타리와 푸딩이 촘촘하다. 박자를 타는 맵", course: {
+      weights: { hurdle: 3, tramp: 2.5, pit: 1.2, wall: 0.4, arch: 0.5, tunnel: 0.3, spinner: 0.3, window: 0.6, ring: 0.8 },
+      sections: { "중반": { grades: [1, 2], gap: [10, 15], rest: 0.1 }, "중후반": { grades: [1, 2], gap: [9, 14], rest: 0.1 }, "후반": { grades: [2, 3], gap: [9, 13], rest: 0.1 }, "결승 직선": { grades: [3], gap: [8, 12] } } } },
+    // 가로대와 터널이 많다. 뛰지 않고 참아야 하는 곳이 뛰는 곳 사이에 끼어 손이 먼저 나가면 걸린다.
+    "jelly-jungle": { trait: "덩굴 가로대와 터널. 뛰지 않고 참는 곳이 많다", course: {
+      weights: { arch: 3, tunnel: 3, window: 1.5, hurdle: 1, pit: 0.6, widePit: 0.5, wall: 0.5, spinner: 0.5, tramp: 0.4, ring: 0.6 },
+      sections: { "중반": { grades: [2], gap: [15, 22] }, "중후반": { grades: [2, 3], gap: [14, 21] } } } },
+    // 고리와 창틀(높이를 맞춰 지나가는 점프)이 많다. 드물게 놓이지만 하나하나가 정밀하다.
+    "starcandy-galaxy": { trait: "별 고리와 창틀. 높이를 맞추는 정밀한 점프", course: {
+      weights: { ring: 3.5, window: 3, wall: 1, hurdle: 0.4, pit: 0.6, widePit: 0.6, arch: 0.7, tunnel: 0.6, spinner: 0.6, tramp: 0.4 },
+      sections: { "중반": { grades: [2, 3], gap: [20, 28], rest: 0.35 }, "중후반": { grades: [3], gap: [18, 26], rest: 0.3 } } } },
+    // 도는 말뚝과 높은 벽. 가장 험한 곳이 중턱(중반·중후반)에 있고 결승 직선은 트여 있어 막판에 뒤집힌다.
+    "choco-volcano": { trait: "중턱이 가장 험하고 결승 직선은 트여 있다. 막판 뒤집기", course: {
+      weights: { spinner: 3, wall: 2.5, widePit: 1.5, hurdle: 0.6, ring: 0.6, window: 0.7, arch: 1, tunnel: 0.8, tramp: 0.6, pit: 1 },
+      sections: { "중반": { grades: [2, 3], gap: [12, 18], rest: 0.15 }, "중후반": { grades: [3, 4], gap: [10, 16], rest: 0.15, cluster: true }, "후반": { grades: [2, 3], gap: [16, 24], rest: 0.3, cluster: false }, "결승 직선": { grades: [1, 2], gap: [16, 22], rest: 0.3, cluster: false } } } }
+  };
+  cloudLaunch.trait = "고른 코스. 뒤로 갈수록 촘촘해진다";
+  for (const m of made) if (COURSES[m.id]) Object.assign(m, COURSES[m.id]);
+
   const drafts = Object.freeze(made.filter(m => m.shared));
   const list = Object.freeze([cloudLaunch].concat(made.filter(m => !m.shared).map(m => { delete m.draft; return m; })));
 

@@ -138,6 +138,7 @@
     jostlePasser: 0,              //       앞지른 쪽이 받는 밀림
     jostleFrom: ticks(6.5),       //       출발 직후의 무리에서는 일어나지 않는다(맞바람과 같은 시각부터)
     jostleWait: ticks(0.5),       //       같은 두 토끼는 이 시간 안에 다시 부딪치지 않는다(엎치락뒤치락하며 매번 밀리지 않게)
+    glideGrip: 0.15,              // 미끄럼틀을 나온 뒤: 붙은 속도가 천천히 빠진다(초당 0.9m/s)
     slipGrip: 0.15,               // 미끄러짐: 바닥을 못 딛어 속도가 거의 안 바뀐다(관성)
     confuseTicks: ticks(3),       // 혼란: 짧게 누르면 긴 점프, 길게 누르면 짧은 점프
     drunkTicks: ticks(3),         // 음주: 점프가 0~drunkDelay틱 늦게 나간다
@@ -311,7 +312,7 @@
 
   const needsJump = o => o.type === "hurdle" || o.type === "window" || o.type === "ring" || o.type === "wall" || o.type === "pit" || o.type === "spinner" || o.type === "ram";
   const isBox = o => o.type !== "pit" && o.type !== "tramp";
-  const sectionAt = s => SECTIONS.find(x => s < x.to) || SECTIONS[SECTIONS.length - 1];
+  const sectionAtBase = s => SECTIONS.find(x => s < x.to) || SECTIONS[SECTIONS.length - 1];
 
   function makeObstacle(shapeName, s, piece) {
     const shape = SHAPES[shapeName];
@@ -505,7 +506,41 @@
 
   const BUILD_SPEEDS = RULES.checkSpeeds.filter((_, i) => i % 2 === 0);
 
-  function buildCourse(rng, length, safe) {
+  // 맵의 코스 성격(dash/maps.js 의 course)을 조립에 쓸 값으로 푼다. 성격이 없으면 null 을 돌려주고, 그때 조립은 전과 똑같다(난수도 같은 순서로 쓴다).
+  //   sections: { 구간 이름: { grades, gap, rest, cluster } } 구간의 경계는 바꾸지 못한다(맵의 구역 경계와 같아야 한다). 출발 구간의 쉬운 시작(easeUntil)도 그대로다.
+  //   weights:  { 모양 이름: 배수 } 그 모양이 든 조각이 뽑히는 비중. 조각의 비중은 부품 배수의 평균이다. 적지 않은 모양은 1.
+  // 어떤 성격을 주어도 통과할 수 있는 코스만 나온다(조립과 마지막 검사가 풀이로 확인한다). 성격은 "무엇이 자주 나오고 어디가 촘촘한가"만 바꾼다.
+  function courseProfile(options) {
+    const o = options || {};
+    if (!o.sections && !o.weights && !o.terrain) return null;
+    const sections = SECTIONS.map(x => Object.assign({}, x, (o.sections && o.sections[x.name]) || {}, { name: x.name, from: x.from, to: x.to }));
+    const w = o.weights || {};
+    const weight = new Map(PIECES.map(p => [p.name, p.parts.reduce((a, x) => a + (w[x[0]] == null ? 1 : Math.max(0, w[x[0]])), 0) / p.parts.length]));
+    return { sections, weight, terrain: o.terrain || [] };
+  }
+
+  // 지형 구간(계획서 4.14절 "맵의 특성"). 코스의 terrain 은 [{ type, s, end, boost, drop }] 이고 s 순서다.
+  //   slide  내리막 미끄럼: 바닥에 마찰이 없다. 속도가 줄지 않고 초당 pull(m/s²)만큼 계속 붙는다(상한 maxSpeed 는 그대로라 풀이가 본 속도 범위를 넘지 않는다). pull 이 0 이면 빙판(들어온 속도 그대로). drop 은 내려가는 높이(m, 화면용).
+  // 구간 안에는 장애물을 놓지 않는다. 맵의 course.terrain 한 줄: { type, section(구간 이름), length: [최소, 최대], pull, drop }
+  const terrainAt = (course, s) => { const list = course.terrain; if (list) for (const z of list) { if (s < z.s) break; if (s < z.end) return z; } return null; };
+  const TERRAIN_LEAD = 3, TERRAIN_OUT = 6;   // 구간 앞에 비워 두는 길, 구간이 끝난 뒤 첫 장애물까지의 길(m)
+  function placeTerrain(rng, specs, length) {
+    const out = [];
+    for (const spec of specs) {
+      const sec = SECTIONS.find(x => x.name === spec.section);
+      if (!sec) throw Error("모르는 구간입니다: " + spec.section);
+      const len = spec.length[0] + rng() * (spec.length[1] - spec.length[0]);
+      const from = Math.max(sec.from, 60), to = Math.min(sec.to, length - 30) - len;
+      if (to <= from) continue;
+      const s = Math.round(from + rng() * (to - from));
+      if (out.some(z => s < z.end + 20 && s + len > z.s - 20)) continue;
+      out.push({ type: spec.type, s, end: Math.round(s + len), pull: spec.pull || 0, drop: spec.drop || 0 });
+    }
+    return out.sort((a, b) => a.s - b.s);
+  }
+
+  function buildCourse(rng, length, safe, profile) {
+    const sectionAt = profile ? (s => profile.sections.find(x => s < x.to) || profile.sections[profile.sections.length - 1]) : sectionAtBase;
     const pieces = [];
     const obstacles = [];
     let cursor = 22;
@@ -514,7 +549,13 @@
     // 만드는 동안 있었던 일. 조각이 잘 안 들어가는 구간이 늘면 여기서 먼저 보인다.
     //   retried: 간격을 넓혀 다시 놓은 횟수, lowered: 등급을 낮춰 뽑은 횟수, skipped: 끝내 못 놓고 3m 건너뛴 횟수, stopped: 남은 길에 들어갈 조각이 없어 끝낸 횟수
     const build = { retried: 0, lowered: 0, skipped: 0, stopped: 0 };
+    const terrain = profile && profile.terrain.length ? placeTerrain(rng, profile.terrain, length) : [];
     while (guard++ < 400) {
+      // 지형 구간에 닿으면 구간 뒤로 건너뛴다. 조각은 다음 지형 구간 앞(wall)까지만 놓는다.
+      const inside = terrain.find(z => cursor >= z.s - TERRAIN_LEAD - 4 && cursor < z.end + TERRAIN_OUT);
+      if (inside) { cursor = inside.end + TERRAIN_OUT; continue; }
+      const ahead = terrain.find(z => z.s > cursor);
+      const wall = ahead ? ahead.s - TERRAIN_LEAD : Infinity;
       const section = sectionAt(cursor);
       let chosen = null;
       let extra = 0;
@@ -529,12 +570,19 @@
           const grade = grades.length > 1 && rng() < 0.6 ? grades[grades.length - 1] : grades[0];
           // 결승선 앞에 남은 길에 들어가는 조각만 고른다. 그 등급에 없으면 더 낮은 등급에서 고르고,
           // 어느 것도 안 들어가면 코스를 여기서 끝낸다(긴 조각 하나 때문에 결승 직선이 비지 않게).
-          const room = length - 12 - cursor;
+          const room = Math.min(length - 12, wall) - cursor;
           const fits = p => p.name !== last && minLength(p) <= room && (safe || section.cluster || !isCluster(p)) && (safe || !(cursor < section.easeUntil) || section.easeOnly.includes(p.name));
           let pool = PIECES.filter(p => p.grade === grade && fits(p));
           if (!pool.length) pool = PIECES.filter(p => p.grade <= grade && fits(p));
+          if (!pool.length && ahead) { chosen = { hop: ahead.end + TERRAIN_OUT }; break; }
           if (!pool.length) { chosen = { stop: true }; build.stopped++; break; }
-          template = pool[Math.floor(rng() * pool.length)];
+          if (profile) {
+            // 비중대로 하나 뽑는다(난수는 한 번만 쓴다). 비중이 모두 0 이면 고르게 뽑는다.
+            const total = pool.reduce((a, p) => a + profile.weight.get(p.name), 0);
+            const roll = rng();
+            let pick = roll * total;
+            template = total > 0 ? pool.find(p => (pick -= profile.weight.get(p.name)) < 0) || pool[pool.length - 1] : pool[Math.floor(roll * pool.length)];
+          } else template = pool[Math.floor(rng() * pool.length)];
           extra = 0;
         }
         if (attempt % 10 > 0) { extra += 0.75; build.retried++; }
@@ -542,7 +590,7 @@
         const placed = placePiece(template, at, pieces.length, rng, extra * 0.25);
         const end = placed[placed.length - 1].end;
         // 간격을 넓히다 결승선 앞 12m를 넘으면 이 배치는 버리고 다음 시도로 넘어간다.
-        if (end > length - 12) continue;
+        if (end > length - 12 || end > wall) continue;
         // 처음부터 여기까지 이어서 달릴 수 있는지 여러 속도로 확인한다. 조각이 바짝 붙어 있어
         // 앞 착지 자리가 뒤로 이어지므로, 마지막 검사(validateCourse)와 똑같이 코스 전체로 본다.
         // 먼저 바로 앞 조각과만 맞춰 보고(싸다) 통과한 것만 전체로 확인한다.
@@ -555,6 +603,7 @@
         if (BUILD_SPEEDS.every(v => solve(all, v).ok)) chosen = { template, at, placed, end };
       }
       if (chosen && chosen.stop) break;
+      if (chosen && chosen.hop) { cursor = chosen.hop; continue; }
       // 끝내 맞는 조각을 못 찾으면 조금 앞으로 가서 다시 뽑는다(코스가 거기서 끊기지 않게).
       if (!chosen) { build.skipped++; cursor += 3; if (cursor > length - 12) break; continue; }
       pieces.push({ name: chosen.template.name, grade: chosen.template.grade, s: chosen.at, end: chosen.end, section: section.name });
@@ -565,16 +614,19 @@
       const gap = safe ? 16 : section.gap[0] + rng() * (section.gap[1] - section.gap[0]) + breather;
       cursor = Math.round((chosen.end + gap) * 20) / 20;
     }
-    return { length, pieces, obstacles, itemRows: RULES.itemRows.filter(s => s < length), build };
+    const made = { length, pieces, obstacles, itemRows: RULES.itemRows.filter(s => s < length), build };
+    if (terrain.length) made.terrain = terrain;
+    return made;
   }
 
   // 시드로 코스를 만든다. 전체 검사에 실패하면 다른 난수로 다시 만들고, 끝내 실패하면 1등급 조각만 쓴다.
   function generateCourse(seed, options) {
     const length = (options && options.length) || RULES.length;
+    const profile = courseProfile(options);
     for (let attempt = 0; attempt < 9; attempt++) {
       const safe = attempt === 8;
       const rng = random(((seed ^ 0x9275463b) + Math.imul(attempt, 0x9e3779b1)) >>> 0);
-      const course = buildCourse(rng, length, safe);
+      const course = buildCourse(rng, length, safe, profile);
       const check = validateCourse(course);
       if (check.ok) return Object.assign(course, { seed: seed >>> 0, regenerated: attempt, safe });
     }
@@ -594,7 +646,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, glide: false,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -1102,7 +1154,14 @@
         if (gust) target -= RULES.gustSlow;
         target = Math.min(RULES.maxSpeed, target);   // 분노도 이 상한 안에서 합친다. 상한 밖에서 더하면 1,000판 최하위 승률이 7.5→7.2%(기준 8%)로 내려가 되돌렸다 — 사용자 결정 대기
       }
-      Phys.drive(r, target, !stumbling && !stunned && r.halted ? RULES.haltKick : RULES.accel, DT, t < r.slipUntil ? RULES.slipGrip : 1);
+      // 미끄럼틀(지형 slide): 바닥에 마찰이 없다. 속도는 목표 속도로 끌려가지 않고(줄지 않는다) 경사가 당기는 만큼(pull) 계속 붙는다. 상한은 maxSpeed.
+      // 구간을 나온 뒤에도 붙은 속도는 관성으로 천천히 빠진다(glide). 넘어지거나 스턴에 걸리면 평소대로 멈춘다.
+      const ground = !stumbling && !stunned ? terrainAt(this.course, r.s) : null;
+      if (ground && ground.type === "slide") { r.v = Math.min(RULES.maxSpeed, Math.max(r.v, RULES.stumbleSpeed) + ground.pull * DT); r.glide = true; r.halted = false; }
+      else {
+        if (r.glide && (stumbling || stunned || r.v <= target)) r.glide = false;
+        Phys.drive(r, target, !stumbling && !stunned && r.halted ? RULES.haltKick : RULES.accel, DT, t < r.slipUntil ? RULES.slipGrip : r.glide ? RULES.glideGrip : 1);
+      }
 
       // 수직 운동.
       let landed = false;
@@ -1588,7 +1647,7 @@
   function createRace(options) { return new Race(options); }
 
   return Object.freeze({
-    DT, HZ, RULES, SHAPES, PIECES, SECTIONS,
+    DT, HZ, RULES, SHAPES, PIECES, SECTIONS, terrainAt,
     random, ticks,
     arc, takeoffRanges, arcClear, needsJump, isBox, makeObstacle, hitPart, placePiece,
     solve, generateCourse, validateCourse, createRace
