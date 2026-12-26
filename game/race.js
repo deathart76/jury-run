@@ -302,6 +302,7 @@
       mark('build');
     }
     scene.add(track.group);
+    if (window.DashBend) window.DashBend.set(course.terrain);   // 길의 높낮이(지형 구간)를 화면에 건다
     scene.add(track.lights);
     scene.fog = track.fog;
     scene.background = track.background;
@@ -357,6 +358,7 @@
   }
 
   function stop() {
+    if (window.DashBend) window.DashBend.set(null);
     cancelAnimationFrame(raf);
     if (!game) return;
     scene.remove(game.track.group);
@@ -600,6 +602,7 @@
       fade = shot.fx.fade;
     }
     camera.fov = shot.fov;
+    if (window.DashBend) window.DashBend.at(me.s);
     camera.position.set(shot.pos[0], shot.pos[1], shot.pos[2]);
     look.set(shot.look[0], shot.look[1], shot.look[2]);
     camera.updateProjectionMatrix();
@@ -686,7 +689,7 @@
       const p = b.players[i], done = p.finishTime !== null, mineTag = i === g.mine;
       if (!done && !mineTag) { actor.tag.style.display = 'none'; return; }
       // 내 이름표는 발 아래에 둔다. 머리 위에 두면 화면에서 내 레인 앞의 장애물을 가린다(R40 N1).
-      projected.set(actor.holder.position.x, mineTag ? -0.05 : actor.holder.position.y + 2.15, actor.holder.position.z).project(camera);
+      projected.set(actor.holder.position.x, (mineTag ? -0.05 : actor.holder.position.y + 2.15) + (window.DashBend ? window.DashBend.offset(-actor.holder.position.z) : 0), actor.holder.position.z).project(camera);
       const on = projected.z < 1 && Math.abs(projected.x) < 1.05 && Math.abs(projected.y) < 1.05;
       actor.tag.style.display = on ? 'block' : 'none';
       if (!on) return;

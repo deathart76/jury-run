@@ -316,13 +316,16 @@
       return list;
     };
 
+    // 미끄럼틀(지형 slide) 구간의 바닥은 얼음빛 두 색으로 깐다(맵이 slideRoad 를 주면 그 색). 높낮이는 dash/bend.js 가 그린다.
+    const SLIDE_ROAD = map.slideRoad || ["#f2fbff", "#d6f0ff"];
+    const slideAt = s => (course.terrain || []).some(z => z.type === "slide" && s >= z.s && s < z.end);
     for (const f of floors) {
       // 바닥 타일. 레인과 줄이 엇갈리게 두 색을 번갈아 써서 레인과 속도감이 함께 읽힌다(레인 사이에 따로 선을 긋지 않는다)
       for (const [a, b] of cut(f.s0, f.s1, TILE)) {
         const row = Math.floor((a + 1e-6) / TILE);
         const zone = zoneAt(map, (a + b) / 2);
         for (let lane = LANE_FIRST; lane < lanes; lane++) {
-          slab("floor", a, b, laneX(lane), W, -THICK, 0, zone.road[(row + lane) & 1], { lane });
+          slab("floor", a, b, laneX(lane), W, -THICK, 0, (slideAt((a + b) / 2) ? SLIDE_ROAD : zone.road)[(row + lane) & 1], { lane });
         }
       }
     }
