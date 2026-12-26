@@ -1,6 +1,6 @@
 "use strict";
-// Jury Run! 맵 초안(dash/maps.js 의 drafts)이 쓰는 배경 소품. 12단계 준비용이다.
-// dash/track.js 의 PREFABS 에 더해 넣는다. 초안 동안 track.js 를 건드리지 않으려고 따로 뒀고, 12단계에서 맵을 list 로 옮길 때 index.html 에 이 파일을 함께 싣는다.
+// Jury Run! 12단계에서 더한 맵 일곱(dash/maps.js)이 쓰는 배경 소품.
+// dash/track.js 의 PREFABS 에 더해 넣는다. index.html 과 견본 화면이 dash/track.js 다음에 싣는다.
 // 소품은 put(도형, 값)으로 조각을 놓는다. 기준점에서의 상대 위치로 적고, 길 바깥쪽(side 방향)으로만 자란다(track.js 의 소품과 같은 약속).
 // 브라우저에서는 dash/track.js 다음에 싣는다. Node 에서는 require 하면 등록된다.
 (function (root, factory) {

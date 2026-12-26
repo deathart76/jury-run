@@ -93,10 +93,12 @@
     ]
   };
 
-  // ───────────────────────── 맵 초안 (12단계 준비, 2026-12-25) ─────────────────────────
-  // 아래 일곱은 초안이다. list 에 넣지 않았으므로 경기·검사·기본 경로는 이 맵들을 모른다.
-  // 견본 화면(dev/track.html?map=아이디)에서만 본다. 12단계에서 다듬어 list 로 옮긴다.
-  // 소품은 dash/props.js 에 있다(초안 동안 dash/track.js 를 건드리지 않으려고 따로 뒀다).
+  // ───────────────────────── 12단계의 맵 일곱 (2026-12-25 초안, 2026-12-26 다섯을 list 로 옮김) ─────────────────────────
+  // 좌우 이동이 없는 다섯(빙수 봉우리·당근 농장·젤리 정글·별사탕 은하·초콜릿 화산)은 list 에 들어 경기에서 고를 수 있다.
+  // 공유구역이 있는 둘(수박 해변·달빛 야시장)은 아직 초안(drafts)이다. 공유구역 규칙이 없어서 경기·검사는 이 둘을 모른다.
+  //   초안은 견본 화면(dev/track.html?map=아이디)에서만 본다. 공유구역 규칙을 넣은 뒤 list 로 옮긴다(계획서 4.14절).
+  // 소품은 dash/props.js 에 있다(index.html 과 견본 화면이 dash/track.js 다음에 싣는다).
+  // 코스 성격(course)은 아직 모두 비어 있다. 장애물·아이템 배치는 기본 맵과 같고 겉모습만 다르다.
   // 길 색은 모두 밝게 둔다(몸 색 2.2:1, 먹 4.5:1, 참가자 표식색 3:1 기준이 밝은 길을 전제로 한다). 밤 맵도 하늘만 어둡고 길은 달빛처럼 밝다.
   const BODY = cloudLaunch.tone.body;
   const tone = (ink, light, shade, warn, body) => ({ ink, light, shade, warn, body: Object.assign({}, BODY, body) });
@@ -110,7 +112,7 @@
   const shared = (map, road) => Object.assign(map, { shared: { width: 0.5, road, wrap: "arrow" } });
   const both = (prefab, every, off, y) => (y ? { prefab, every, off, side: "both", y } : { prefab, every, off, side: "both" });
 
-  const drafts = Object.freeze([
+  const made = [
     // 여름 낮 → 노을. 모래 길, 파라솔, 수박, 등대
     shared(draft("melon-beach", "수박 해변", "파라솔 모래밭에서 출발해 야자 그늘과 수박밭을 지나 노을 진 등대까지 달린다.",
       { near: 36, far: 96 }, { sky: "#ffffff", ground: "#ffe9c4", sun: "#fff1d0" },
@@ -195,13 +197,18 @@
         zone("탑 길", 340, 425, "#3a3878", ["#fbf8ff", "#e6defa"], "#b9a6f2", [both("pagoda", 14, [3, 8]), both("lantern", 8, [1.3, 1.6]), both("starCandy", 8, [8, 32], [6, 16])]),
         zone("보름달 무대", 425, 500, "#473c80", ["#fffaf6", "#f6e2ee"], "#ffb37a", [both("flag", 8, [1.2, 1.2]), both("stand", 17, [3.2, 4.5]), both("lantern", 9, [1.3, 1.6])])
       ]), ["#fff3d6", "#ffe6b0"])
-  ]);
-
-  const list = Object.freeze([cloudLaunch]);
+  ];
+  const drafts = Object.freeze(made.filter(m => m.shared));
+  const list = Object.freeze([cloudLaunch].concat(made.filter(m => !m.shared).map(m => { delete m.draft; return m; })));
 
   function get(id) {
     return list.find(m => m.id === id) || drafts.find(m => m.id === id) || null;
   }
 
-  return { list, drafts, get, DEFAULT: cloudLaunch.id };
+  // 시드로 맵 하나를 고른다(방장이 "무작위"로 둔 판). 같은 시드는 늘 같은 맵이라 대기실이 미리 만들어 둔 길을 경기가 그대로 쓴다.
+  function pick(seed) {
+    return list[(seed >>> 0) % list.length].id;
+  }
+
+  return { list, drafts, get, pick, DEFAULT: cloudLaunch.id };
 });

@@ -766,10 +766,24 @@
         }
       }
       if (r.rocket) {
-        part("rocket", r.s + 0.1, r.x, r.y - 0.19, 0.7, 1.1, 0.7, it.rocket, { rx: -Math.PI / 2 });
+        // 발동 연출(13단계): 타는 순간 로켓이 튀어나오듯 커지고, 불꽃이 크게 터졌다 잦아들고, 떠난 자리에 연기가 퍼진다.
+        // 로켓을 타는 동안은 걸리는 것이 없으므로 화면이 잠깐 화려해도 조작을 가리지 않는다. 그리기만 한다(규칙·판정은 그대로).
+        // rocketAge(탄 뒤 흐른 시간, 초)를 넘기지 않으면(견본 화면·검사) 발동이 끝난 모습으로 그린다.
+        const age = r.rocketAge === undefined ? 9 : Math.max(0, r.rocketAge), ign = Math.max(0, 1 - age / 0.45);
+        const q = Math.min(1, age / 0.25) - 1, pop = age < 0.25 ? 0.4 + 0.6 * (1 + 2.7 * q * q * q + 1.7 * q * q) : 1;
+        part("rocket", r.s + 0.1, r.x, r.y - 0.19, 0.7 * pop, 1.1 * pop, 0.7 * pop, it.rocket, { rx: -Math.PI / 2 });
+        if (age < 0.9 && r.rocketFrom) {
+          const u = age / 0.9, f = r.rocketFrom;
+          for (let i = 0; i < 7; i++) {
+            const a = i * 0.9 + 0.3, rad = 0.25 + u * (0.9 + (i % 3) * 0.25), d = 0.6 * (1 - u) + 0.06;
+            ball(f.s - 0.2 - u * 0.7, f.x + Math.cos(a) * rad, f.y + 0.15 + Math.abs(Math.sin(a)) * rad * 0.7, d, d * 0.8, it.dust);
+            // 불티: 밝은 길 위에서는 연기만으로 잘 안 보인다. 붉은 불티가 더 빨리 퍼지며 사라진다
+            if (u < 0.6) { const e = 0.22 * (1 - u / 0.6) + 0.03, rr = 0.3 + u * 2.6; ball(f.s - 0.1 - u * 1.2, f.x + Math.cos(a + 0.5) * rr, f.y + 0.2 + Math.abs(Math.sin(a + 0.5)) * rr * 0.8, e, e, it.flameCore); }
+          }
+        }
         for (const side of [-1, 1]) slab(r.s - 0.62, r.s - 0.42, r.x + side * 0.07, 0.07, r.y - 0.2, r.y + 0.02, it.leaf);
         // 추진 불꽃: 꽁무니에서 뒤로 뻗는 바깥 주황·안쪽 노랑 불꽃(길이가 빠르게 흔들린다)과 뒤로 흐르는 바람줄
-        const flick = 0.75 + 0.25 * Math.abs(Math.sin(at * 34));
+        const flick = (0.75 + 0.25 * Math.abs(Math.sin(at * 34))) * (1 + 1.2 * ign);
         // 투명한 노란 불꽃(겹쳐서 가장자리가 짙다) 안에 붉은 심. 앞은 둥글고 뒤는 뾰족한 물방울이다(rx -90°: 둥근 쪽이 로켓 쪽)
         for (const [len, wd] of [[1.25, 0.5], [1.08, 0.44], [0.9, 0.38]]) part("flame", r.s - 0.42 - len * flick / 2, r.x, r.y - 0.19, wd, len * flick, wd, it.flameGlow, { rx: -Math.PI / 2, veil: true });
         part("flame", r.s - 0.42 - 0.62 * flick / 2, r.x, r.y - 0.19, 0.26, 0.62 * flick, 0.26, it.flameCore, { rx: -Math.PI / 2 });
@@ -1097,7 +1111,7 @@
     // 조건: 다음 장애물이 아직 토끼 앞에 있고, 카메라에서 그 바닥이나 윗면으로 가는 시선이 이 장애물에 막힐 때(지나간 직후에도 카메라와 토끼 사이를 가리면 해당).
     // 라운드 36 대응: ① 토끼 앞 6m 안으로 다가온 장애물은 높이를 읽어야 하므로 실물로 돌린다 ② 막힘이 풀려도 0.3초는 반투명을 유지해 접근 중 깜빡이지 않게 한다
     // ③ 반투명이 된 벽에는 잉크 윤곽선(가는 선)을 그대로 남긴다 ④ 부서진 벽은 그리지 않는다. 상태가 바뀐 장애물만 다시 쓴다.
-    const GHOST_SOLID_NEAR = 6, GHOST_HOLD = 0.3;
+    const GHOST_SOLID_NEAR = 6, GHOST_HOLD = 0.3, GHOST_FAR = 24;   // GHOST_FAR: 앞으로 이 거리(m) 안으로 들어온 큰 장애물부터 시선을 가리면 비춘다(27 로 늘렸다가 24 로 되돌렸다: 문제는 먼 쪽이 아니라 가까이서 실물로 바뀌는 거리였다, 2026-12-26)
     let ghostNow = new Set();
     const ghostLast = new Map();
     const ghostToggle = (id, on) => {
@@ -1115,7 +1129,7 @@
         // 화면이 쓰는 카메라 자리(view.camBack·camH)와 가까이에서 불투명으로 두는 거리(view.ghostNear)를 받는다. 없으면 미리보기의 값이다.
         const camS = view.s - (view.camBack || CAM_BACK), camH = view.camH || CAM_H, near = typeof view.ghostNear === "number" ? view.ghostNear : GHOST_SOLID_NEAR, timed = typeof view.time === "number";
         for (const g of plan.ghostable) {
-          if (g.next === null || g.next.s <= view.s + 1 || g.s1 < camS || g.s0 > view.s + 24) continue;
+          if (g.next === null || g.next.s <= view.s + 1 || g.s1 < camS || g.s0 > view.s + GHOST_FAR) continue;
           if (g.s1 > view.s && g.s0 - view.s < near) { ghostLast.delete(g.id); continue; }
           const d = g.next.s - camS, w0 = g.s0 - camS, w1 = g.s1 - camS;
           if (g.h.some(([b, t]) => sightBlocked(w0, w1, b, t, d, 0, camH) || sightBlocked(w0, w1, b, t, d, g.next.top, camH))) {

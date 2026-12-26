@@ -322,6 +322,11 @@
 
   // ── 화면 ──
   let model = null, selfId = null, seed = 0, timer = 0;
+  // 방장이 고른 맵. 'random' 이면 판마다 시드로 하나를 고른다(DashMaps.pick). 페이지가 열려 있는 동안 기억한다.
+  let mapChoice = 'random';
+  let roomMap = 'random';   // 참가·관전: 방장이 고른 맵(방 정보로 받는다)
+  const mapLabel = (id) => { const m = window.DashMaps.list.find((x) => x.id === id); return m ? m.name : '무작위'; };
+  const mapFor = (s) => (mapChoice !== 'random' && window.DashMaps.list.some((m) => m.id === mapChoice) ? mapChoice : window.DashMaps.pick(s));
   const isHost = () => { const me = model && model.find(selfId); return !!(me && me.host); };
   const noteRoom = (text) => { el('roomNotice').textContent = text; };
 
@@ -379,13 +384,14 @@
   // 다음 판 코스를 미리 만들어 달라고 경기 화면에 알린다. 같은 시드·레인 수면 경기 화면이 알아서 넘어간다.
   function prepareNext() {
     if (!model || !isHost() || typeof api.onPrepare !== 'function') return;
-    api.onPrepare({ seed, count: model.runners().length });
+    api.onPrepare({ seed, count: model.runners().length, map: mapFor(seed) });
   }
   function render() {
     if (!model) return;
     const host = isHost(), runners = model.runners().length, people = model.humans().length;
     el('roster').replaceChildren(...model.seats.map(seatRow));
-    el('capacity').textContent = '달리는 토끼 ' + runners + ' · 사람 ' + people + ' · 레인 ' + runners + '개';
+    // 방장은 맵 고르기 상자로 보고, 참가·관전은 이 줄에서 방장이 고른 맵을 본다.
+    el('capacity').textContent = '달리는 토끼 ' + runners + ' · 사람 ' + people + ' · 레인 ' + runners + '개' + (host ? '' : ' · 맵 ' + mapLabel(roomMap));
     el('seatTools').classList.toggle('hidden', !host);
     el('fillBots').disabled = !model.seats.some((s) => s.kind === 'empty');
     el('clearBots').disabled = !model.seats.some((s) => s.kind === 'bot');
@@ -451,6 +457,7 @@
   }
   const roomInfo = () => ({
     mode: model.mode,
+    map: mapChoice,   // 참가자가 시작 전에 어느 맵인지 알게 한다('random' 이면 시작할 때 정해진다)
     seats: model.seats.map((s) => (s.kind === 'human' ? { seat: s.seat, kind: 'human', id: s.id, name: s.name, host: s.host === true, ready: s.ready === true }
       : s.kind === 'bot' ? { seat: s.seat, kind: 'bot', id: s.id, name: s.name, level: s.level } : { seat: s.seat, kind: 'empty' })),
   });
@@ -464,6 +471,7 @@
   function applyRoom(room) {
     if (!room || !Array.isArray(room.seats) || room.seats.length !== SEATS) return;
     model.mode = 'room';
+    roomMap = typeof room.map === 'string' ? room.map : 'random';
     room.seats.forEach((r, i) => {
       if (r && r.kind === 'human') model.seats[i] = { seat: i, kind: 'human', id: String(r.id), name: String(r.name || '').slice(0, 12), host: r.host === true, ready: r.ready === true, since: 0, character: (r.id === selfId ? myCharacter : characters.get(r.id)) || { kind: 'rabbit' } };
       else if (r && r.kind === 'bot' && r.level >= 1 && r.level <= SEATS) model.seats[i] = { seat: i, kind: 'bot', id: 'bot-' + (i + 1), name: BOT_NAMES[i], level: r.level };
@@ -642,16 +650,19 @@
   };
   el('roomWaitCancel').onclick = () => { close(); window.JuryRunHome.home(); };
   el('leave').onclick = () => { close(); window.JuryRunHome.home(); };
+  // 맵 고르기: 방장(혼자 달리기 포함)만 보인다(자리 도구 줄). 바꾸면 그 맵으로 다시 미리 만든다.
+  el('mapPick').replaceChildren(...[['random', '무작위']].concat(window.DashMaps.list.map((m) => [m.id, m.name])).map(([value, text]) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; }));
+  el('mapPick').onchange = () => { mapChoice = el('mapPick').value; prepareNext(); render(); };   // render 가 방 정보를 다시 나눠 준다(참가자에게 맵이 보인다)
   el('start').onclick = () => {
     if (!isHost() || !model.startState().ok) return;
     // 판마다 코스가 달라지게 시드는 판마다 새로 뽑는다. 미리 만들어 둔 코스를 쓰려고 대기실에 들어올 때 뽑아 두고,
     // 이 판에 쓴 뒤 곧바로 다음 판 것을 뽑는다(경기 화면이 닫히고 대기실로 돌아오면 그 시드로 다시 미리 만든다).
     const used = seed;
     seed = (crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0;
-    const request = { seed: used, mode: model.mode, self: selfId, players: model.players() };
+    const request = { seed: used, map: mapFor(used), mode: model.mode, self: selfId, players: model.players() };
     api.last = request;
     // 방이면 모두에게 시작을 알린다. 캐릭터는 이미 나눠 가졌으므로 명단에는 싣지 않는다.
-    if (net) { net.start({ seed: used, mode: model.mode, players: request.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, color: p.color, bot: p.bot, grade: p.grade })) }); return; }
+    if (net) { net.start({ seed: used, map: request.map, mode: model.mode, players: request.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, color: p.color, bot: p.bot, grade: p.grade })) }); return; }
     if (typeof api.onStart === 'function' && api.onStart(request) === true) return;
     // 경기 화면(11단계)이 붙기 전의 안내.
     el('gameSoon').textContent = '경기 화면은 아직 만드는 중이에요. 넘길 준비는 됐어요: 달리는 토끼 ' + request.players.length + '마리(사람 ' + request.players.filter((p) => !p.bot).length + ', 봇 ' + request.players.filter((p) => p.bot).length + '), 레인 ' + request.players.length + '개.';

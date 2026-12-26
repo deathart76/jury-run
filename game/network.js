@@ -19,7 +19,7 @@
 (function () {
   'use strict';
   const prefix = 'jury-run-v1-',
-    version = 9;
+    version = 10;   // 10: 시작 알림에 맵 아이디(map)가 실린다(2026-12-26, 12단계)
   const errors = {
     'peer-unavailable': '그 코드로 열린 방을 찾지 못했어요. 방장에게 4자리 코드를 다시 확인해 주세요.',
     'browser-incompatible': '이 브라우저에서 WebRTC를 사용할 수 없어요. 최신 브라우저로 HTTPS 주소를 열어 주세요.',
@@ -387,10 +387,10 @@
     function state(s) {
       if (!host || closed) return;
       latest = s;
-      if (s.phase === 'finished') phase = 'finished';
+      if (s.over) phase = 'finished';   // 우승 뒤에도 한동안 달리므로 over(방장이 끝을 알린 상태)일 때만 끝난 것으로 본다
       for (const c of channels.values()) {
         // 밀린 연결에는 건너뛴다(쌓아 보내면 더 늦어진다). 마지막 상태는 반드시 보낸다.
-        if (s.phase !== 'finished' && c.dataChannel?.bufferedAmount > 64000) continue;
+        if (!s.over && c.dataChannel?.bufferedAmount > 64000) continue;
         send(c, { k: 'state', epoch, s });
       }
     }
@@ -465,10 +465,10 @@
           }
           break;
         case 'state':
-          if (m.epoch !== epoch || !['preparing', 'racing'].includes(phase) || !m.s || (latest && m.s.tick <= latest.tick && !m.full)) break;
+          if (m.epoch !== epoch || !['preparing', 'racing'].includes(phase) || !m.s || (latest && m.s.tick <= latest.tick && !m.full && !m.s.over)) break;
           latest = m.s;
           lastStateAt = Date.now();
-          if (m.s.phase === 'finished') phase = 'finished';
+          if (m.s.over) phase = 'finished';
           if (staleNotice) {
             staleNotice = false;
             hooks.onNotice('');

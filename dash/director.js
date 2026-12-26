@@ -10,9 +10,8 @@
 //   3. 입력이 다시 먹히기 RETURN 초 전에 평소 카메라로 완전히 돌아와 있다.
 //   4. 끌 수 있다(off). 움직임 줄이기면 컷과 흔들기를 내지 않는다.
 //
-// 지금 상태(초기 구현): 어디에도 연결돼 있지 않다. game/race.js 는 이 파일을 싣지도 부르지도 않는다.
-//   13단계에서 할 일은 계획서 "12·13단계 선행 준비" 절에 적었다. 요약:
-//   - game/race.js 의 카메라 자리 계산 바로 뒤에서 update() 를 한 번 부르고 결과로 camera 를 놓는다(호출 한 곳).
+// 지금 상태(2026-12-26): game/race.js 가 카메라 자리 계산 바로 뒤에서 update() 를 한 번 부른다(호출 한 곳). index.html 이 싣는다.
+//   남은 일은 계획서 "12·13단계 선행 준비" 절에 적었다. 요약:
 //   - 원인별 고유 동작(토끼 애니메이션·효과물)은 아직 없다. 여기에는 카메라 컷만 있다. kind 값으로 원인을 넘겨받을 자리만 만들어 뒀다.
 //   - 수치(RETURN, CLOSE_EVERY, 컷마다의 자리)는 제안값이다. 사람이 해 보고 정한다.
 //   - 방 경기에서 참가자 쪽은 확정된 상태에서만 켜야 한다(예측을 넣은 뒤의 일).
@@ -51,7 +50,8 @@
     slip:    { roll: 0.07, wobble: 5 },
     stun:    { shake: 0.09, pop: 5 },
     // 출발 전: 자기 토끼를 앞에서 비추다가 뒤로 돌아 평소 자리로 간다
-    intro:   { at: (u, f) => { const a = lerp(2.6, 0.5, u); return { side: f * Math.sin(a) * 4.2, up: lerp(1.5, 2.2, u), back: Math.cos(a) * 4.2, lookUp: 1.0, fov: 52 }; } },
+    //   옆을 지날 때는 이웃 토끼들의 머리 위로 넘어간다(같은 줄에 서 있어서 낮게 돌면 몸을 뚫고 지나간다)
+    intro:   { at: (u, f) => { const a = lerp(2.6, 0.5, u); return { side: f * Math.sin(a) * 4.2, up: 1.3 + 2.1 * Math.sin(a), back: Math.cos(a) * 4.2, lookUp: 1.0, fov: 52 }; } },
     // 도착 뒤: 앞으로 돌아가 얼굴을 본다. 끝까지 머문다
     finish:  { at: (u, f) => { const a = lerp(0.4, 2.7, u); return { side: f * Math.sin(a) * 3.8, up: lerp(2.2, 1.3, u), back: Math.cos(a) * 3.8, lookUp: 0.9, fov: 48 }; } }
   };
@@ -93,7 +93,7 @@
       const free = releaseAt(me, at), room = free - at;
       let grade = room >= CLOSE_MIN && SHOTS[kind].at ? "close" : room >= PUSH_MIN && (SHOTS[kind].at || SHOTS[kind].push) ? "push" : "shake";
       // 낮추기: 빈도 상한, 풀리자마자 눌러야 하는 장애물
-      if (grade !== "shake" && (at - lastClose < CLOSE_EVERY || (me.nextIn !== undefined && me.nextIn !== null && me.nextIn < room + BUSY_AHEAD && kind !== "rocket" && kind !== "flight"))) grade = "shake";
+      if (grade !== "shake" && (at - lastClose < CLOSE_EVERY || (me.nextIn !== undefined && me.nextIn !== null && me.nextIn < BUSY_AHEAD && kind !== "rocket" && kind !== "flight"))) grade = "shake";
       if (opt.reduce) return;
       if (grade !== "shake") lastClose = at;
       cut = { kind, grade, t0: at, t1: Math.max(at, free - RETURN), flip: flipNext(), hold: false };
@@ -103,7 +103,8 @@
     //   base  평소 카메라 { pos: [x, y, z], look: [x, y, z], fov }(화면 좌표. z 는 -s)
     //   me    자기 토끼 { state, x, y, s(화면에서의 자리. 보간된 값), rank(0 이 선두), count(달리는 수),
     //                    rocketUntil, stumbleUntil, stunUntil, slipUntil, drunkUntil, tiredUntil, confuseUntil(스냅숏 그대로, 초),
-    //                    cause(선택: 원인. "dice" 면 주사위 6 비행), nextIn(선택: 다음에 눌러야 하는 장애물까지 남은 시간, 초) }
+    //                    cause(선택: 원인. "dice" 면 주사위 6 비행),
+    //                    nextIn(선택: 입력이 풀린 뒤 다음 장애물까지의 여유, 초. 당한 동안은 거의 서 있으므로 지금 자리에서 기본 속도로 잰 거리를 넘긴다) }
     //   at    경기 시각(초, 보간된 값)
     //   phase "countdown" | "racing" | "finished", countdown(남은 초)
     // 돌려주는 객체는 다음 호출 때 다시 쓴다(새로 만들지 않는다).
@@ -121,13 +122,15 @@
       if (me.tiredUntil > at) fx.fade = soft * ease((me.tiredUntil - at) / 0.4);
       if (me.confuseUntil > at) fx.tilt = soft * ease((me.confuseUntil - at) / 0.4);
 
-      // 컷을 시작한다. 도는 중에 또 당해도 갈아타지 않는다(컷이 연달아 튀면 길을 볼 틈이 없다)
+      // 컷을 시작한다. 카메라가 자리를 옮긴 컷(클로즈업·당기기)이 도는 중에는 또 당해도 갈아타지 않는다(컷이 연달아 튀면 길을 볼 틈이 없다)
       const state = phase === "countdown" ? "intro" : me.state === "done" ? "finish" : me.state;
       if (state !== prev) {
         // 출발 컷은 경기 시각이 아니라 남은 카운트다운으로 잰다(카운트다운 동안 경기 시각은 0 에 멈춰 있다)
-        if (state === "intro" && !opt.reduce) cut = { kind: "intro", grade: "close", t0: at, t1: at, flip: flipNext(), hold: false, total: Math.max(RETURN + OUT, countdown || 0) };
-        else if (state === "finish" && !opt.reduce) cut = { kind: "finish", grade: "close", t0: at, t1: at + 1.6, flip: flipNext(), hold: true };
-        else if (!cut || at >= cut.t1) { cut = null; if (state !== "run" && state !== "air") begin(me, at); }
+        // 출발·도착 컷은 길 안쪽으로 돈다(바깥으로 돌면 출발 문·결승 문의 기둥이 토끼를 가린다). 가운데 레인은 좌우를 번갈아 쓴다
+        if (state === "intro" && !opt.reduce) cut = { kind: "intro", grade: "close", t0: at, t1: at, flip: me.x > 0.5 ? -1 : me.x < -0.5 ? 1 : flipNext(), hold: false, total: Math.max(RETURN + OUT, countdown || 0) };
+        else if (state === "finish" && !opt.reduce) cut = { kind: "finish", grade: "close", t0: at, t1: at + 1.6, flip: me.x > 0.5 ? -1 : me.x < -0.5 ? 1 : flipNext(), hold: true };
+        // 흔들기 등급은 카메라가 평소 자리에 있으므로 새 컷으로 갈아타도 화면이 튀지 않는다(넘어진 직후에 로켓을 쓰면 로켓 컷이 나와야 한다)
+        else if (!cut || at >= cut.t1 || cut.grade === "shake") { cut = null; if (state !== "run" && state !== "air") begin(me, at); }
         prev = state;
       }
       if (!cut) return out;

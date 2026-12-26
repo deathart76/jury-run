@@ -2279,7 +2279,26 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   background: var(--run-ink);
   color: #ffffff;
 }
-.seat select {
+/* 맵 고르기(방장·혼자 달리기). '자리' 제목 줄에 둔다. 자리 도구 줄에 두었을 때는 좁은 폰에서 줄이 하나 늘어
+   아래 고정 바 밑으로 밀렸고, 375×667 에서는 그 자리를 누르면 '경기 시작'이 눌렸다(R47 P2). 방장이 아니면(자리 도구 줄이 숨겨지면) 함께 숨긴다. */
+.room-heading {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.room-heading .map-pick {
+  margin-left: auto;
+}
+.room-heading:has(+ .seat-tools.hidden) .map-pick {
+  display: none;
+}
+.map-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.seat select,
+.map-pick select {
   flex: none;
   min-height: 40px;
   max-width: 150px;
@@ -2291,7 +2310,8 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   font: inherit;
   font-size: 14px;
 }
-.seat select:focus-visible {
+.seat select:focus-visible,
+.map-pick select:focus-visible {
   outline: 3px solid #825abd;
   outline-offset: 2px;
 }
@@ -2306,6 +2326,11 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   z-index: 5;
   padding: 8px 0;
   background: linear-gradient(180deg, #ffffff00, #ffffff 35%);
+  /* 바의 빈 곳(단추 사이·위쪽 투명한 띠)은 클릭을 받지 않고 밑의 요소(맵 고르기 등)로 넘긴다. 단추는 그대로 받는다(R47 P2). */
+  pointer-events: none;
+}
+.lobby-panel .room-actions > * {
+  pointer-events: auto;
 }
 html {
   /* Tab 으로 옮긴 초점이 아래에 붙은 바 뒤에 숨지 않게 바 높이만큼 비켜 스크롤한다(WCAG 2.4.11) */
@@ -2487,6 +2512,73 @@ h2[tabindex="-1"]:focus {
   width: 100%;
   height: 100%;
   outline: none;
+}
+/* 피격 예고(13단계): 나를 노린 아이템이 맞기 직전, 내 토끼에 잠금 표시(네 귀퉁이 꺾쇠와 LOCKED)가 뜨고 화면 가장자리에 빛이 번진다.
+   조여 드는 고리보다 고정된 표시가 빨리 읽힌다(사용자 의견 2026-12-26). 카메라는 움직이지 않고 길 가운데를 가리지 않는다.
+   자리는 경기 화면이 프레임마다 준다(--aim 은 아이템마다의 색, --fx-hit 은 0~1). 누르는 것을 가로채지 않는다. */
+.run-aim {
+  /* 꺾쇠는 아이템과 상관없이 경고 빨강이다(아이템 색으로 그렸더니 갈색 코코넛 꺾쇠가 토끼 몸에 묻혔다). 아이템 색은 가장자리 빛에만 쓴다. */
+  --c: #e0202f;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 124px;
+  height: 124px;
+  margin: -62px 0 0 -62px;
+  pointer-events: none;
+  opacity: 0;
+  /* 네 귀퉁이의 꺾쇠: 귀퉁이마다 가로·세로 막대 하나씩 */
+  background:
+    linear-gradient(var(--c), var(--c)) left top / 30px 6px, linear-gradient(var(--c), var(--c)) left top / 6px 30px,
+    linear-gradient(var(--c), var(--c)) right top / 30px 6px, linear-gradient(var(--c), var(--c)) right top / 6px 30px,
+    linear-gradient(var(--c), var(--c)) left bottom / 30px 6px, linear-gradient(var(--c), var(--c)) left bottom / 6px 30px,
+    linear-gradient(var(--c), var(--c)) right bottom / 30px 6px, linear-gradient(var(--c), var(--c)) right bottom / 6px 30px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1.5px #fff);
+}
+.run-aim::after {
+  content: "LOCKED";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, 4px);
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--c);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 900;
+  font-style: normal;
+  letter-spacing: 0.08em;
+}
+.run-aim.on {
+  opacity: 1;
+  animation: aim-blink 0.2s steps(1) infinite;
+}
+@keyframes aim-blink {
+  0% { opacity: 1; }
+  70% { opacity: 0.6; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-aim.on { animation: none; }
+}
+/* 가장자리 효과 둘은 켜졌을 때만 만든다(fx-hit·fx-fade 클래스). 늘 깔아 두면 화면 전체를 덮는 층이 프레임마다 합성돼 느린 기기에서 경기가 느려진다. */
+.run-view.fx-hit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--fx-hit, 0);
+  background: radial-gradient(ellipse at center, transparent 58%, var(--aim, #d43d51) 130%);
+}
+/* 땡볕(탈진) 동안 화면 가장자리의 색이 빠진다(13단계 화면 효과). 세기는 경기 화면이 --fx-fade(0~1)로 준다. 누르는 것을 가로채지 않는다. */
+.run-view.fx-fade::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--fx-fade, 0);
+  background: radial-gradient(ellipse at center, rgba(255, 244, 214, 0) 52%, rgba(255, 244, 214, 0.6) 100%);
 }
 /* Tab 으로 닿은 경기 캔버스에는 꾸미기 캔버스(.stage-slot canvas)와 같은 안쪽 링을 그린다(R40 S4, WCAG 2.4.7). */
 .run-view canvas:focus-visible {

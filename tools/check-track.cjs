@@ -3,6 +3,7 @@
 // 실행: node tools/check-track.cjs [시드 수=200] [시작 시드=1]
 const Core = require("../core/dash.js");
 const Track = require("../dash/track.js");
+require("../dash/props.js");   // 12단계 맵의 소품을 PREFABS 에 더한다
 const Maps = require("../dash/maps.js");
 const THREE = require("../vendor/three.min.js");
 const { RULES, SHAPES } = Core;
