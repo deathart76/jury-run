@@ -85,7 +85,7 @@
       arch: { bar: [B.red, L], post: L, band: B.red },                                 // 사탕 지팡이: 빨강·흰 줄무늬
       ring: { bar: B.orange, post: deep(B.orange, 0.25) },                             // 캐러멜 고리
       window: { sill: B.blue, ledge: tint(B.blue, 0.5), bar: [B.blue, tint(B.blue, 0.5)], post: deep(B.blue, 0.2), dough: mix(B.orange, B.yellow, 0.45), icing: tint(B.pink, 0.25) },   // 도너츠(반죽·분홍 아이싱, 스프링클은 파랑)
-      tramp: { base: B.green, cushion: tint(B.green, 0.4), arrow: L, pudding: tint(B.yellow, 0.35), caramel: deep(B.orange, 0.5), cherry: B.red },   // 푸딩(밟고 뛴다): 노란 몸·갈색 캐러멜·체리
+      tramp: { base: B.green, cushion: tint(B.green, 0.4), arrow: L, pudding: tint(B.yellow, 0.35), stripe: deep(B.orange, 0.8), cherry: B.red },   // 푸딩(밟고 뛴다): 노란 몸·갈색 캐러멜·체리
       spinner: { body: B.purple, cap: L, slot: B.purple },                             // 포도 사탕 말뚝
       balloon: [B.pink, B.orange, B.blue, B.green, B.purple, B.red, B.teal, B.yellow], pickup: B.purple, string: tone.shade, gift: L,
       gate: { post: L, dark: tone.ink, light: L, start: B.blue, goal: B.pink },
@@ -419,10 +419,19 @@
           const len = o.end - o.s;
           // 높이는 판정 부피(0.2m)를 넘지 않게 낮게 눌러 놓는다(검사: 보이는 부피 = 판정 부피). 캐러멜과 체리는 그 위 5cm 안의 장식이다.
           put("dome", "pad", Object.assign({ s: mid, x, y: 0.1, w: W * 0.86, h: 0.2, l: len, c: P.tramp.pudding }, tag));
-          put("dome", "trim", Object.assign({ s: mid, x, y: 0.2, w: W * 0.6, h: 0.09, l: len * 0.7, c: P.tramp.caramel }, tag));
-          put("ball", "trim", Object.assign({ s: mid, x, y: 0.215, w: 0.22, h: 0.07, l: 0.22, c: P.tramp.cherry }, tag));
+          put("ball", "trim", Object.assign({ s: o.end - 0.3, x, y: 0.215, w: 0.22, h: 0.07, l: 0.22, c: P.tramp.cherry }, tag));   // 줄무늬와 겹치지 않게 판 끝쪽에 둔다
           rim(o.s, o.end, x, W * 0.86, 0, 0.2, tag);
           shade(o.s, o.end, x, W * 0.86, tag);
+          // 밟는 자리 표시: 푸딩 윗면(밟는 자리 2.5m 전체)에 진한 갈색 셰브론(>) 세 줄. 꼭짓점이 진행 방향을 가리킨다.
+          // R44 T4 P2: 처음에는 푸딩 앞 바닥(0.7·1.65·2.6m 전)에 화살표를 깔았는데, 거기서 누르면 판 밖이라 4/4 실패했다(판정은 판 위 2.5m ≈ 0.28초뿐).
+          // 그래서 표식을 판 위로 옮겼다 — 표식이 보이는 곳이 곧 눌러서 성공하는 곳이다. 모자(R43 D4)는 줄무늬와 겹쳐 지저분해 뺐고 체리는 판 끝쪽으로 옮겼다.
+          // R43 D3: 카메라가 내 레인 중심선 위라 토끼가 가운데를 덮는다 — 줄무늬를 토끼 폭(0.4m) 바깥까지 벌린다(꼭짓점 둘레 ±0.3m).
+          // 색은 stripe(주황을 0.8 만큼 어둡게 한 갈색, 판 노란색 대비 3:1 이상). 높이는 돔 표면 + 0.012m(실측 0.173~0.192m, 윗면 최대 0.207m)이고, 평평한 상자라 곡면과의 잔차(바깥 줄 표면 아래 약 7mm)가 남는다.
+          // R45 D4: 줄무늬를 평평한 높이(0.205)에 두면 돔 곡면의 앞뒤에서 6~12cm 떴다. 돔(타원체 반구)의 그 자리 높이 + 1cm 에 얹고, 판 가운데 쪽(길이의 1/4 안)으로 모은다.
+          for (const k of [0, 1, 2]) for (const side of [-1, 1]) {
+            const d = (k - 1) * 0.5, dx = side * 0.3, hh = 0.2 * Math.sqrt(Math.max(0, 1 - (d / (len / 2)) ** 2 - (dx / (W * 0.43)) ** 2));
+            put("box", "trim", Object.assign({ s: mid + d, x: x + dx, y: Math.max(0.1, hh) + 0.012, w: 0.7, h: 0.03, l: 0.18, ry: -side * 0.7, c: P.tramp.stripe }, tag));
+          }
         } else if (o.type === "spinner") {
           // 솟는 사탕 말뚝: 움직이는 몸통은 따로 그리고, 바닥에는 솟을 자리를 표시해 둔다
           slab("mark", o.s - 0.08, o.end + 0.08, x, W * 0.9 + 0.16, 0, MARK - 0.004, P.spinner.slot, tag);
@@ -431,7 +440,7 @@
       }
       // 레인을 가로질러 하나로 이어진 것은 윤곽선도 하나로 두른다(레인 사이의 틈은 먹색 금으로 보인다)
       if (o.type === "hurdle") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
-      if (o.type === "window") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); rim(o.s, o.end, 0, lanes * W, o.u0, o.u1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
+      if (o.type === "window") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); rim(o.s, o.end, 0, LANE_COUNT * W, o.u0, o.u1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
       if (o.type === "arch") rim(o.s, o.end, 0, LANE_COUNT * W, o.h0, o.h1, { o: o.id });
       if (o.type === "arch") {
         // 큰 캔디케인이 길 위로 머리를 내밀고 있다: 왼쪽 가장자리에 굵은 지팡이가 서서 위에서 꺾여 가로대(굵은 줄무늬 막대)가 되고,

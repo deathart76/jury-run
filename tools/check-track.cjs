@@ -201,6 +201,10 @@ for (let seed = first; seed < first + seeds; seed++) {
       if (!near(s0, o.s) || !near(s1, o.end)) { solidOk = false; solidDetail = o.type + " 앞뒤 길이 " + s0 + "~" + s1; }
       if (o.type === "tramp") {
         if (!near(y0, 0) || y1 > 0.2) { solidOk = false; solidDetail = "트램펄린 높이 " + y1; }
+        // R44 T4 P2: 밟는 자리 표식(셰브론 6줄)은 판 위(밟는 자리 안)에 있어야 한다. 판 앞 바닥에 두면 거기서 눌러 4/4 실패한다.
+        const chev = plan.parts.filter(p => p.o === o.id && p.lane === lane && p.g === "trim" && p.h <= 0.031 && p.w >= 0.6 && p.y > 0.10 && p.y < 0.23);   // R45 D4: 줄무늬는 돔 곡면 높이 + 0.012 m 에 놓인다(밑면 y 는 0.11~0.21 m 범위)
+        const before = plan.parts.filter(p => p.o === o.id && p.lane === lane && p.g === "mark" && p.w > 0.5 && p.l <= 0.21 && p.s < o.s);   // 예전 바닥 화살표 막대(길이 0.2m)
+        if (chev.length !== 6 || chev.some(p => { const th = Math.abs(p.ry || 0), half = (p.w / 2) * Math.abs(Math.sin(th)) + (p.l / 2) * Math.abs(Math.cos(th)); return p.s - half < o.s || p.s + half > o.end; }) || before.length) { solidOk = false; solidDetail = "푸딩 표식 " + chev.length + "줄 / 판 앞 바닥 표식 " + before.length; }
       } else {
         if (!near(y0, o.h0) || !near(y1, o.h1)) { solidOk = false; solidDetail = o.type + " 높이 " + y0 + "~" + y1; }
         // 층 사이에 빈틈이 없는지: 부피 합 = 테두리 상자 부피(같은 폭·길이의 층을 쌓거나 같은 높이의 줄무늬를 나란히 둔 경우)

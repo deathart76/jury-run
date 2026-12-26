@@ -93,11 +93,115 @@
     ]
   };
 
+  // ───────────────────────── 맵 초안 (12단계 준비, 2026-12-25) ─────────────────────────
+  // 아래 일곱은 초안이다. list 에 넣지 않았으므로 경기·검사·기본 경로는 이 맵들을 모른다.
+  // 견본 화면(dev/track.html?map=아이디)에서만 본다. 12단계에서 다듬어 list 로 옮긴다.
+  // 소품은 dash/props.js 에 있다(초안 동안 dash/track.js 를 건드리지 않으려고 따로 뒀다).
+  // 길 색은 모두 밝게 둔다(몸 색 2.2:1, 먹 4.5:1, 참가자 표식색 3:1 기준이 밝은 길을 전제로 한다). 밤 맵도 하늘만 어둡고 길은 달빛처럼 밝다.
+  const BODY = cloudLaunch.tone.body;
+  const tone = (ink, light, shade, warn, body) => ({ ink, light, shade, warn, body: Object.assign({}, BODY, body) });
+  const zone = (name, from, to, sky, road, curb, scenery) => ({ name, from, to, sky, road, curb, scenery });
+  const draft = (id, name, summary, fog, light, t, finish, zones) =>
+    ({ id, name, summary, draft: true, course: {}, lead: 10, tail: 36, fog, light, lane: { curbHeight: 0.28 }, tone: t, finish, zones });
+  // 공유구역 맵(계획서 2.4절 "폭이 있는 맵과 공유구역")의 겉모습 값. 규칙(좌우 이동·어깨싸움·공유 아이템)은 12단계에서 넣는다. 지금은 아무 코드도 읽지 않는다.
+  //   width  공유구역 한 줄의 폭(레인 폭에 대한 비율). 레인과 레인 사이에 이 폭의 띠가 하나씩 생기고, 맨 끝 두 레인도 띠 하나로 이웃한다(고리)
+  //   road   공유구역 바닥의 두 색(구역의 길 색과 구별되게, 같은 밝기대에서 색상만 옮긴다)
+  //   wrap   맨 끝 레인 바깥의 띠가 반대쪽 끝과 이어진다는 표시를 어떻게 그릴지("arrow": 바닥 화살표)
+  const shared = (map, road) => Object.assign(map, { shared: { width: 0.5, road, wrap: "arrow" } });
+  const both = (prefab, every, off, y) => (y ? { prefab, every, off, side: "both", y } : { prefab, every, off, side: "both" });
+
+  const drafts = Object.freeze([
+    // 여름 낮 → 노을. 모래 길, 파라솔, 수박, 등대
+    shared(draft("melon-beach", "수박 해변", "파라솔 모래밭에서 출발해 야자 그늘과 수박밭을 지나 노을 진 등대까지 달린다.",
+      { near: 36, far: 96 }, { sky: "#ffffff", ground: "#ffe9c4", sun: "#fff1d0" },
+      tone("#1f4f55", "#fffaf0", "#5f8f8c", "#e2504f", { green: "#2fa35c", blue: "#2f95d6" }),
+      { prefab: "lighthouse", behind: 16 },
+      [
+        zone("파라솔 모래밭", 0, 80, "#9fe6f7", ["#fffaf0", "#ffeed2"], "#ffd28a", [both("parasol", 10, [1.6, 6]), both("foam", 7, [0.2, 1.2]), both("cloud", 12, [12, 32], [4, 14])]),
+        zone("야자 그늘길", 80, 210, "#a9ecdf", ["#fffbe8", "#f3f3cf"], "#9fdcc0", [both("palm", 7, [1.6, 8]), both("foam", 8, [0.2, 1.2]), both("buoy", 17, [5, 14], [-1.2, -0.6])]),
+        zone("수박밭", 210, 340, "#c4f1c2", ["#fbfff0", "#e6f7d2"], "#8fd68f", [both("melon", 6, [1.5, 7]), both("palm", 16, [4, 10]), both("cloud", 20, [14, 34], [5, 15])]),
+        zone("방파제", 340, 425, "#ffdcb2", ["#fff7e6", "#ffe6c2"], "#f0b070", [both("buoy", 9, [1.4, 6], [-1.2, -0.6]), both("foam", 6, [0.2, 1.4]), both("parasol", 19, [3, 8])]),
+        zone("등대 앞", 425, 500, "#ffbfa6", ["#fffaf2", "#ffe0d2"], "#ff9a8a", [both("flag", 8, [1.2, 1.2]), both("melon", 11, [2.4, 6]), both("cloud", 18, [14, 34], [4, 16])])
+      ]), ["#e9fbff", "#d2f1f7"]),
+    // 겨울. 얼음빛 하늘, 전나무, 얼음 결정, 빙수 봉우리
+    draft("sherbet-peak", "빙수 봉우리", "눈 덮인 오두막 마을을 나와 민트 전나무 숲과 얼음 계곡을 지나 빙수 봉우리에 오른다.",
+      { near: 32, far: 88 }, { sky: "#ffffff", ground: "#dcefff", sun: "#f2f8ff" },
+      tone("#27356b", "#ffffff", "#7a86b8", "#e2504f", { blue: "#2f8fd4", purple: "#7d62d4" }),
+      { prefab: "sherbetPeak", behind: 18 },
+      [
+        zone("오두막 마을", 0, 80, "#d6efff", ["#ffffff", "#e9f3ff"], "#b9d9f5", [both("house", 12, [2.5, 6]), both("snowman", 9, [1.5, 4]), both("puff", 7, [0.2, 1.2])]),
+        zone("민트 전나무 숲", 80, 210, "#cdf3ea", ["#fbfffd", "#dff5ee"], "#9fe0cf", [both("fir", 5, [1.5, 9]), both("puff", 8, [0.2, 1.2]), both("cloud", 16, [12, 32], [2, 12])]),
+        zone("얼음 결정 계곡", 210, 340, "#d8e2ff", ["#f7f9ff", "#dfe6ff"], "#aab8f0", [both("iceCrystal", 6, [1.4, 5]), both("fir", 15, [4, 10]), both("cloud", 22, [16, 34], [6, 16])]),
+        zone("시럽 폭포", 340, 425, "#ffdff0", ["#fff8fc", "#ffe3f1"], "#ffb3d4", [both("iceCrystal", 11, [1.4, 4]), both("snowman", 14, [2, 6]), both("puff", 6, [0.2, 1.2])]),
+        zone("봉우리 아래", 425, 500, "#fff0cc", ["#ffffff", "#fff1d6"], "#ffd27a", [both("flag", 8, [1.2, 1.2]), both("fir", 9, [2.5, 8]), both("cloud", 18, [14, 34], [2, 16])])
+      ]),
+    // 들판. 당근밭, 해바라기, 풍차, 큰 당근
+    draft("carrot-farm", "당근 농장", "밭두렁 길에서 출발해 당근밭과 해바라기 언덕, 풍차 길을 지나 수확 축제장으로 들어간다.",
+      { near: 36, far: 96 }, { sky: "#ffffff", ground: "#e9f3c9", sun: "#fff3cf" },
+      tone("#4a3a17", "#fffbe9", "#8f7f55", "#e2504f", { orange: "#e8681f", green: "#3a9f4c", yellow: "#c48a12" }),
+      { prefab: "giantCarrot", behind: 14 },
+      [
+        zone("밭두렁 길", 0, 80, "#c9ecff", ["#fffdf2", "#f2f5d6"], "#c9dc8f", [both("hayBale", 9, [1.5, 6]), both("carrotTop", 5, [1.3, 4]), both("cloud", 12, [12, 32], [5, 15])]),
+        zone("당근밭", 80, 210, "#d4f2c9", ["#fdfff0", "#e9f6cf"], "#a9d67a", [both("carrotTop", 3.5, [1.3, 9]), both("hayBale", 18, [3, 9]), both("cloud", 18, [14, 34], [6, 16])]),
+        zone("해바라기 언덕", 210, 340, "#ffeeb8", ["#fffbe6", "#fff0bf"], "#f2c84a", [both("sunflower", 4.5, [1.4, 8]), both("cloud", 20, [14, 34], [6, 16]), both("carrotTop", 12, [2, 6])]),
+        zone("풍차 길", 340, 425, "#ffdcc0", ["#fff8ee", "#ffe7cf"], "#f0b488", [both("windmill", 17, [3.5, 9]), both("hayBale", 10, [1.5, 5]), both("sunflower", 12, [2, 6])]),
+        zone("수확 축제장", 425, 500, "#ffcfb0", ["#fffaf0", "#ffe2c8"], "#ff9f6a", [both("flag", 8, [1.2, 1.2]), both("stand", 17, [3.2, 4.5]), both("cloud", 18, [14, 34], [4, 16])])
+      ]),
+    // 밀림. 젤리 버섯, 큰 잎, 덩굴 기둥, 젤리 신전
+    draft("jelly-jungle", "젤리 정글", "덩굴 입구로 들어가 젤리 버섯 숲과 큰 잎 늪을 건너 젤리 신전에 닿는다.",
+      { near: 30, far: 84 }, { sky: "#f4fff4", ground: "#c9f0c0", sun: "#fff7d6" },
+      tone("#1d4a38", "#fbfff2", "#5f9078", "#e2504f", { green: "#2f9f63", pink: "#ee4f86", purple: "#8b5fd6" }),
+      { prefab: "jellyTemple", behind: 16 },
+      [
+        zone("덩굴 입구", 0, 80, "#c8f3d6", ["#fbfff4", "#e4f7dc"], "#8fd9a6", [both("vine", 8, [1.5, 6]), both("bigLeaf", 6, [1.3, 4]), both("puff", 8, [0.2, 1.2])]),
+        zone("젤리 버섯 숲", 80, 210, "#bff0e6", ["#f8fffb", "#dcf5ee"], "#7fd6c4", [both("jellyShroom", 5, [1.5, 8]), both("vine", 14, [3, 9]), both("bigLeaf", 10, [1.3, 4])]),
+        zone("큰 잎 늪", 210, 340, "#d6f2b8", ["#fcfff0", "#eaf6cc"], "#a6d66a", [both("bigLeaf", 4, [1.3, 7]), both("jellyShroom", 13, [2, 7]), both("cloud", 24, [16, 34], [8, 16])]),
+        zone("폭포 다리", 340, 425, "#c2e9ff", ["#f6fcff", "#dcf0ff"], "#8ec9f0", [both("vine", 7, [1.4, 4]), both("puff", 6, [0.2, 1.4]), both("jellyShroom", 15, [3, 8])]),
+        zone("신전 앞뜰", 425, 500, "#ffd9ec", ["#fffafd", "#ffe2f0"], "#ff9fc8", [both("flag", 8, [1.2, 1.2]), both("jellyShroom", 9, [2, 6]), both("vine", 13, [3, 7])])
+      ]),
+    // 우주. 어두운 하늘, 별사탕, 고리 행성, 은하 문
+    draft("starcandy-galaxy", "별사탕 은하", "정거장을 떠나 별사탕 밭과 고리 행성 사이를 지나 은하 문으로 뛰어든다.",
+      { near: 38, far: 98 }, { sky: "#e6e4ff", ground: "#c4b6f2", sun: "#fff6e0" },
+      tone("#2a1f5c", "#fffdf4", "#6f64a8", "#e2504f", { purple: "#8a5fd8", blue: "#3590d8", yellow: "#c5861c" }),
+      { prefab: "galaxyGate", behind: 18 },
+      [
+        zone("정거장", 0, 80, "#3b3a7a", ["#f7f5ff", "#e2ddff"], "#b6a6f2", [both("satellite", 13, [3, 9], [1, 7]), both("pylon", 14, [1.3, 1.3]), both("starCandy", 5, [6, 30], [-4, 16])]),
+        zone("별사탕 밭", 80, 210, "#33316e", ["#fbfaff", "#e6e1ff"], "#c8b8ff", [both("starCandy", 3, [1.6, 28], [-5, 16]), both("planet", 30, [14, 30], [4, 16]), both("satellite", 26, [5, 12], [2, 8])]),
+        zone("고리 행성", 210, 340, "#2c2a66", ["#f8f6ff", "#ddd8ff"], "#a99cf0", [both("planet", 14, [8, 28], [-2, 16]), both("starCandy", 6, [4, 30], [-5, 16]), both("comet", 24, [10, 28], [6, 16])]),
+        zone("유성 길", 340, 425, "#3a2a6a", ["#fbf7ff", "#ebdcff"], "#c9a6f2", [both("comet", 9, [5, 26], [0, 16]), both("starCandy", 5, [3, 30], [-5, 16]), both("pylon", 14, [1.3, 1.3])]),
+        zone("은하 문 앞", 425, 500, "#4a2f72", ["#fffaff", "#f3dcf7"], "#ef9fd8", [both("flag", 8, [1.2, 1.2]), both("starCandy", 4, [3, 30], [-4, 16]), both("planet", 26, [14, 30], [6, 16])])
+      ]),
+    // 화산. 마시멜로, 쿠키 바위, 초콜릿 첨탑, 시럽이 흐르는 분화구
+    draft("choco-volcano", "초콜릿 화산", "마시멜로 마을에서 쿠키 벼랑과 시럽 강을 지나 연기 나는 분화구 아래까지 달린다.",
+      { near: 30, far: 86 }, { sky: "#fff6ea", ground: "#f0c9a6", sun: "#ffe9c9" },
+      tone("#4f2416", "#fff6e6", "#9a6a55", "#e2504f", { red: "#df4a43", orange: "#e5661f", yellow: "#c2831c" }),
+      { prefab: "volcano", behind: 22 },
+      [
+        zone("마시멜로 마을", 0, 80, "#ffe8cc", ["#fffaf2", "#ffecd6"], "#f2c79a", [both("marshmallow", 6, [1.5, 6]), both("house", 14, [3, 7]), both("puff", 8, [0.2, 1.2])]),
+        zone("쿠키 벼랑", 80, 210, "#ffd9b6", ["#fff8ec", "#ffe6c8"], "#dba35a", [both("cookieRock", 6, [1.4, 6]), both("waferCliff", 13, [2.5, 4.5]), both("marshmallow", 12, [1.5, 5])]),
+        zone("시럽 강", 210, 340, "#f9c2a8", ["#fff7ef", "#ffe0d0"], "#f08f7a", [both("chocoSpire", 7, [1.5, 7]), both("cookieRock", 11, [1.5, 6]), both("cloud", 24, [16, 34], [8, 16])]),
+        zone("연기 고개", 340, 425, "#e3a9a4", ["#fff6f2", "#f9dcd6"], "#d97f7a", [both("chocoSpire", 5, [1.4, 6]), both("cloud", 9, [8, 30], [5, 16]), both("marshmallow", 13, [1.5, 5])]),
+        zone("분화구 아래", 425, 500, "#d58f98", ["#fff7f4", "#fbd9d6"], "#e0606a", [both("flag", 8, [1.2, 1.2]), both("cookieRock", 9, [2, 6]), both("cloud", 14, [10, 32], [6, 16])])
+      ]),
+    // 밤. 등불 골목, 포장마차, 탑, 달토끼의 보름달
+    shared(draft("moon-market", "달빛 야시장", "등불 골목과 포장마차 거리를 지나 연등 다리를 건너 보름달 무대에 오른다.",
+      { near: 34, far: 92 }, { sky: "#e9ecff", ground: "#c9bfe8", sun: "#fff0c2" },
+      tone("#2b2a63", "#fff8e6", "#7470a6", "#e2504f", { yellow: "#c98a14", red: "#e04b4f", blue: "#3a92d6" }),
+      { prefab: "fullMoon", behind: 20 },
+      [
+        zone("등불 골목", 0, 80, "#3d4686", ["#fbfaff", "#e6e6fb"], "#f2c66a", [both("lantern", 6, [1.3, 1.6]), both("stall", 11, [2.6, 5]), both("cloud", 16, [14, 32], [8, 16])]),
+        zone("포장마차 거리", 80, 210, "#38407c", ["#fffaf4", "#ece6f6"], "#f0a888", [both("stall", 7, [2.4, 6]), both("lantern", 9, [1.3, 1.6]), both("starCandy", 9, [10, 32], [8, 16])]),
+        zone("연등 다리", 210, 340, "#323a74", ["#f9f8ff", "#e0e2fb"], "#e99a9a", [both("lantern", 4, [1.3, 2.2]), both("puff", 7, [0.2, 1.2]), both("starCandy", 7, [8, 32], [6, 16])]),
+        zone("탑 길", 340, 425, "#3a3878", ["#fbf8ff", "#e6defa"], "#b9a6f2", [both("pagoda", 14, [3, 8]), both("lantern", 8, [1.3, 1.6]), both("starCandy", 8, [8, 32], [6, 16])]),
+        zone("보름달 무대", 425, 500, "#473c80", ["#fffaf6", "#f6e2ee"], "#ffb37a", [both("flag", 8, [1.2, 1.2]), both("stand", 17, [3.2, 4.5]), both("lantern", 9, [1.3, 1.6])])
+      ]), ["#fff3d6", "#ffe6b0"])
+  ]);
+
   const list = Object.freeze([cloudLaunch]);
 
   function get(id) {
-    return list.find(m => m.id === id) || null;
+    return list.find(m => m.id === id) || drafts.find(m => m.id === id) || null;
   }
 
-  return { list, get, DEFAULT: cloudLaunch.id };
+  return { list, drafts, get, DEFAULT: cloudLaunch.id };
 });

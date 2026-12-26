@@ -86,6 +86,7 @@
     flossFlow: 2,
     flossStagger: ticks(0.25),
     flossImmune: ticks(3),
+    padGuard: ticks(1),   // 푸딩을 밟고 뛴 뒤 착지하면 1초 동안 고정 장애물에 걸리지 않는다(사용자 확정 2026-12-25)
     balloonTicks: ticks(3),
     balloonGravity: 8,
     // 2026-12-15: 1.5초·15m/s 로 줄였다가 2.5초·13m/s 로 되돌렸다(라운드 4). 줄였을 때 최하위 승률이 8.0 → 6.9%로 내려가고 판이 짧아져 50~60초 기준이 깨졌다.
@@ -593,7 +594,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, staggerUntil: 0,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -1120,17 +1121,17 @@
           r.airV = Math.max(r.v, RULES.minAirSpeed);
           const pad = obstacles[r.oi] && obstacles[r.oi].type === "tramp" && r.s >= obstacles[r.oi].s && r.s <= obstacles[r.oi].end;
           if (pad) {
-            r.tramp = true; r.cut = true; Phys.launch(r, RULES.trampSpeed);
+            r.tramp = true; r.padJump = true; r.cut = true; Phys.launch(r, RULES.trampSpeed);
             r.padId = obstacles[r.oi].id;
             r.flow = Math.min(RULES.flowMax, r.flow + 2);
             this.emit(ev, "trampoline", r, t, { ref: "o" + obstacles[r.oi].id });
           } else if (t < r.bigJumpUntil) {
             // 주사위 3: 다음 점프 한 번이 트램펄린과 같은 세기로 나간다(높이를 깎지 못한다). 흐름은 주지 않는다.
             r.bigJumpUntil = 0;
-            r.tramp = true; r.cut = true; Phys.launch(r, RULES.trampSpeed);
+            r.tramp = true; r.padJump = false; r.cut = true; Phys.launch(r, RULES.trampSpeed);
             this.emit(ev, "jump", r, t, { big: true });
           } else {
-            r.tramp = false; r.cut = false; Phys.launch(r, RULES.jumpSpeed);
+            r.tramp = false; r.padJump = false; r.cut = false; Phys.launch(r, RULES.jumpSpeed);
             this.emit(ev, "jump", r, t);
           }
         }
@@ -1153,6 +1154,9 @@
         }
         // 풍선 다발은 내려올 때만 중력을 줄인다(뜨는 높이는 그대로, 더 멀리 간다).
         if (Phys.fall(r, t < r.balloonUntil && r.vy <= 0 ? RULES.balloonGravity : RULES.gravity, DT)) {
+          // 보호는 푸딩을 실제로 밟고 뛴 점프에만 준다(주사위 3 큰 점프는 같은 세기지만 푸딩이 아니다 — R43 P8-1).
+          if (r.tramp && r.padJump) r.padGuardUntil = t + RULES.padGuard;
+          r.padJump = false;
           r.tramp = false; r.tumble = false; r.ghost = false;
           landed = true;
           if (r.haltPending) { r.stunUntil = t + r.haltPending; r.haltUntil = r.stunUntil; r.haltPending = 0; }
@@ -1181,7 +1185,7 @@
       }
 
       // 코스에 고정된 장애물.
-      const immune = stumbling || stunned || r.ghost;
+      const immune = stumbling || stunned || r.ghost || t < r.padGuardUntil;
       while (r.oi < obstacles.length) {
         const o = obstacles[r.oi];
         if (o.type === "pit") {
@@ -1550,7 +1554,7 @@
           item: r.item,
           shield: this.shielded(r, t) ? r.shield : 0,
           shieldUntil: sec(r.shieldUntil), candyUntil: sec(r.candyUntil), balloonUntil: sec(r.balloonUntil),
-          rocketUntil: sec(r.rocketUntil), immuneUntil: sec(r.immuneUntil), staggerUntil: sec(r.staggerUntil),
+          rocketUntil: sec(r.rocketUntil), immuneUntil: sec(r.immuneUntil), padGuardUntil: sec(r.padGuardUntil), staggerUntil: sec(r.staggerUntil),
           stumbleUntil: sec(r.stumbleUntil),
           rageUntil: sec(r.rageUntil),
           slipUntil: sec(r.slipUntil), stunUntil: sec(r.stunUntil), confuseUntil: sec(r.confuseUntil),

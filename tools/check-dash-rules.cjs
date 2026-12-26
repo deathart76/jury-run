@@ -125,6 +125,35 @@ const TAP = 2, FULL = RULES.tapMaxTicks + 2;
   ev = drive(race, 300, pressAt(30.3, TAP), x => { top = Math.max(top, x.runners[0].y); });
   check("트램펄린: 위에서 뛰면 크게 뜬다", has(ev, "trampoline") && top > 3, top);
   check("트램펄린: 흐름이 2 오른다", race.runners[0].flow === 2, race.runners[0].flow);
+  {
+    // 푸딩 착지 뒤 1초 동안은 고정 장애물에 걸리지 않는다(사용자 확정). 착지 틱에 정확히 1초(60틱) 보호가 잡히고, 안 밟은 토끼에게는 없다.
+    const padRace = raceOf([["tramp", 30]]);
+    const padEv = drive(padRace, 700, pressAt(30.3, TAP));
+    const landTick = padEv.find(e => e.type === "land");
+    check("푸딩: 밟고 내려오면 착지 뒤 1초 보호가 생긴다", !!landTick && padRace.runners[0].padGuardUntil === landTick.tick + 60, padRace.runners[0].padGuardUntil);
+    const plain = raceOf([["pit", 30]]);
+    drive(plain, 300, pressAt(30.3, TAP));
+    // 보호가 실제로 장애물을 막는지(필드만 보지 않는다 — R43 P8 ④: 면역 항을 지운 사본도 통과했다).
+    // 같은 푸딩 코스에서 벽을 착지 직후(보호 안)와 1초가 지난 자리(보호 밖)에 둔다. 안은 걸리지 않고 밖은 걸려야 한다.
+    let landS = null, wasAir = false;
+    const probe = raceOf([["tramp", 30]]);
+    drive(probe, 700, pressAt(30.3, TAP), x => { const r = x.runners[0]; if (!r.grounded) wasAir = true; else if (wasAir && landS === null) landS = r.s; });
+    check("푸딩: 착지 자리를 얻었다", landS !== null && landS > 33, landS);
+    if (landS !== null) {
+      const inside = raceOf([["tramp", 30], ["wall", landS + 2]]);
+      const evIn = drive(inside, 900, pressAt(30.3, TAP));
+      check("푸딩: 착지 직후 1초 안의 벽에는 걸리지 않는다", !has(evIn, "stumble") && has(evIn, "land"), count(evIn, "stumble"));
+      const outside = raceOf([["tramp", 30], ["wall", landS + 18]]);
+      const evOut = drive(outside, 900, pressAt(30.3, TAP));
+      check("푸딩: 1초가 지난 뒤의 벽에는 걸린다", has(evOut, "stumble"), count(evOut, "stumble"));
+    }
+    // 주사위 3(큰 점프)은 푸딩과 같은 세기로 뜨지만 푸딩이 아니므로 보호가 없다(R43 P8-1).
+    const big = raceOf([["pit", 30]]);
+    big.runners[0].bigJumpUntil = 100000;
+    const bigEv = drive(big, 700, pressAt(30.3, TAP));
+    check("푸딩: 주사위 3 큰 점프는 보호를 주지 않는다", has(bigEv, "land") && big.runners[0].padGuardUntil === 0, big.runners[0].padGuardUntil);
+    check("푸딩: 그냥 뛴 토끼에게는 보호가 없다", plain.runners[0].padGuardUntil === 0, plain.runners[0].padGuardUntil);
+  }
 
   // 회전 막대: 막고 있을 때만 걸린다.
   const spin = courseOf([["spinner", 30]]);

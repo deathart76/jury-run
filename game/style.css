@@ -2363,7 +2363,8 @@ html {
    - 262px = 위쪽 머리(약 180~220px) + 바(약 46~52px). 머리 높이는 폭에 따라 달라 가장 큰 쪽에 맞춘다. */
 @media (max-height: 460px) {
   html {
-    scroll-padding-bottom: 80px;
+    /* 좁은 화면에서는 바가 두 줄(약 114px)로 접힌다. 초점이 옮겨 갈 때 그 높이만큼 비켜야 이름표·단추가 바 뒤에 숨지 않는다(R42 T4·P6). */
+    scroll-padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
   }
   .lobby-stage {
     aspect-ratio: auto;
@@ -2376,7 +2377,7 @@ html {
     z-index: 5;
     gap: 8px;
     margin-top: 4px;
-    padding: 4px 0;
+    padding: 4px 0 calc(4px + env(safe-area-inset-bottom, 0px));   /* 홈 표시줄이 있는 폰에서 바 단추가 가려지지 않게 */
     background: linear-gradient(180deg, #ffffff00, #ffffff 35%);
   }
   .lobby-panel .room-actions button {
@@ -2516,9 +2517,9 @@ h2[tabindex="-1"]:focus {
 }
 .run-top {
   position: absolute;
-  left: 12px;
-  right: 60px;
-  top: 10px;
+  left: max(12px, env(safe-area-inset-left));
+  right: calc(60px + env(safe-area-inset-right, 0px));
+  top: max(10px, env(safe-area-inset-top));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2574,8 +2575,8 @@ h2[tabindex="-1"]:focus {
 }
 .run-status {
   position: absolute;
-  left: 16px;
-  top: 58px;
+  left: max(16px, env(safe-area-inset-left));
+  top: calc(58px + env(safe-area-inset-top, 0px));
   margin: 0;
   padding: 0 4px;
   color: #b3202c;
@@ -2605,7 +2606,7 @@ h2[tabindex="-1"]:focus {
 .run-toast {
   position: absolute;
   left: 50%;
-  top: 92px;
+  top: calc(92px + env(safe-area-inset-top, 0px));
   transform: translateX(-50%);
   /* left 50% 로 놓은 상자는 줄 수 있는 폭이 컨테이너의 절반뿐이라 좁은 화면에서 불필요하게 꺾인다. 내용 폭으로 두고 최대 폭만 제한한다. */
   width: max-content;
@@ -2623,7 +2624,7 @@ h2[tabindex="-1"]:focus {
 }
 .run-item {
   position: absolute;
-  right: 16px;
+  right: max(16px, env(safe-area-inset-right));
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   flex-direction: column;
   gap: 0;
@@ -2652,8 +2653,8 @@ h2[tabindex="-1"]:focus {
 }
 .run-exit {
   position: absolute;
-  right: 10px;
-  top: 10px;
+  right: max(10px, env(safe-area-inset-right));
+  top: max(10px, env(safe-area-inset-top));
   width: 44px;
   height: 44px;
   border-radius: 50%;
@@ -2732,7 +2733,7 @@ h2[tabindex="-1"]:focus {
 }
 .run-tune {
   position: absolute;
-  left: 10px;
+  left: max(10px, env(safe-area-inset-left));
   bottom: 10px;
   display: grid;
   gap: 2px;
@@ -2759,7 +2760,7 @@ h2[tabindex="-1"]:focus {
   }
   .run-toast {
     font-size: 14px;
-    top: 84px;
+    top: calc(84px + env(safe-area-inset-top, 0px));
   }
   .run-item {
     width: 84px;
@@ -2770,8 +2771,14 @@ h2[tabindex="-1"]:focus {
    장애물이 처음 보이는 길 위쪽 절반을 덮으면 점프 판단에 쓸 줄이 사라지므로(R41 P2-D: 320×211 에서 불투명 두 줄 말풍선이 내 레인 앞 장애물 줄을 가렸다),
    한 줄에 가깝게 얇게 하고 뒤가 비치게 반투명으로 한다. 기본 규칙보다 뒤에 있어야 덮어쓴다. */
 @media (max-height: 460px) {
+  /* R44 P5: 위쪽으로 붙은 안내 말풍선(top 46)이 상태줄('푸딩 보호 …', top 58)을 가렸다. 상태줄을 말풍선 아래로 내리고 글자를 줄인다. */
+  .run-status {
+    top: calc(74px + env(safe-area-inset-top, 0px));
+    font-size: 12px;
+    max-width: 64%;   /* R45 T2: 38% 는 320폭에서 3줄로 쪼개 '초'가 홀로 남았다 */
+  }
   .run-toast {
-    top: 46px;
+    top: calc(46px + env(safe-area-inset-top, 0px));
     padding: 1px 8px;
     font-size: 12px;
     line-height: 1.25;

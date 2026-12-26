@@ -23,7 +23,7 @@
   const cam = { back: 5.0, up: 2.7, ahead: 9, lookUp: 1.2, fov: 62, side: 1, speedFov: 1.4 };
 
   const ITEMS = { shield: '방울', candy: '사탕', floss: '솜사탕', balloon: '풍선', rocket: '로켓', banana: '바나나', coconut: '코코넛', top: '팽이', battery: '건전지', bomb: '폭탄', dice: '주사위' };
-  const FIX = { hurdle: '울타리는 꾹 눌러 높게', pit: '구덩이는 꾹 눌러 건너기', wall: '벽은 꾹 눌러 높게', window: '도너츠는 구멍으로 톡 짧게', ring: '고리는 톡 짧게', arch: '캔디케인 막대는 뛰지 않기', spinner: '회전 막대는 박자를 보고', tramp: '푸딩은 밟고 뛰기', meteor: '유성 구덩이는 꾹 눌러 건너기', ram: '돌진하는 불량 토끼는 뛰어넘기' };
+  const FIX = { hurdle: '울타리는 꾹 눌러 높게', pit: '구덩이는 꾹 눌러 건너기', wall: '벽은 꾹 눌러 높게', window: '도너츠는 구멍으로 톡 짧게', ring: '고리는 톡 짧게', arch: '캔디케인 막대는 뛰지 않기', spinner: '솟는 사탕 말뚝은 박자를 보고', tramp: '푸딩은 밟고 뛰기', meteor: '유성 구덩이는 꾹 눌러 건너기', ram: '돌진하는 불량 토끼는 뛰어넘기' };
   const WARN = { gust: '돌풍 — 지나는 동안 느려져요', mist: '안개 — 점프가 조금 늦게 나가요', sun: '땡볕 — 속도가 잘 안 붙어요', meteor: '유성! 꾹 눌러 건너세요', hurdle: '울타리가 떨어져요 — 꾹 눌러 넘기', arch: '막대가 떨어져요 — 뛰지 마세요', ram: '불량 토끼 돌진 — 뛰어넘으세요',
     banana: '바나나 껍질 — 뛰어넘으세요', coconut: '코코넛이 날아와요', top: '팽이가 굴러와요', battery: '건전지 번개가 와요', floss: '솜사탕이 날아와요', bomb: '머리에 폭탄! 곧 터져요' };
   const BANDS = new Set(['gust', 'mist', 'sun']);
@@ -68,9 +68,10 @@
 
   // 다음 판 미리 만들기(R41 P2-A). 코스 생성·레이아웃·트랙 빌드는 화면 없이 도는 순수 계산이라, 대기실에 있는 동안 쉬는 틈에 조금씩 해 둔다.
   // 시작을 누르면 만들어 둔 것을 가져다 쓰고 못 만든 부분만 그때 만든다. 경기 중에는 프레임이 끊기므로 하지 않는다.
-  // GL 을 부르는 일(셰이더 컴파일·첫 그리기)은 미리 하지 않는다. GL 이 느린 기기에서는 호출 하나가 메인 스레드를 몇 초씩 막아 홈·대기실이 얼어붙는다(2026-12-24 실측: 홈에서 미리 컴파일했더니 첫 클릭이 30초 넘게 먹히지 않았다).
+  // GL 을 부르는 일(셰이더 컴파일·첫 그리기)도 미리 한다. 다만 한 번에 프로그램 하나씩 끊어서 한다(warmPlan·warmStep·warmEnd).
+  //   한꺼번에 컴파일하면 GL 이 느린 기기에서 호출 하나가 메인 스레드를 몇 초씩 막아 홈·대기실이 얼어붙는다(2026-12-24 실측: 한 번에 미리 컴파일했더니 첫 클릭이 30초 넘게 먹히지 않았다).
   //   시드와 달리는 수(레인 수)가 같아야 쓴다. 코스는 시드만 같으면 레인 수가 달라도 쓴다(레이아웃·트랙만 다시).
-  let prep = null, starting = 0, startToken = 0;
+  let prep = null, starting = 0, startToken = 0, prepFails = 0;
   function dropPrep() {
     if (!prep) return;
     prep.dead = true;
@@ -87,6 +88,7 @@
       if (prep.warm) warmEnd(prep.warm);
       if (prep.track) prep.track.dispose();
       prep.track = null; prep.plan = null; prep.warm = null; prep.count = count; prep.lanes = lanesFor(count);
+      prep.yields = 0; prep.yieldTotal = 0;   // R45 P3: 양보 예산을 되돌린다(안 하면 재예열이 한 번도 양보하지 않는다)
       clearTimeout(prep.timer);
     } else {
       dropPrep();
@@ -98,6 +100,13 @@
     p.timer = setTimeout(() => {
       p.timer = 0;
       if (p.dead || game || starting) return;
+      // 홈을 쓰는 사람이 먼저다(R42 T5): 탭이 가려져 있으면 쉬고, 눌림·입력이 처리를 기다리고 있으면 이번 단계를 잠깐 미룬다(최대 20번, 그 뒤에는 진행).
+      if (document.hidden) { pump(p, 1000); return; }
+      const sched = navigator.scheduling;
+      // R44 T7: 양보 상한이 단계마다 20번(최대 1초)이라 입력이 계속 있으면 예열이 4배 늦어졌다. 단계당 6번(0.3초), 예열 전체로 40번(2초)까지만 양보한다.
+      if (sched && sched.isInputPending && (p.yields || 0) < 6 && (p.yieldTotal || 0) < 40 && sched.isInputPending()) { p.yields = (p.yields || 0) + 1; p.yieldTotal = (p.yieldTotal || 0) + 1; pump(p, 50); return; }
+      p.yields = 0;
+      const t0 = performance.now();
       const map = window.DashMaps.get(window.DashMaps.DEFAULT);
       try {
         if (!p.course) { p.course = window.DashCore.generateCourse(p.seed, map.course); mark('prep:course'); }
@@ -106,10 +115,18 @@
         else if (!p.warm) { p.warm = warmPlan(p); }
         else if (!p.warm.done) { warmStep(p.warm); }
       } catch (error) {
-        dropPrep();   // 미리 만들기가 실패해도 경기는 시작할 때 처음부터 만든다
+        // 미리 만들기가 실패해도 경기는 시작할 때 처음부터 만든다. 다만 조용히 넘기면 "진입이 느린 이유"를 알 수 없으므로 표시를 남긴다(마크 + 한 번만 경고).
+        prepFails++;
+        mark('prep:fail');
+        if (prepFails === 1) console.warn('[경기 미리 만들기] 실패해서 시작할 때 처음부터 만듭니다:', error && error.message ? error.message : error);
+        dropPrep();
         return;
       }
-      if (!p.track || !p.warm || !p.warm.done) pump(p, 80);   // 단계 사이에 화면을 그릴 틈
+      // 단계 사이는 80ms 만 쉰다. 쉬는 시간을 걸린 시간에 비례해 늘렸더니(3배, 최대 1.5초) 느린 기기에서 예열이 늦게 끝나
+      // 시작을 누르면 동기 build 로 떨어지는 판이 늘었다(R43 P3: 예열 완료 12회 중 5회 vs 수정 전 12회, 클릭 뒤 긴 작업 중앙 7.8초 vs 2.3초).
+      // 홈 조작은 위의 isInputPending(입력이 있으면 50ms 뒤로 미룬다)과 document.hidden 이 지킨다.
+      // R44 T7: 고정 80ms 가 단계 수만큼 쌓여 대기실 3초 창의 24%를 차지했다. 가벼운 단계(8ms 미만: 코스·배치)는 20ms 만 쉰다. 무거운 단계 뒤는 그대로 80ms.
+      if (!p.track || !p.warm || !p.warm.done) pump(p, performance.now() - t0 < 8 ? 20 : 80);
     }, wait);
   }
   // 셰이더 미리 컴파일(R41 P2-A) — 한 번에 프로그램 하나씩.
@@ -160,12 +177,17 @@
       plan.probe.add(probe);
       renderer.render(plan.probe, camera);
     } catch (error) {
+      // R44 T7: 예열이 중간에 끊기면 남은 셰이더는 시작할 때 만들어진다. 조용히 '끝남'으로 넘기지 말고 표시를 남긴다(마크 + 한 번만 경고).
       plan.i = plan.items.length;
+      plan.failed = true;
+      prepFails++;
+      mark('prep:warm:fail');
+      if (prepFails === 1) console.warn('[경기 미리 만들기] 셰이더 예열이 중간에 멈췄습니다:', error && error.message ? error.message : error);
     } finally {
       plan.probe.remove(probe);
       if (probe.isInstancedMesh) probe.dispose();
     }
-    if (plan.i >= plan.items.length) { warmEnd(plan); mark('prep:warm'); }
+    if (plan.i >= plan.items.length) { warmEnd(plan); if (!plan.failed) mark('prep:warm'); }
   }
   function warmEnd(plan) {
     plan.done = true;
@@ -179,8 +201,8 @@
     p.dead = true;
     clearTimeout(p.timer);
     if (p.warm) warmEnd(p.warm);
-    if (p.seed !== seed) { if (p.track) p.track.dispose(); return {}; }
-    if (p.count !== count) { if (p.track) p.track.dispose(); return { course: p.course }; }
+    if (p.seed !== seed) { mark('prep:drop:seed'); if (p.track) p.track.dispose(); return {}; }
+    if (p.count !== count) { mark('prep:drop:count'); if (p.track) p.track.dispose(); return { course: p.course }; }
     return { course: p.course, plan: p.plan, track: p.track, lanes: p.lanes };
   }
 
@@ -337,6 +359,7 @@
       return '걸려 넘어졌어요' + (fix ? ' — ' + fix : '');
     }
     if (o && o.type === 'tramp') return '푸딩을 밟지 않았어요 — 푸딩 위에서 눌러요';
+    if (o && o.type === 'spinner') return '사탕 말뚝에 걸렸어요 — ' + FIX.spinner;
     if (e.how === 'bonk') return o && o.type === 'arch' ? '머리를 찧었어요 — ' + FIX.arch : CAUSE.high;
     if (e.how === 'bounce') return CAUSE.bounce;
     if (e.how === 'break') return CAUSE.ring;
@@ -372,9 +395,17 @@
       }
       if (e.id !== mineId) continue;
       if (e.type === 'pickup') say((ITEMS[e.item] || e.item) + ' 획득', e.tick, 2, 1);
-      else if (e.type === 'stumble' || e.type === 'pitFall') say(failText(e), e.tick, 2.4, 2);
+      else if (e.type === 'stumble' || e.type === 'pitFall') {
+        // R44 T4 P2: 푸딩을 못 밟은 뒤 1~2m 앞 구덩이가 100% 따라붙어, 원인 문장이 18프레임(1.2m)만 보이고 구덩이 문장에 덮였다.
+        // 푸딩 걸림 직후 1.5초 안의 구덩이 추락은 그 결과이므로 새 문장으로 덮지 않고 원인 문장을 남긴다.
+        const tramp = e.type === 'stumble' && String(e.ref)[0] === 'o' && (g.course.obstacles.find((x) => 'o' + x.id === String(e.ref)) || {}).type === 'tramp';
+        if (e.type === 'pitFall' && g.trampFailTick != null && e.tick - g.trampFailTick < 1.5 * HZ) continue;
+        if (tramp) g.trampFailTick = e.tick;
+        say(failText(e), e.tick, tramp ? 3.2 : 2.4, 2);
+      }
       else if (e.type === 'status' && HIT[e.status] && String(e.ref)[0] !== 'd') say(HIT[e.status], e.tick, 3, 2);
       else if (e.type === 'block') say('방울이 막았어요', e.tick, 2, 2);
+      else if (e.type === 'trampoline') say('푸딩 점프! 내려온 뒤 1초는 걸리지 않아요', e.tick, 2.4, 1, '푸딩 점프! 착지 뒤 1초 안전');
       else if (e.type === 'rage') say('분노! 4초 동안 더 빨라져요', e.tick, 2.5, 3, '분노! 4초 빨라져요');
     }
   }
@@ -526,6 +557,8 @@
     // 상태이상
     const ill = [['stun', '멈칫'], ['slip', '미끄러짐'], ['confuse', '혼란'], ['drunk', '안개'], ['tired', '땡볕'], ['slow', '느려짐']].filter(([n]) => me.p[n + 'Until'] > at).map(([n, word]) => word + ' ' + (me.p[n + 'Until'] - at).toFixed(1) + '초');
     for (const bomb of b.bombs) if (!bomb.boomed && bomb.target === me.p.id) ill.push('폭탄 ' + Math.max(0, bomb.boomAt - at).toFixed(1) + '초');
+    // 푸딩을 밟고 내려온 뒤 1초 보호는 좋은 상태라 나쁜 상태 뒤에 붙여 남은 시간을 보여 준다(R43 P1·P8: 면역이 화면에 안 보인다).
+    if (me.p.padGuardUntil > at) ill.push('푸딩 보호 ' + (me.p.padGuardUntil - at).toFixed(1) + '초');
     el('runStatus').textContent = ill.join(' · ');
     // 안내
     const shown = currentToast(g, b.tick), toast = shown ? shown.text : '';
@@ -581,6 +614,10 @@
 
   function showResult(g, b) {
     g.shown = true;
+    // 판이 끝나면 tick 이 멈춰 안내가 만료되지 않는다. 끝나기 2.5초 안에 뜬 안내('곧 터져요' 등)가 결과 카드 위에 남았다(R43 P7, 8판 중 7판).
+    g.toasts = [];
+    el('runToast').textContent = '';
+    el('runToast').classList.add('hidden');
     const name = (id) => g.actors.find((x) => x.p.id === id).p.name;
     const mineId = g.mine >= 0 ? g.actors[g.mine].p.id : null;
     el('runResultTitle').textContent = b.winner === mineId ? '우승!' : name(b.winner) + ' 우승';
@@ -678,7 +715,7 @@
     el('runView').append(box);
   }
 
-  window.JuryRunRace = { cam, start, stop, prepare, get game() { return game; }, get programs() { return renderer ? renderer.info.programs.length : 0; }, get prepared() { return prep ? { seed: prep.seed, count: prep.count, course: !!prep.course, plan: !!prep.plan, track: !!prep.track } : null; } };
+  window.JuryRunRace = { cam, start, stop, prepare, get game() { return game; }, get programs() { return renderer ? renderer.info.programs.length : 0; }, get prepFails() { return prepFails; }, get prepared() { return prep ? { seed: prep.seed, count: prep.count, course: !!prep.course, plan: !!prep.plan, track: !!prep.track } : null; } };
   window.JuryRunLobby.onStart = (request) => { start(request); return true; };
   window.JuryRunLobby.onPrepare = (info) => prepare(info.seed, info.count);
   // 홈에 있는 동안 첫 판의 코스를 미리 만들어 둔다. 혼자 달리기는 사람 하나에 봇 일곱이라 늘 여덟 레인이다. 대기실이 이 시드를 이어받는다.
