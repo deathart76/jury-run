@@ -9,7 +9,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23bfe6ff'/%3E%3Cpath d='M17 22Q12 4 18 6q4 1 5 13h2q1-12 5-13 6-2 1 16 7 4 4 11-3 6-11 6t-11-6q-3-7 4-11z' fill='%23fa91ac' stroke='%232b2340' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="game/style.css?v=20261226163500" />
+    <link rel="stylesheet" href="game/style.css?v=20261226175500" />
   </head>
   <body>
     <header class="top">
@@ -171,6 +171,10 @@
           <button class="chip-button" id="clearBots">봇을 모두 빼기</button>
         </div>
         <ul id="roster" class="roster seats"></ul>
+        <div class="run-prefs" role="group" aria-label="이 기기에서만 쓰는 설정">
+          <label for="prefFx"><input type="checkbox" id="prefFx" /> 연출 카메라</label>
+          <label for="prefSound"><input type="checkbox" id="prefSound" /> 소리</label>
+        </div>
         <div class="room-actions">
           <button id="readyBtn" class="primary hidden" aria-pressed="false"><span id="readyText">준비 완료</span></button>
           <button id="start" class="primary hidden" aria-describedby="roomNotice"><i data-icon="flag"></i> <span id="startText">경기 시작</span></button>
@@ -224,22 +228,22 @@
         <div id="dialogContent"></div>
       </div>
     </dialog>
-    <script src="vendor/three.min.js?v=20261226163500"></script>
-    <script src="base/sim.js?v=20261226163500"></script>
-    <script src="base/physics.js?v=20261226163500"></script>
-    <script src="core/dash.js?v=20261226163500"></script>
-    <script src="core/dash-bots.js?v=20261226163500"></script>
-    <script src="dash/character.js?v=20261226163500"></script>
-    <script src="dash/turntable.js?v=20261226163500"></script>
-    <script src="dash/maps.js?v=20261226163500"></script>
-    <script src="dash/track.js?v=20261226163500"></script>
-    <script src="dash/director.js?v=20261226163500"></script>
-    <script src="dash/props.js?v=20261226163500"></script>
-    <script src="vendor/peerjs.min.js?v=20261226163500"></script>
-    <script src="game/ui.js?v=20261226163500"></script>
-    <script src="game/home.js?v=20261226163500"></script>
-    <script src="game/network.js?v=20261226163500"></script>
-    <script src="game/lobby.js?v=20261226163500"></script>
-    <script src="game/race.js?v=20261226163500"></script>
+    <script src="vendor/three.min.js?v=20261226175500"></script>
+    <script src="base/sim.js?v=20261226175500"></script>
+    <script src="base/physics.js?v=20261226175500"></script>
+    <script src="core/dash.js?v=20261226175500"></script>
+    <script src="core/dash-bots.js?v=20261226175500"></script>
+    <script src="dash/character.js?v=20261226175500"></script>
+    <script src="dash/turntable.js?v=20261226175500"></script>
+    <script src="dash/maps.js?v=20261226175500"></script>
+    <script src="dash/track.js?v=20261226175500"></script>
+    <script src="dash/director.js?v=20261226175500"></script>
+    <script src="dash/props.js?v=20261226175500"></script>
+    <script src="vendor/peerjs.min.js?v=20261226175500"></script>
+    <script src="game/ui.js?v=20261226175500"></script>
+    <script src="game/home.js?v=20261226175500"></script>
+    <script src="game/network.js?v=20261226175500"></script>
+    <script src="game/lobby.js?v=20261226175500"></script>
+    <script src="game/race.js?v=20261226175500"></script>
   </body>
 </html>

@@ -2973,3 +2973,26 @@ h2[tabindex="-1"]:focus {
 .room-peek ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .room-peek li { display: flex; align-items: center; gap: 6px; }
 .swatch-mini { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, 0.25); font-weight: 700; font-size: 0.8rem; flex: none; background: #fff; }
+
+/* 대기실의 기기 설정(연출 카메라·소리). 이 기기에만 저장되고 다른 사람 화면에는 영향이 없다. */
+.run-prefs {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 10px;
+  font-size: 14px;
+  color: #756079;
+}
+.run-prefs label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.run-prefs input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #d86a98;
+}

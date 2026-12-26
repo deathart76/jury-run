@@ -652,7 +652,12 @@
   el('leave').onclick = () => { close(); window.JuryRunHome.home(); };
   // 맵 고르기: 방장(혼자 달리기 포함)만 보인다(자리 도구 줄). 바꾸면 그 맵으로 다시 미리 만든다.
   el('mapPick').replaceChildren(...[['random', '무작위']].concat(window.DashMaps.list.map((m) => [m.id, m.name])).map(([value, text]) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; }));
-  el('mapPick').onchange = () => { mapChoice = el('mapPick').value; prepareNext(); render(); };   // render 가 방 정보를 다시 나눠 준다(참가자에게 맵이 보인다)
+  // 기기 설정: 연출 카메라와 소리. 이 기기에만 저장하고 경기 화면(game/race.js)이 'fx'·'sound' 값을 읽는다. 저장값이 없으면 켠 것으로 본다.
+  [['prefFx', 'fx'], ['prefSound', 'sound']].forEach(([id, key]) => {
+    el(id).checked = UI.read(key) !== 'off';
+    el(id).onchange = () => UI.save(key, el(id).checked ? 'on' : 'off');
+  });
+  el('mapPick').onchange =() => { mapChoice = el('mapPick').value; prepareNext(); render(); };   // render 가 방 정보를 다시 나눠 준다(참가자에게 맵이 보인다)
   el('start').onclick = () => {
     if (!isHost() || !model.startState().ok) return;
     // 판마다 코스가 달라지게 시드는 판마다 새로 뽑는다. 미리 만들어 둔 코스를 쓰려고 대기실에 들어올 때 뽑아 두고,
