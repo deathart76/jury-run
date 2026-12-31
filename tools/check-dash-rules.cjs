@@ -1404,6 +1404,52 @@ function botRace(seed, options) {
   check("어깨싸움: 사건에 누구에게 얼마나 밀렸는지 실린다", on.bumps[0].type === "jostle" && typeof on.bumps[0].tick === "number" && on.bumps[0].by === "b");
 }
 
+// ── 19. 스키 도약대: 끝 가까이에서 누른 점프는 스키 push 가 된다(R49~R52 P1, 사용자 승인 2026-12-30) ──
+{
+  const END = 160;
+  const rampRun = (distLeft, mode) => {
+    const course = { length: 600, pieces: [], obstacles: [], itemRows: [], terrain: [{ type: "slide", s: 100, end: END, pull: 9, drop: 3, lift: 8, out: 45 }] };
+    const race = Core.createRace({ seed: 7, players: [{ id: "a" }], course, hazards: false, countdown: 0, shuffleLanes: false });
+    const r = race.runners[0];
+    let ski = null, normal = false, pressedAt = null, land = null;
+    for (let i = 0; i < 1500; i++) {
+      let jump = false;
+      if (mode === "hold") jump = END - r.s <= distLeft;
+      if (mode === "rel") { if (pressedAt === null && END - r.s <= distLeft) pressedAt = race.tick; jump = pressedAt !== null && race.tick < pressedAt + 12; }   // 0.2초 눌렀다 뗀다
+      if (mode === "tap") {
+        if (pressedAt === null && END - r.s <= distLeft) pressedAt = race.tick;
+        jump = pressedAt !== null && race.tick < pressedAt + 2;
+      }
+      for (const e of race.step({ a: { jump, item: false } })) if (e.type === "jump") { if (e.ski) ski = ski || { push: !!e.push, s: r.s }; else normal = true; }
+      if (ski && r.grounded && land === null && r.s > END + 1) { land = r.s; break; }
+      if (r.s > END + 60) break;
+    }
+    return { ski, normal, flight: ski && land ? land - ski.s : 0 };
+  };
+  const plain = rampRun(0, "none");
+  check("스키 도약대: 누르지 않으면 소점프(skiLift)로 날아간다", plain.ski && !plain.ski.push && plain.flight > 14, plain);
+  for (const d of [0.3, 1, 3, 6]) {
+    const tap = rampRun(d, "tap"), hold = rampRun(d, "hold");
+    check("스키 도약대: 끝 " + d + "m 전에 짧게 눌러도 스키 push 로 이어진다(일반 점프로 취소되지 않는다)", tap.ski && tap.ski.push && !tap.normal, tap);
+    check("스키 도약대: 끝 " + d + "m 전부터 누르고 있어도 스키 push 로 이어진다", hold.ski && hold.ski.push && !hold.normal, hold);
+  }
+  // R52 판정: 가드 경계의 사각 띠(체공 0.727초 vs 가드 시간)는 촘촘한 격자로만 보인다. 일반 점프 체공보다 가드가 길어야 한다.
+  check("스키 도약대: 가드 시간은 일반 점프의 체공 시간보다 길다", RULES.rampGuardSec > 2 * RULES.jumpSpeed / RULES.gravity, { guard: RULES.rampGuardSec, flight: 2 * RULES.jumpSpeed / RULES.gravity });
+  {
+    const grid = [];
+    for (let d = 2; d <= 20; d += 0.5) grid.push(d);
+    grid.push(8, 9.5, 10.3, 11.25, 12.75, 13.25);   // R52 판정이 지목한 격자(가드 경계 띠)
+    const lost = [];
+    for (const d of grid) for (const mode of ["tap", "hold", "rel"]) { const x = rampRun(d, mode); if (!x.ski) lost.push(mode + "@" + d); }
+    check("스키 도약대: 끝 2~20m 전(0.5m 간격과 경계 띠) 어디서 누르거나 눌러도·0.2초 눌렀다 떼도 스키점프는 취소되지 않는다", lost.length === 0, lost);
+  }
+  const pushRun = rampRun(1, "tap");
+  check("스키 도약대: push 는 소점프보다 더 멀리 난다(사용자: 큰 점프는 더 길게)", pushRun.flight > plain.flight * 1.25, { push: pushRun.flight, plain: plain.flight });
+  check("스키 도약대: 소점프도 조금 늘었다(skiLift 0.42)", RULES.skiLift === 0.42 && RULES.skiPush === 0.60, { lift: RULES.skiLift, push: RULES.skiPush });
+  const early = rampRun(25, "tap");
+  check("스키 도약대: 끝에서 멀리(25m) 누른 점프는 평소대로 일반 점프이고 스키는 그대로 이어진다", early.normal && early.ski && !early.ski.push, early);
+}
+
 console.log("규칙 검사: 통과 " + passed + "건, 실패 " + failures.length + "건");
 for (const f of failures) console.log("  실패: " + f);
 process.exit(failures.length ? 1 : 0);

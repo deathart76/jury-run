@@ -237,7 +237,7 @@ for (let seed = first; seed < first + seeds; seed++) {
       if (!outside && !behind && !under) { clearOk = false; clearDetail = "배경이 길 안에 있음 s=" + p.s.toFixed(1) + " x=" + p.x.toFixed(2); }
       continue;
     }
-    if (p.g === "curb") { if (Math.abs(p.x) - p.w / 2 < plan.half - 1e-6) { clearOk = false; clearDetail = "턱이 길 안"; } continue; }
+    if (p.g === "curb") { if (Math.abs(p.x) - p.w / 2 < plan.half - 1e-6) { clearOk = false; clearDetail = "턱이 길 안"; } if (p.l > 4 + 1e-6) { clearOk = false; clearDetail = "턱 한 조각이 4m 를 넘음(곡선에서 현이 된다) l=" + p.l.toFixed(2); } continue; }
     if (p.g === "mark") { if (y1 > 0.02 || y0 < -1e-9) { clearOk = false; clearDetail = "바닥 표시 높이 " + y1; } continue; }
     if ((p.g === "trim" || p.g === "rim") && y1 <= 0.02) continue;
     // 장식·윤곽선은 그 장애물의 막는 부피에서 5cm 안, 그 밖의 꾸밈(deco, gate)은 토끼 자리 밖이거나 머리 위여야 한다
@@ -252,6 +252,7 @@ for (let seed = first; seed < first + seeds; seed++) {
     }
   }
   ok(tag + "꾸밈과 배경이 토끼가 지나는 자리를 가리지 않는다", clearOk, clearDetail);
+  ok(tag + "비치는 장애물은 가로대·창틀뿐이다(벽·고리는 항상 실물)", (plan.ghostable || []).every(g => g.type === "arch" || g.type === "window") && (plan.ghostable || []).length === course.obstacles.filter(o => o.type === "arch" || o.type === "window").length);
 
   // 풍선 줄
   ok(tag + "풍선이 줄마다 레인 수만큼 레인 한가운데에 있다", plan.balloons.length === course.itemRows.length * RULES.lanes

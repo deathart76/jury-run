@@ -509,9 +509,17 @@ legend {
 }
 .room-heading {
   margin: 24px 0 12px;
+  /* 좁은 폭(참가자 390)에서 '자리' 가 한 글자씩 두 줄이 되고 맵 이름이 끊기지 않게 한다(R49 P3: R48 에서 지웠던 줄바꿈을 되살림) */
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 .room-heading h2 {
   font-size: 17px;
+  white-space: nowrap;
+}
+#capacity {
+  min-width: 0;
+  word-break: keep-all;
 }
 .roster {
   padding: 0;
@@ -2279,23 +2287,30 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   background: var(--run-ink);
   color: #ffffff;
 }
-/* 맵 고르기(방장·혼자 달리기). '자리' 제목 줄에 둔다. 자리 도구 줄에 두었을 때는 좁은 폰에서 줄이 하나 늘어
-   아래 고정 바 밑으로 밀렸고, 375×667 에서는 그 자리를 누르면 '경기 시작'이 눌렸다(R47 P2). 방장이 아니면(자리 도구 줄이 숨겨지면) 함께 숨긴다. */
-.room-heading {
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.room-heading .map-pick {
-  margin-left: auto;
-}
-.room-heading:has(+ .seat-tools.hidden) .map-pick {
-  display: none;
-}
+/* 맵 고르기(방장·혼자 달리기). 대기실 제목 줄 오른쪽에 둔다. 이 줄은 어느 화면 크기에서도 첫 화면 맨 위라서 아래 고정 바에 덮이지 않는다.
+   자리 도구 줄이나 '자리' 제목 줄에 두었을 때는 낮은 화면·좁은 폰·넓은 화면에서 바 밑에 걸려, 그 자리를 누르면 '경기 시작'이 눌렸다(R47·R48 P2).
+   무대 위에 겹쳐 두는 것도 레인 번호 배지(6·7·8)를 가려 쓰지 않는다. 방장이 아니면 lobby.js 가 hidden 을 붙인다. */
 .map-pick {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 14px;
+}
+.lobby-head .map-pick {
+  margin-left: auto;
+}
+/* 낮은 화면: 제목 줄이 커지면 무대가 아래로 밀려 이름표가 바에 덮인다(r39 A). 제목 글자 높이에 맞춰 작게 줄인다. */
+@media (max-height: 460px) {
+  .lobby-head .map-pick {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .lobby-head .map-pick select {
+    min-height: 26px;
+    padding: 0 6px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
 }
 .seat select,
 .map-pick select {
@@ -2326,11 +2341,6 @@ body:has(#game.touch-ui:not(.hidden)) #audio,
   z-index: 5;
   padding: 8px 0;
   background: linear-gradient(180deg, #ffffff00, #ffffff 35%);
-  /* 바의 빈 곳(단추 사이·위쪽 투명한 띠)은 클릭을 받지 않고 밑의 요소(맵 고르기 등)로 넘긴다. 단추는 그대로 받는다(R47 P2). */
-  pointer-events: none;
-}
-.lobby-panel .room-actions > * {
-  pointer-events: auto;
 }
 html {
   /* Tab 으로 옮긴 초점이 아래에 붙은 바 뒤에 숨지 않게 바 높이만큼 비켜 스크롤한다(WCAG 2.4.11) */
@@ -2952,10 +2962,12 @@ h2[tabindex="-1"]:focus {
   display: none;
 }
 .oops {
+  /* R50 P3: 배너를 하단 조작 줄과 겹치지 않는 위쪽에 둔다. 탭을 통과시키지 않고(가려진 단추가 눌리는 일 없음),
+     글을 드래그해 복사할 수 있다. 글을 고르지 않은 채 누르면 닫힌다(game/ui.js) */
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
   z-index: 90;
   margin: 0;
   padding: 10px 14px;
@@ -2964,7 +2976,29 @@ h2[tabindex="-1"]:focus {
   color: #ffffff;
   font-size: 14px;
   font-weight: 750;
-  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* R52 뿌리 5: 아래 두 규칙은 :has() 대신 문서에 적은 표시(body[data-panel], body.run-result-open)를 쓴다. :has() 를 모르는 엔진은 그 규칙을 통째로 버려서 경기 중에도 배너가 위쪽 HUD 를 덮었다. */
+/* R51 P3: 경기 화면에서는 위쪽 순위·나가기·도움말을 덮고 점프하려는 첫 탭을 먹었다. 경기 중에는 아이템 단추(오른쪽 아래)를 피한 왼쪽 아래에 놓고
+   탭은 통과시킨다(점프가 먼저다). 글을 고르고 닫는 것은 대기실·홈에서만 한다. */
+body[data-panel="game"] .oops {
+  top: auto;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  right: calc(max(16px, env(safe-area-inset-right)) + 96px + 12px);
+  pointer-events: none;
+}
+
+/* R52 뿌리 2: 판이 끝나 결과 카드가 뜨면 점프할 일이 없으므로, 경기 중 자리(왼쪽 아래)에 남아 다시 달리기·홈 단추를 덮지 않게 위로 돌려놓고
+   탭도 받는다(눌러서 닫을 수 있다). 위 규칙과 우선순위가 같아 뒤에 둔다. */
+body.run-result-open .oops {
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  bottom: auto;
+  right: 12px;
+  pointer-events: auto;
 }
 
 /* 코드를 넣었을 때 보이는 방의 닉네임·색 목록(2026-12-23). 이스터에그 참가자는 색 대신 ? */
@@ -2995,4 +3029,29 @@ h2[tabindex="-1"]:focus {
   height: 16px;
   margin: 0;
   accent-color: #d86a98;
+}
+
+/* 가상 스틱(폭이 있는 맵, 손가락으로 경기판 왼쪽 절반을 짚었을 때만 뜬다). 짚은 자리가 받침의 가운데다. */
+.run-stick {
+  position: absolute;
+  width: 104px;
+  height: 104px;
+  margin: -52px 0 0 -52px;
+  border-radius: 50%;
+  border: 2px solid #c84e7aa6;
+  background: #fff4fa73;
+  display: none;
+  place-items: center;
+  pointer-events: none;
+  z-index: 3;
+}
+.run-stick.on {
+  display: grid;
+}
+.run-stick i {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #c84e7ad9;
+  border: 2px solid #fff;
 }

@@ -19,7 +19,7 @@
 (function () {
   'use strict';
   const prefix = 'jury-run-v1-',
-    version = 10;   // 10: 시작 알림에 맵 아이디(map)가 실린다(2026-12-26, 12단계)
+    version = 11;   // 11: 방장이 끝을 over 로 알린다(우승 뒤 30초 유예, 2026-12-26). 구 참가자는 우승 즉시 결과를 띄워 틀린 표를 보인다. 10: 시작 알림에 맵 아이디(map)가 실린다(12단계)
   const errors = {
     'peer-unavailable': '그 코드로 열린 방을 찾지 못했어요. 방장에게 4자리 코드를 다시 확인해 주세요.',
     'browser-incompatible': '이 브라우저에서 WebRTC를 사용할 수 없어요. 최신 브라우저로 HTTPS 주소를 열어 주세요.',

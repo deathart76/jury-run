@@ -121,6 +121,8 @@
     // 누르던 단추가 숨겨지면 초점이 문서 루트로 떨어져 키보드·화면 낭독 사용자가 길을 잃는다. 초점이 어딘가 있었으면 새 패널 제목으로 옮긴다.
     const hadFocus = document.activeElement && document.activeElement !== document.body;
     for (const name of PANELS) el(name).classList.toggle('hidden', name !== id);
+    // :has() 를 지원하지 않는 엔진(Chrome 105 미만·Safari 15.4 미만·Firefox 121 미만)에서도 배너 위치 규칙이 동작하도록 현재 패널을 문서에 적어 둔다(R52 뿌리 5).
+    document.body.dataset.panel = id;
     window.scrollTo(0, 0);
     const heading = hadFocus && el(id).querySelector('h1, h2');
     if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
@@ -179,6 +181,11 @@
     box.textContent = '문제가 생겼어요. 새로고침해 주세요. (' + text + ')';
     box.classList.remove('hidden');
   }
+  // 글을 드래그해 고른 채가 아니면 눌러서 닫는다(R50 P3: 복사할 수 있어야 하고, 가려진 조작이 눌려서도 안 된다)
+  el('oops')?.addEventListener('click', (e) => {
+    if (String(window.getSelection() || '')) return;
+    e.currentTarget.classList.add('hidden');
+  });
   window.addEventListener('error', (e) => { if (e.message) oops(e.message + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });
   window.addEventListener('unhandledrejection', (e) => { oops(String((e.reason && e.reason.message) || e.reason)); });
   window.HopUI = {

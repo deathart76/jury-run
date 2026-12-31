@@ -9,6 +9,11 @@ const { resolve } = require("node:path");
 const Core = require("../core/dash.js");
 const Bots = require("../core/dash-bots.js");
 const { RULES, HZ, DT } = Core;
+// 환경 변수 MAP=맵id(예: sherbet-peak) 를 주면 그 맵의 코스 성격(지형 포함)으로 돈다. 없으면 맵 없는 기본 코스다 —
+// 기본 코스에는 지형이 한 번도 나오지 않으므로 도약대·미끄럼틀 규칙은 MAP 을 주어야 잰다(R52 P2).
+const MAPID = process.env.MAP || "";
+const MAP = MAPID ? require("../dash/maps.js").get(MAPID) : null;
+if (MAPID && !MAP) { console.error("없는 맵: " + MAPID); process.exit(2); }
 const AFK = process.env.AFK === undefined || process.env.AFK === "" ? null : Number(process.env.AFK);
 
 // 참가 순서(동점 판정에 쓰인다)를 시드로 섞는다. 출발 레인은 코어가 시드로 섞는다.
@@ -26,7 +31,7 @@ function simulate(seed) {
   const roster = shuffledRoster(seed);
   const grade = new Map(roster.map(p => [p.id, p.grade]));
   // 우승자가 정해진 뒤에도 나머지가 들어올 때까지 달리게 해서 도착 간격을 잰다.
-  const race = Core.createRace({ seed, players: roster, continueAfterWin: true });
+  const race = Core.createRace(Object.assign({ seed, players: roster, continueAfterWin: true }, MAP ? { course: Core.generateCourse(seed, MAP.course) } : {}));
   const valid = Core.validateCourse(race.course).ok;
   const control = Bots.createController(seed, roster, race.course);
   const leaders = [];                 // 초마다의 선두
@@ -225,7 +230,7 @@ runAll().then(results => {
     "승자 미결정 0": summary.undecided === 0,
     "50~60초 판 90% 이상": summary.withinBandPct >= 90,
     "제한 시간 종료 1% 이하": summary.byTimeout / n <= 0.01,
-    "최하위 단계 승률 8% 이상": Math.round(lowest) >= 8,   // 승률은 정수 %로 반올림해 견준다(편차는 당연해서 7.5% 는 8% 로 본다, 사용자 지시 2026-12-20)
+    "최하위 단계 승률 3% 이상": Math.round(lowest) >= 3,   // 승률은 정수 %로 반올림해 견준다. 하한은 8% 에서 3% 로 낮췄다(사용자 결정 2026-12-31: 아주 느긋은 사람이 확실히 이긴다, 8봇 레이스 3~5%)
     "최상위 단계 승률 15~26%(18~26% 는 지향)": Math.round(top) >= 15 && Math.round(top) <= 26,   // 사용자 결정(2026-12-21): 최상위는 선택 조건이라 15% 만 넘으면 용인한다
     // 8명 경주에서 무작위로 정해도 13초 전 선두가 우승하지 않을 확률은 87.5% 다. 문턱 50% 는 그보다 낮아 어떤 결과도 통과해(라운드 8 P4 지적) 아무것도 가려내지 못했다.
     // 무작위(12.5%)의 두 배인 25%를 넘게 선두가 이기면(= 선두≠우승자 75% 미만) 막판 역전이 사라진 것으로 보고 실패시킨다.
@@ -240,6 +245,8 @@ runAll().then(results => {
     "1위와 8위 도착 간격 중앙값 8초 이내": summary.spread.median !== null && summary.spread.median <= 8,
     "같은 시드 두 번 실행 일치": mismatched === 0
   };
+  // 맵 코스(MAP)는 판 길이가 기본 코스와 달라 50~60초 밴드가 맞지 않는다(sherbet-peak 은 중앙 약 48초, R52 §8.2). 그 기준은 기본 코스에서만 잰다.
+  if (MAP) delete summary.criteria["50~60초 판 90% 이상"];
 
   console.log("대전 " + n + "판 (시드 " + first + "~" + (first + games - 1) + ", 워커 " + workers + "개)");
   console.log("  판 길이 최소/5%/중앙/95%/최대: " + Object.values(summary.duration).join(" / ") + "초");

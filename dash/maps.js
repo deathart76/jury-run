@@ -227,11 +227,23 @@
       weights: { spinner: 3, wall: 2.5, widePit: 1.5, hurdle: 0.6, ring: 0.6, window: 0.7, arch: 1, tunnel: 0.8, tramp: 0.6, pit: 1 },
       sections: { "중반": { grades: [2, 3], gap: [12, 18], rest: 0.15 }, "중후반": { grades: [3, 4], gap: [10, 16], rest: 0.15, cluster: true }, "후반": { grades: [2, 3], gap: [16, 24], rest: 0.3, cluster: false }, "결승 직선": { grades: [1, 2], gap: [16, 22], rest: 0.3, cluster: false } } } }
   };
+  // 폭이 있는 맵 둘(계획서 2.4절). side 가 있으면 좌우 이동(←/→)이 켜지고, 레인 경계의 띠가 이웃과 함께 쓰는 공유구역이 된다.
+  // weave 는 연속 장애물(줄기둥) 구간이다: 뛰어넘지 못하고 빈 자리로 옮겨 지나간다. 공유구역의 풍선은 먼저 닿은 한 명만 받는다.
+  COURSES["melon-beach"] = { trait: "좌우로 움직인다. 이웃과 함께 쓰는 띠에서 풍선을 다툰다", course: {
+    side: { band: 0.5 },
+    sections: { "중반": { gap: [20, 28], rest: 0.3 }, "중후반": { gap: [18, 26], rest: 0.3 } },
+    terrain: [{ type: "weave", section: "중반", length: [40, 52] }, { type: "weave", section: "후반", length: [28, 40] }] } };
+  COURSES["moon-market"] = { trait: "좌우로 움직인다. 등불 기둥 사이를 누비는 구간이 길다", course: {
+    side: { band: 0.5 },
+    weights: { hurdle: 1.5, pit: 0.6, widePit: 0.5, wall: 0.6 },
+    sections: { "중반": { gap: [20, 28], rest: 0.3 }, "중후반": { gap: [20, 28], rest: 0.3 }, "후반": { gap: [14, 20] } },
+    terrain: [{ type: "weave", section: "중반", length: [52, 64] }, { type: "weave", section: "중후반", length: [52, 64] }, { type: "weave", section: "결승 직선", length: [28, 36] }] } };
   cloudLaunch.trait = "고른 코스. 뒤로 갈수록 촘촘해진다";
   for (const m of made) if (COURSES[m.id]) Object.assign(m, COURSES[m.id]);
 
-  const drafts = Object.freeze(made.filter(m => m.shared));
-  const list = Object.freeze([cloudLaunch].concat(made.filter(m => !m.shared).map(m => { delete m.draft; return m; })));
+  // 2026-12-31: 공유구역 맵 둘도 규칙이 들어가 list 로 옮겼다(여덟 종). drafts 는 비었다.
+  const drafts = Object.freeze([]);
+  const list = Object.freeze([cloudLaunch].concat(made.map(m => { delete m.draft; return m; })));
 
   function get(id) {
     return list.find(m => m.id === id) || drafts.find(m => m.id === id) || null;

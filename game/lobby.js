@@ -393,6 +393,7 @@
     // 방장은 맵 고르기 상자로 보고, 참가·관전은 이 줄에서 방장이 고른 맵을 본다.
     el('capacity').textContent = '달리는 토끼 ' + runners + ' · 사람 ' + people + ' · 레인 ' + runners + '개' + (host ? '' : ' · 맵 ' + mapLabel(roomMap));
     el('seatTools').classList.toggle('hidden', !host);
+    el('mapPickBox').classList.toggle('hidden', !host);
     el('fillBots').disabled = !model.seats.some((s) => s.kind === 'empty');
     el('clearBots').disabled = !model.seats.some((s) => s.kind === 'bot');
     el('roomInfo').textContent = model.mode === 'solo'

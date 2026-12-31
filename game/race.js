@@ -21,6 +21,7 @@
   const GHOST_RANGE = 0;   // 내 토끼 앞으로 이 거리(m)까지 걸친 큰 장애물을 무조건 비춘다. 0 이면 이미 내 토끼를 지나 카메라와 토끼 사이에 낀 것만(앞쪽은 시선이 막힐 때만 비춘다. 14 로 두었더니 비칠 때가 아닌데도 투명해져 되돌렸다, 사용자 의견 2026-12-23)
   const WIN_GRACE = 30000;   // 우승자가 정해진 뒤 나머지 토끼가 들어오길 기다리는 시간(ms). 사용자 지시 2026-12-26
   const ALL_BEAT = 1500;     // 모두 들어온 뒤 마지막 토끼의 착지를 보여 주는 시간(ms)
+  const GUEST_SLACK = 4000;  // 참가·관전이 방장의 over 를 기다려 주는 여유(ms). 방장 탭이 숨겨지거나 닫혀 over 가 오지 않으면 참가자 쪽 시계로 끝낸다(R48 P2)
   const SEND_EVERY = 3;   // 방장이 상태를 보내는 간격(틱). 3틱 = 0.05초
   const cam = { back: 5.0, up: 2.7, ahead: 9, lookUp: 1.2, fov: 62, side: 1, speedFov: 1.4 };
 
@@ -44,13 +45,22 @@
   const AIM_LEAD = 0.6, AIM_BEEP = 0.2;
   // 경고음: 짧고 작은 삑 소리. 소리 장치(UI.sound)는 아직 빈 함수라 여기서 직접 낸다(소리 단계에서 그쪽으로 옮긴다). 이 기기에 'sound' 를 'off' 로 저장해 두면(대기실의 '소리' 단추) 내지 않는다.
   let audio = null;
+  // 소리 장치는 처음 만들 때 한 번 멈칫한다(R48 P3-19: 20판 중 처음 경고음 때 212ms). 그래서 경기 시작을 누른 순간(사용자 조작 안)에 미리 만든다.
+  function audioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audio = audio || new AC();
+    if (audio.state === 'suspended') audio.resume();
+    return audio;
+  }
+  function warmAudio() {
+    if (UI.read('sound') === 'off') return;
+    try { audioCtx(); } catch (error) { /* 소리를 못 내도 경기는 그대로 간다 */ }
+  }
   function beep() {
     if (UI.read('sound') === 'off') return;
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      audio = audio || new AC();
-      if (audio.state === 'suspended') audio.resume();
+      if (!audioCtx()) return;
       const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime;
       o.type = 'square'; o.frequency.value = 1320;
       v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(0.05, t + 0.005); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
@@ -239,6 +249,7 @@
 
   async function start(request, link) {
     mark('start');
+    warmAudio();
     const token = ++startToken;
     starting++;
     try {
@@ -336,10 +347,10 @@
       request, map, race, course, track, plan, control, actors, mine, boxGeo, net, guest,
       waitGo: !!net, sentAt: -99, out: [], remote: new Map(), gotAt: 0, sentHeld: false,
       prev: first, snap: first, acc: 0, last: 0, fresh: true,
-      held: false, useItem: false, toasts: [], known: new Map(), warned: new Set(), dice: new Map(),
+      held: false, steer: 0, sentSteer: 0, useItem: false, toasts: [], known: new Map(), warned: new Set(), dice: new Map(),
       rows: new Array(RULES.lanes).fill(0), broke: new Array(RULES.lanes).fill(null),
       shift: window.DashTrack.center(),   // 코어의 x 를 화면의 x 로: 길이 화면 가운데에 오게 옮긴 만큼
-      winAt: null, allAt: null, over: false, shown: false,
+      winAt: null, allAt: null, over: false, shown: false, guestWinAt: null, guestAllAt: null,
       // 연출 카메라는 내 토끼가 달릴 때만 쓴다(개인의 영역: 관전 화면은 대상이 아니다). 참가자 쪽도 방장이 확정해 보낸 상태만 그리므로 그대로 켠다(예측을 넣으면 다시 본다).
       director: mine >= 0 && window.DashDirector ? window.DashDirector.create({ rules: RULES, hz: HZ, off: fxOff(), reduce: fxReduce(), seed: request.seed }) : null,
       nextAt: 0,
@@ -351,6 +362,8 @@
     if (mine >= 0) actors[mine].dot.classList.add('is-me');
     el('runAgain').classList.toggle('hidden', guest);
     if (net) { el('runBig').textContent = '모두 준비되면 출발해요'; net.ready(); }
+    // 폭이 있는 맵: 좌우로 움직일 수 있다는 것을 출발 전에 한 번 알린다
+    if (course.side && mine >= 0) say('이 맵은 좌우로 움직여요 — ← → 키, 또는 화면 왼쪽을 좌우로 끌기', 0, 5, 1, '좌우 이동: ← → / 화면 왼쪽 끌기');
     renderer.compile(scene, camera);
     mark('compile');
     canvas.focus({ preventScroll: true });
@@ -388,6 +401,8 @@
     ring: '고리를 부쉈어요 — 톡 짧게 눌러 통과해요',
   };
   function failText(e) {
+    // 줄기둥(폭이 있는 맵의 연속 장애물)은 뛰어넘는 것이 아니라 옆으로 피한다
+    if (String(e.ref)[0] === 'g' && e.ref !== 'goal') return '기둥에 걸렸어요 — ← → 로 빈 자리로 옮겨요';
     const id = Number(String(e.ref).slice(1));
     const hz = String(e.ref)[0] === 'h' ? game.known.get(id) : null;
     const o = hz ? { type: hz.shape || hz.type } : game.course.obstacles.find((x) => x.id === id);
@@ -446,6 +461,7 @@
       }
       else if (e.type === 'status' && HIT[e.status] && String(e.ref)[0] !== 'd') say(HIT[e.status], e.tick, 3, 2);
       else if (e.type === 'block') say('방울이 막았어요', e.tick, 2, 2);
+      else if (e.type === 'shoulder') say('어깨싸움에서 밀려났어요', e.tick, 2, 2);
       else if (e.type === 'trampoline') say('푸딩 점프! 내려온 뒤 1초는 걸리지 않아요', e.tick, 2.4, 1, '푸딩 점프! 착지 뒤 1초 안전');
       else if (e.type === 'rage') say('분노! 4초 동안 더 빨라져요', e.tick, 2.5, 3, '분노! 4초 빨라져요');
     }
@@ -472,7 +488,8 @@
       if (bomb.target === p.id) { g.warned.add('b' + bomb.id); say(WARN.bomb, g.snap.tick, 3.5, 2); continue; }
       // 옆 레인(bombLanes 칸 안) 토끼의 폭탄이 터져도 내 칸까지 휩쓸린다(장부 U55: 바닥이 붉어져도 안내가 없었다).
       const carrier = g.snap.players.find((q) => q.id === bomb.target);
-      if (carrier && Math.abs(carrier.lane - p.lane) <= RULES.bombLanes) { g.warned.add('b' + bomb.id); say('옆 토끼의 폭탄 — 곧 터져서 내 칸도 맞아요', g.snap.tick, 3, 2); }
+      // 도화선이 3~5초라 그동안 거리가 변한다. 폭발 반경에 달리는 여유 10m 를 더해, 한참 떨어진 토끼의 폭탄에는 내지 않는다(R48 P3).
+      if (carrier && Math.abs(carrier.lane - p.lane) <= RULES.bombLanes && Math.abs(carrier.s - p.s) <= RULES.bombReach + 10) { g.warned.add('b' + bomb.id); say('옆 토끼의 폭탄 — 곧 터져서 내 칸도 맞아요', g.snap.tick, 3, 2); }
     }
   }
 
@@ -491,10 +508,10 @@
     const inputs = g.control ? g.control.inputs(snap) : {};
     g.actors.forEach((a, i) => {
       if (a.p.bot) return;
-      if (i === g.mine) { inputs[a.p.id] = { jump: g.held, item: g.useItem }; g.useItem = false; return; }
+      if (i === g.mine) { inputs[a.p.id] = { jump: g.held, item: g.useItem, x: g.steer }; g.useItem = false; return; }
       // 다른 사람: 마지막으로 받은 누름 상태를 쓴다. 아이템은 한 번 쓰고 지운다.
       const r = g.remote.get(a.p.id);
-      inputs[a.p.id] = { jump: !!(r && r.jump), item: !!(r && r.item) };
+      inputs[a.p.id] = { jump: !!(r && r.jump), item: !!(r && r.item), x: (r && r.x) || 0 };
       if (r) r.item = false;
     });
     const events = g.race.step(inputs);
@@ -531,7 +548,7 @@
     let k;
     if (g.guest) {
       // 누른 것이 바뀌었을 때만 보낸다(순서가 보장되는 연결이라 다시 보내지 않아도 된다).
-      if (g.mine >= 0 && (g.held !== g.sentHeld || g.useItem)) { g.net.input({ jump: g.held, item: g.useItem }); g.sentHeld = g.held; g.useItem = false; }
+      if (g.mine >= 0 && (g.held !== g.sentHeld || g.steer !== g.sentSteer || g.useItem)) { g.net.input({ jump: g.held, item: g.useItem, x: g.steer }); g.sentHeld = g.held; g.sentSteer = g.steer; g.useItem = false; }
       if (!g.snap) return;
       k = Math.min(1, (now - g.gotAt) / (SEND_EVERY * DT * 1000));
     } else {
@@ -553,7 +570,8 @@
     let me = null;
     b.players.forEach((p, i) => {
       const q = a.players[i], actor = g.actors[i];
-      const s = lerp(q.s, p.s, k), x = lerp(q.x, p.x, k) - g.shift;
+      // 폭이 있는 맵: 좌우 자리 u(-1~1)만큼 레인 안에서 옮겨 그린다(±1 이 레인 경계 = 공유구역 한가운데)
+      const s = lerp(q.s, p.s, k), x = lerp(q.x, p.x, k) - g.shift + (g.course.side ? lerp(q.u || 0, p.u || 0, k) * RULES.laneWidth / 2 : 0);
       let y = lerp(q.y, p.y, k), vy = p.vy;
       if (g.fresh) { actor.animator = C.createAnimator(); actor.dropY = null; actor.last = at; }
       const step = Math.max(0, at - actor.last);
@@ -617,7 +635,7 @@
 
     const cues = g.actors.map((x) => x.cue);
     // 내 토끼 둘레의 큰 장애물은 무조건 비친다(휴대폰에서 장애물 뒤가 안 보인다는 지적과 사용자가 제안한 단순한 규칙, 2026-12-22).
-    g.track.update({ s: me.s, tick: b.tick, time: now / 1000, ghost: true, camBack: cam.back, camH: cam.up, ghostRange: GHOST_RANGE, ghostNear: GHOST_NEAR, rows: g.rows, broke: g.broke, at, hazards: b.hazards,
+    g.track.update({ s: me.s, tick: b.tick, time: now / 1000, ghost: true, camBack: cam.back, camH: cam.up, ghostRange: GHOST_RANGE, ghostNear: GHOST_NEAR, rows: g.rows, bands: b.bands ? new Set(b.bands) : null, broke: g.broke, at, hazards: b.hazards,
       boss: b.boss && a.boss ? Object.assign({}, b.boss, { s: lerp(a.boss.s, b.boss.s, k) }) : b.boss, runners: cues,
       shots: b.shots.map((x) => ({ kind: x.kind, k: (at - x.firedAt) / Math.max(DT, x.hitAt - x.firedAt), from: cues.find((c) => c.id === x.from), to: cues.find((c) => c.id === x.target) })),
       bombs: b.bombs.map((x) => ({ boomed: x.boomed, left: x.boomAt - at, age: at - x.boomAt, at: cues.find((c) => c.id === x.target), s: x.s, x: x.lane === null ? null : window.DashTrack.laneX(x.lane) })) });
@@ -630,13 +648,14 @@
   // 맞은 뒤는 지금의 넘어짐·멈칫 표시가 이어받는다. 관전이거나 로켓을 타는 중(맞지 않는다)이면 내지 않는다.
   function aim(g, b, at, me, w, h) {
     let left = Infinity, kind = null;
-    if (!me.watching && b.phase === 'racing' && me.p.state !== 'rocket' && me.p.state !== 'done') {
+    if (!me.watching && (b.phase === 'racing' || (b.phase === 'finished' && !g.over)) && me.p.state !== 'rocket' && me.p.state !== 'done') {
       for (const x of b.shots) if (x.target === me.p.id && x.hitAt - at > 0 && x.hitAt - at < left) { left = x.hitAt - at; kind = x.kind; }
       for (const x of b.bombs) {
         if (x.boomed || x.boomAt - at <= 0 || x.boomAt - at >= left) continue;
         // 내 머리의 폭탄과, 옆 레인(bombLanes 칸 안) 토끼의 폭탄
         const carrier = x.target === me.p.id ? me.p : b.players.find((q) => q.id === x.target);
-        if (carrier && Math.abs(carrier.lane - me.p.lane) <= RULES.bombLanes) { left = x.boomAt - at; kind = 'bomb'; }
+        // 터질 때까지 0.6초 안이라 서로 거의 움직이지 않는다. 폭발 반경(bombReach)에 달리는 여유 3m 를 더해 본다.
+        if (carrier && Math.abs(carrier.lane - me.p.lane) <= RULES.bombLanes && Math.abs(carrier.s - me.p.s) <= RULES.bombReach + 3) { left = x.boomAt - at; kind = 'bomb'; }
       }
     }
     const k = left < AIM_LEAD ? 1 - left / AIM_LEAD : 0, ring = el('runAim'), view = el('runView');
@@ -655,7 +674,8 @@
   function hud(g, a, b, at, me, w, h) {
     const count = b.players.length, rank = b.ranks.indexOf(me.p.id) + 1;
     el('runRank').textContent = me.watching ? '관전 중' : rank + '위 / ' + count;
-    el('runClock').textContent = b.time.toFixed(1) + '초';
+    // 내가 결승선에 들어온 뒤에는 시계를 내 기록에서 멈춘다. 30초 유예 동안 계속 올라가면 결과의 '내 기록'과 다른 숫자가 된다(R48 P3). 관전은 계속 올라간다.
+    el('runClock').textContent = (!me.watching && me.p.finishTime !== null ? me.p.finishTime : b.time).toFixed(1) + '초';
     // 진행 띠: 출발에서 결승까지 참가자마다 점 하나.
     g.actors.forEach((actor, i) => { actor.dot.style.left = (Math.max(0, Math.min(1, b.players[i].s / g.plan.length)) * 100).toFixed(2) + '%'; });
     // 아이템 칸
@@ -700,6 +720,15 @@
     });
     // 결과: 우승자가 정해져도 바로 끊지 않는다. 모두 들어오거나 30초가 지나면 띄운다(방장이 판정해 over 로 알린다).
     if (g.guest && b.over) g.over = true;
+    // 방장의 over 를 못 받아도 결과를 잃지 않게, 참가·관전도 우승을 본 시각부터 자기 시계로 센다.
+    // 방장의 판정(30초·모두 도착 뒤 1.5초)보다 GUEST_SLACK 만큼 늦게 잡아 평소에는 방장의 신호가 먼저 온다.
+    if (g.guest && !g.over && b.phase === 'finished') {
+      // hud() 는 now 를 인자로 받지 않는다(R49 P2: 여기서 now 를 쓰다 매 프레임 ReferenceError 가 났다). 이 자리에서 직접 잰다.
+      const tNow = performance.now();
+      if (g.guestWinAt === null) g.guestWinAt = tNow;
+      if (g.guestAllAt === null && b.players.every((p) => p.state === 'done' || p.state === 'out')) g.guestAllAt = tNow;
+      if ((g.guestAllAt !== null && tNow - g.guestAllAt > ALL_BEAT + GUEST_SLACK) || tNow - g.guestWinAt > WIN_GRACE + GUEST_SLACK) g.over = true;
+    }
     if (g.over && !g.shown) showResult(g, b);
   }
 
@@ -753,6 +782,11 @@
   // ── 조작 ──
   const racing = () => !!game && UI.current() === 'game';
   const JUMP = new Set(['Space', 'ArrowUp', 'KeyW']), ITEM = new Set(['KeyE', 'ShiftLeft', 'ShiftRight', 'Enter', 'KeyX']);
+  // 좌우 이동(폭이 있는 맵에서만 쓰인다): ←/A, →/D. 둘 다 누르면 나중에 누른 쪽.
+  const SIDE = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 }, sideDown = [];
+  const steerNow = () => (sideDown.length ? SIDE[sideDown[sideDown.length - 1]] : 0);
+  window.addEventListener('keydown', (e) => { if (!racing() || e.repeat || !(e.code in SIDE) || !game.course.side) return; sideDown.push(e.code); game.steer = stick.dir || steerNow(); e.preventDefault(); });
+  window.addEventListener('keyup', (e) => { const i = sideDown.indexOf(e.code); if (i < 0) return; sideDown.splice(i, 1); if (game) game.steer = stick.dir || steerNow(); });
   window.addEventListener('keydown', (e) => {
     if (!racing() || e.repeat) return;
     const onButton = e.target && e.target.tagName === 'BUTTON';
@@ -766,10 +800,40 @@
   // 점프를 끊지 않도록 경기판에서 시작한 포인터만 센다(R40 N7).
   const pointersDown = new Set(), keysDown = new Set();
   const holding = () => pointersDown.size > 0 || keysDown.size > 0;
-  canvas.addEventListener('pointerdown', (e) => { if (!game) return; pointersDown.add(e.pointerId); game.held = true; e.preventDefault(); });
+  // 가상 스틱(폭이 있는 맵, 손가락·펜): 경기판 왼쪽 절반을 짚으면 그 자리에 가로 스틱이 뜬다. 좌우로 12px 넘게 끌면 그쪽으로 움직인다.
+  // Jury Up!(cotton-hop)의 스틱과 같은 방식이다. 오른쪽 절반은 지금처럼 점프다. 키보드의 ←/→ 와 함께 눌리면 스틱이 이긴다.
+  const STICK_DEAD = 12, STICK_RADIUS = 28, stick = { id: null, cx: 0, dir: 0 };
+  const stickEnd = (e) => {
+    if (stick.id === null || (e && e.pointerId !== stick.id)) return false;
+    stick.id = null; stick.dir = 0;
+    el('runStick').classList.remove('on');
+    if (game) game.steer = steerNow();
+    return true;
+  };
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stick.id || !game) return;
+    const dx = e.clientX - stick.cx;
+    el('runStickKnob').style.transform = 'translateX(' + Math.max(-STICK_RADIUS, Math.min(STICK_RADIUS, dx)) + 'px)';
+    stick.dir = Math.abs(dx) <= STICK_DEAD ? 0 : dx < 0 ? -1 : 1;
+    game.steer = stick.dir || steerNow();
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!game) return;
+    const box = canvas.getBoundingClientRect();
+    if (game.course.side && game.mine >= 0 && e.pointerType !== 'mouse' && stick.id === null && e.clientX < box.left + box.width / 2) {
+      stick.id = e.pointerId; stick.cx = e.clientX; stick.dir = 0;
+      const base = el('runStick');
+      base.style.left = (e.clientX - box.left) + 'px'; base.style.top = (e.clientY - box.top) + 'px';
+      el('runStickKnob').style.transform = 'translateX(0)';
+      base.classList.add('on');
+      e.preventDefault();
+      return;
+    }
+    pointersDown.add(e.pointerId); game.held = true; e.preventDefault();
+  });
   const release = (e) => { pointersDown.delete(e.pointerId); if (game) game.held = holding(); };
-  window.addEventListener('pointerup', release);
-  window.addEventListener('pointercancel', release);
+  window.addEventListener('pointerup', (e) => { if (!stickEnd(e)) release(e); });
+  window.addEventListener('pointercancel', (e) => { if (!stickEnd(e)) release(e); });
   window.addEventListener('blur', () => { pointersDown.clear(); keysDown.clear(); if (game) game.held = false; });
   // 아이템을 못 쓰는 이유. 쓸 수 있으면 빈 문자열이다.
   // 미끄럼틀 위인가(규칙: 미끄럼틀에서는 아이템을 쓰지 못한다)
@@ -830,6 +894,9 @@
     el('runView').append(box);
   }
 
+  // 결과 카드가 떠 있는 동안 문서에 표시를 단다. 오류 배너 위치 규칙이 :has() 없이 이 표시를 읽는다(R52 뿌리 5). 표시·숨김 자리가 여럿이라 한 곳에서 지켜본다.
+  new MutationObserver(() => document.body.classList.toggle('run-result-open', !el('runResult').classList.contains('hidden')))
+    .observe(el('runResult'), { attributes: true, attributeFilter: ['class'] });
   window.JuryRunRace = { cam, start, stop, prepare, get game() { return game; }, get programs() { return renderer ? renderer.info.programs.length : 0; }, get prepFails() { return prepFails; }, get prepared() { return prep ? { seed: prep.seed, count: prep.count, map: prep.map.id, course: !!prep.course, plan: !!prep.plan, track: !!prep.track } : null; } };
   window.JuryRunLobby.onStart = (request) => { start(request); return true; };
   window.JuryRunLobby.onPrepare = (info) => prepare(info.seed, info.count, info.map);
@@ -844,7 +911,7 @@
   };
   window.JuryRunLobby.onGo = () => { if (game) { game.waitGo = false; game.last = performance.now(); } };
   window.JuryRunLobby.onState = receive;
-  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {}; game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true }); };
+  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {}; game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true, x: i.x === -1 || i.x === 1 ? i.x : 0 }); };
   window.JuryRunLobby.onLeave = (id) => { if (game) game.remote.set(id, { jump: false, item: false }); };
   window.JuryRunLobby.onNetBack = () => { stop(); el('runResult').classList.add('hidden'); };
 })();

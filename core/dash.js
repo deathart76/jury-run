@@ -138,9 +138,16 @@
     jostlePasser: 0,              //       앞지른 쪽이 받는 밀림
     jostleFrom: ticks(6.5),       //       출발 직후의 무리에서는 일어나지 않는다(맞바람과 같은 시각부터)
     jostleWait: ticks(0.5),       //       같은 두 토끼는 이 시간 안에 다시 부딪치지 않는다(엎치락뒤치락하며 매번 밀리지 않게)
-    skiLift: 0.40, skiPush: 0.55, // 스키점프: 뜨는 세기 = 속도 × 이 값(그냥 탔을 때 / 끝에서 점프를 누르고 있을 때). 19m/s 면 0.95초·18m / 1.3초·25m
+    skiLift: 0.42, skiPush: 0.60, // 스키점프: 뜨는 세기 = 속도 × 이 값(그냥 탔을 때 / 끝에서 점프를 눌렀을 때). 소점프는 조금, 누르면 더 길게(0.40→0.42·0.55→0.60, 사용자 2026-12-30)
+    rampGuardSec: 0.8,            // 도약대 끝에서 이 시간 안에 닿는 자리부터는 일반 점프를 내지 않는다(일반 점프가 뜬 채로 끝을 지나면 스키점프가 취소된다). 이 안에서 누른 점프는 스키 push 로 센다(R49~R52 P1). 값은 일반 점프의 체공 시간(2×jumpSpeed/gravity = 0.727초)보다 길어야 한다 — 0.6 으로 두었더니 가드 밖 1.2~2.4m 띠에서 시작한 점프가 끝을 넘어 스키를 취소했다(R52 판정)
     skiGravity: 16,               // 스키점프로 나는 동안의 중력
     slideOver: 5,                 // 미끄럼틀 위에서만 상한(maxSpeed)보다 이만큼 더 빨라진다(사용자 결정 2026-12-26)
+    // 폭이 있는 맵(공유구역, 계획서 2.4절). 맵의 course.side 가 있을 때만 쓴다.
+    //   토끼의 좌우 자리 u 는 -1(왼쪽 공유구역 한가운데) ~ 0(고유 구역) ~ +1(오른쪽 공유구역 한가운데)로 연속이다. |u| > 0.5 면 공유구역에 든 것이다.
+    sideSpeed: 3.2,               //   좌우 이동 속도(u/초). 고유 구역 한가운데에서 공유구역 한가운데까지 0.31초
+    gateGap: 12,                  //   연속 장애물(줄기둥)의 줄 사이 거리(m). 최고 속도 14m/s 에서 0.86초 — 끝에서 끝(u 2칸, 0.63초)까지 옮길 수 있다
+    bandReach: 0.9,               //   같은 공유구역에서 앞뒤로 이 거리(m) 안이면 어깨싸움이 난다
+    bandWait: ticks(0.6),         //   어깨싸움 뒤 이 시간 동안은 다시 부딪치지 않는다
     glideGrip: 0.15,              // 미끄럼틀을 나온 뒤: 붙은 속도가 천천히 빠진다(초당 0.9m/s)
     slipGrip: 0.15,               // 미끄러짐: 바닥을 못 딛어 속도가 거의 안 바뀐다(관성)
     confuseTicks: ticks(3),       // 혼란: 짧게 누르면 긴 점프, 길게 누르면 짧은 점프
@@ -515,18 +522,18 @@
   // 어떤 성격을 주어도 통과할 수 있는 코스만 나온다(조립과 마지막 검사가 풀이로 확인한다). 성격은 "무엇이 자주 나오고 어디가 촘촘한가"만 바꾼다.
   function courseProfile(options) {
     const o = options || {};
-    if (!o.sections && !o.weights && !o.terrain) return null;
+    if (!o.sections && !o.weights && !o.terrain && !o.side) return null;
     const sections = SECTIONS.map(x => Object.assign({}, x, (o.sections && o.sections[x.name]) || {}, { name: x.name, from: x.from, to: x.to }));
     const w = o.weights || {};
     const weight = new Map(PIECES.map(p => [p.name, p.parts.reduce((a, x) => a + (w[x[0]] == null ? 1 : Math.max(0, w[x[0]])), 0) / p.parts.length]));
-    return { sections, weight, terrain: o.terrain || [] };
+    return { sections, weight, terrain: o.terrain || [], side: o.side || null };
   }
 
   // 지형 구간(계획서 4.14절 "맵의 특성"). 코스의 terrain 은 [{ type, s, end, boost, drop }] 이고 s 순서다.
   //   slide  내리막 미끄럼: 바닥에 마찰이 없다. 속도가 줄지 않고 초당 pull(m/s²)만큼 계속 붙는다(상한은 maxSpeed + slideOver. 구간을 나오면 상한 위의 속도는 바로 빠져서, 구간 뒤 첫 장애물에서는 풀이가 본 속도 범위 안이다). pull 이 0 이면 빙판(들어온 속도 그대로). lift(m)가 있으면 끝이 그만큼 위로 휜 스키점프 도약대다: 끝까지 타면 달려온 속도로 날아오른다. drop 은 내려가는 높이(m, 화면용).
   // 구간 안에는 장애물을 놓지 않는다. 맵의 course.terrain 한 줄: { type, section(구간 이름), length: [최소, 최대], pull, drop }
   const terrainAt = (course, s) => { const list = course.terrain; if (list) for (const z of list) { if (s < z.s) break; if (s < z.end) return z; } return null; };
-  const TERRAIN_LEAD = 3, TERRAIN_OUT = 18, TERRAIN_OUT_RAMP = 45;   // 스키점프는 날아가는 길(최대 25m)과 내려앉아 속도가 빠질 길(14m)이 더 필요하다   // 구간 앞에 비워 두는 길, 구간이 끝난 뒤 첫 장애물까지의 길(m)
+  const TERRAIN_LEAD = 3, TERRAIN_OUT = 18, TERRAIN_OUT_RAMP = 45, TERRAIN_OUT_WEAVE = 8;   // 스키점프는 날아가는 길(최대 약 27m)과 내려앉아 속도가 빠질 길(14m)이 더 필요하다   // 구간 앞에 비워 두는 길, 구간이 끝난 뒤 첫 장애물까지의 길(m)
   function placeTerrain(rng, specs, length) {
     const out = [];
     for (const spec of specs) {
@@ -537,6 +544,18 @@
       if (to <= from) continue;
       const s = Math.round(from + rng() * (to - from));
       if (out.some(z => s < z.end + 20 && s + len > z.s - 20)) continue;
+      if (spec.type === "weave") {
+        // 연속 장애물(줄기둥): gateGap 마다 한 줄. 줄마다 레인의 세 자리(왼쪽 공유·고유·오른쪽 공유) 가운데 일부를 막는다. 뛰어넘지 못하고 빈 자리로 옮겨 지나간다.
+        // 공유구역 i 는 레인 i 와 그 오른쪽 이웃 사이의 띠다(고리). 어느 레인이든 "고유 자리와 오른쪽 공유구역이 함께 막히지 않는다"만 지키면 달리는 수가 몇이든 빈 자리가 있다.
+        const rows = [];
+        for (let at = s + 6; at + 4 <= s + len; at += RULES.gateGap) {
+          const band = Array.from({ length: RULES.lanes }, () => rng() < 0.4);
+          const own = band.map(blocked => !blocked && rng() < 0.6);
+          rows.push({ s: Math.round(at * 20) / 20, own, band });
+        }
+        out.push({ type: "weave", s, end: Math.round(s + len), out: TERRAIN_OUT_WEAVE, rows });
+        continue;
+      }
       out.push({ type: spec.type, s, end: Math.round(s + len), pull: spec.pull || 0, drop: spec.drop || 0, lift: spec.lift || 0, out: spec.lift ? TERRAIN_OUT_RAMP : TERRAIN_OUT });
     }
     return out.sort((a, b) => a.s - b.s);
@@ -619,6 +638,11 @@
     }
     const made = { length, pieces, obstacles, itemRows: RULES.itemRows.filter(s => s < length), build };
     if (terrain.length) made.terrain = terrain;
+    if (profile && profile.side) {
+      made.side = { band: profile.side.band || 0.5 };
+      made.gates = [];
+      for (const z of terrain) if (z.type === "weave") for (const row of z.rows) made.gates.push(Object.assign({ id: made.gates.length }, row));
+    }
     return made;
   }
 
@@ -649,7 +673,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, glide: false, ramp: false, ski: false,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -697,6 +721,7 @@
       // 방해물은 이 구간 밖의 레인을 고르지 않고, 화면(dash/track.js)은 이 구간만 그린다. 여덟이 달리면 0~7 전부다.
       this.laneFirst = first;
       this.laneCount = n;
+      this.bandTaken = new Map();   // 폭이 있는 맵: 풍선 줄·공유구역마다 먼저 받은 토끼
       this.runners = opt.players.map((p, i) => createRunner(p.id, i, lanes[i]));
       this.byId = new Map(this.runners.map(r => [r.id, r]));
       if (this.byId.size !== n) throw Error("참가자 id가 겹칩니다.");
@@ -728,7 +753,7 @@
     // 눌린 조작을 보낼 입력으로 바꾼다. held·tapped 는 { jump, item } 불리언.
     readInput(held, tapped, tick) {
       if (this.phase !== "racing") return null;
-      return { t: tick === undefined ? this.tick : tick, jump: !!(held && held.jump) || !!(tapped && tapped.jump), item: !!(tapped && tapped.item) };
+      return { t: tick === undefined ? this.tick : tick, jump: !!(held && held.jump) || !!(tapped && tapped.jump), item: !!(tapped && tapped.item), x: held && held.x ? (held.x < 0 ? -1 : 1) : 0 };
     }
 
     // 받은 입력을 검사해 새 객체로 만든다. 형식이 틀리면 null.
@@ -737,7 +762,9 @@
       const t = raw.t;
       if (!Number.isInteger(t) || t < 0 || t > ticks(RULES.limit) + HZ) return null;
       if (typeof raw.jump !== "boolean" || typeof raw.item !== "boolean") return null;
-      return { t, jump: raw.jump, item: raw.item };
+      // x 는 좌우 이동(-1 왼쪽, 0, 1 오른쪽). 폭이 있는 맵에서만 받고, 그 밖의 맵에서는 버린다.
+      if (this.course.side && raw.x !== undefined && raw.x !== -1 && raw.x !== 0 && raw.x !== 1) return null;
+      return raw.x === undefined || !this.course.side ? { t, jump: raw.jump, item: raw.item } : { t, jump: raw.jump, item: raw.item, x: raw.x };
     }
 
     out(id) {
@@ -1040,6 +1067,12 @@
     advance(r, t, input, ctx, ev) {
       if (r.out || r.finishTime !== null) return;
 
+      // 좌우 이동(폭이 있는 맵). 넘어짐·스턴·로켓 중에는 움직이지 못한다.
+      if (this.course.side) {
+        r.steer = input.x || 0;
+        if (r.steer && t >= r.stumbleUntil && t >= r.stunUntil && r.rocketUntil === 0) r.u = Math.max(-1, Math.min(1, r.u + r.steer * RULES.sideSpeed * DT));
+      }
+
       // 날아온 솜사탕.
       for (const shot of this.shots) {
         if (shot.target !== r.id || shot.hitTick !== t) continue;
@@ -1162,12 +1195,13 @@
       // 미끄럼틀(지형 slide): 바닥에 마찰이 없다. 속도는 목표 속도로 끌려가지 않고(줄지 않는다) 경사가 당기는 만큼(pull) 계속 붙는다. 상한은 maxSpeed.
       // 구간을 나온 뒤에도 붙은 속도는 관성으로 천천히 빠진다(glide). 넘어지거나 스턴에 걸리면 평소대로 멈춘다.
       const ground = !stumbling && !stunned ? terrainAt(this.course, r.s) : null;
-      if (ground && ground.type === "slide") { r.v = Math.min(RULES.maxSpeed + RULES.slideOver, Math.max(r.v, RULES.stumbleSpeed) + ground.pull * DT); r.glide = true; r.halted = false; r.ramp = !!ground.lift; }
+      if (ground && ground.type === "slide") { r.v = Math.min(RULES.maxSpeed + RULES.slideOver, Math.max(r.v, RULES.stumbleSpeed) + ground.pull * DT); r.glide = true; r.halted = false; r.ramp = !!ground.lift; r.rampLeft = ground.lift ? ground.end - r.s : 0; if (!ground.lift) r.rampPush = false; }
       else {
         // 스키점프: 끝이 위로 휜 미끄럼틀(lift 가 있는 구간)을 땅에 붙은 채 끝까지 타면 달려온 속도로 날아오른다(발판이 튕겨 주는 것이 아니다).
         // 뜨는 세기는 속도에 비례한다. 도약대 끝에서 점프를 누르고 있으면 더 크게 뜬다. 나는 동안은 중력이 약하고(skiGravity) 속도가 줄지 않는다.
         if (r.ramp && r.grounded && !stumbling && !stunned && r.s < this.course.length) {
-          const push = !!input.jump;
+          const push = !!input.jump || r.rampPush;
+          r.rampPush = false;
           r.airTicks = RULES.tapMaxTicks + 1; r.released = !input.jump; r.tumble = false; r.bufferTick = -1; r.coyote = 0;
           r.airV = Math.max(r.v, RULES.minAirSpeed);
           r.tramp = false; r.padJump = false; r.cut = true; r.ski = true;
@@ -1175,7 +1209,7 @@
           if (push) r.flow = Math.min(RULES.flowMax, r.flow + 1);
           this.emit(ev, "jump", r, t, { ski: true, push });
         } else if (r.grounded) r.ski = false;
-        r.ramp = false;
+        r.ramp = false; r.rampPush = false;
         if (r.glide && (stumbling || stunned || r.v <= target)) r.glide = false;
         // 상한(maxSpeed)을 넘은 속도는 미끄럼틀을 나오자마자 평소 마찰로 빨리 빠진다(풀이가 통과를 확인한 속도 범위는 상한까지다. 구간 뒤 TERRAIN_OUT 안에서 상한 아래로 돌아온다). 그 아래는 관성으로 천천히 빠진다. 공중에서도 같다.
         const over = r.v > RULES.maxSpeed || (!r.grounded && r.airV > RULES.maxSpeed);
@@ -1190,7 +1224,10 @@
         const pit = this.pitUnder(r, t);
         r.coyote = pit ? r.coyote + 1 : 0;
         if (pit && r.coyote > RULES.coyoteTicks) { this.startFall(r, t, pit, ctx, ev); return; }
-        if (r.bufferTick >= t && t >= r.jumpFrom && !locked) {
+        const rampGuard = r.ramp && r.rampLeft <= r.v * RULES.rampGuardSec;   // 도약대 끝이 가깝다: 일반 점프는 내지 않고 끝에서 스키점프로 보낸다
+        // 삼킨 점프를 같은 틱 값으로 push 로 기억한다(입력 가장자리에서 읽으면 한 틱 늦은 rampLeft 라 경계 띠에서 push 가 소실됐다 — R52 부분 리뷰)
+        if (rampGuard && r.bufferTick >= t && t >= r.jumpFrom && !locked) r.rampPush = true;
+        if (r.bufferTick >= t && t >= r.jumpFrom && !locked && !rampGuard) {
           r.airTicks = 0;
           r.released = !input.jump;
           r.tumble = false;
@@ -1336,8 +1373,57 @@
     }
 
     // 풍선 줄과 결승선.
+    // 폭이 있는 맵에서 토끼가 선 자리. 0 = 고유 구역, 그 밖에는 공유구역 번호 + 1(공유구역 i 는 레인 i 와 오른쪽 이웃 사이, 맨 끝 레인의 오른쪽은 맨 앞 레인의 왼쪽과 같은 띠다).
+    seatOf(r) {
+      if (r.u > 0.5) return r.lane + 1;
+      if (r.u < -0.5) return (r.lane > this.laneFirst ? r.lane - 1 : this.laneFirst + this.laneCount - 1) + 1;
+      return 0;
+    }
+
+    // 어깨싸움: 같은 공유구역에 앞뒤로 가까이 든 두 토끼 가운데 뒤쪽이 제 고유 구역으로 밀려난다. 그 틱의 자리로 한 번만 정한다.
+    shoulder(t, sink) {
+      const inBand = this.runners.filter(r => !r.out && r.finishTime === null && t >= r.bandUntil && this.seatOf(r) > 0);
+      for (let i = 0; i < inBand.length; i++) for (let j = i + 1; j < inBand.length; j++) {
+        const a = inBand[i], b = inBand[j];
+        if (t < a.bandUntil || t < b.bandUntil || this.seatOf(a) !== this.seatOf(b) || Math.abs(a.s - b.s) > RULES.bandReach) continue;
+        const back = a.s < b.s || (a.s === b.s && a.order > b.order) ? a : b, front = back === a ? b : a;
+        back.u = back.u > 0 ? 0.45 : -0.45;
+        a.bandUntil = b.bandUntil = t + RULES.bandWait;
+        const ev = [];
+        this.emit(ev, "shoulder", back, t, { ref: "s" + t + ":" + front.id, by: front.id });
+        this.record(back, ev, sink);
+      }
+    }
+
     afterMove(r, t, speed, ev) {
       const rows = this.course.itemRows;
+      // 줄기둥: 지나는 순간 선 자리가 막혀 있으면 걸린다(뛰어넘지 못한다). 넘어짐·스턴·무적·로켓 중에는 그냥 지난다.
+      const gates = this.course.gates;
+      while (gates && r.gi < gates.length && r.s >= gates[r.gi].s) {
+        const g = gates[r.gi], seat = this.seatOf(r);
+        const blocked = seat === 0 ? g.own[r.lane] : g.band[seat - 1];
+        const free = t < r.stumbleUntil || t < r.stunUntil || r.ghost || r.rocketUntil !== 0 || t < r.immuneUntil;
+        if (blocked && !free) this.strike(r, t, this.ctxNow.get(r.id), ev, "g" + g.id, "trip");
+        else if (!blocked) { r.flow = Math.min(RULES.flowMax, r.flow + 1); r.clears += 1; this.emit(ev, "clear", r, t, { ref: "g" + g.id }); }
+        r.gi += 1;
+      }
+      // 폭이 있는 맵의 풍선 줄: 고유 자리의 풍선은 그 레인의 것이고, 공유구역의 풍선은 먼저 닿은 한 명만 받는다(들고 있는 사람이 닿으면 풍선은 남는다).
+      if (this.course.side) {
+        while (r.ri < rows.length && r.s >= rows[r.ri]) {
+          const seat = this.seatOf(r), key = r.ri * 16 + seat;
+          const taker = seat === 0 ? undefined : this.bandTaken.get(key);
+          if (!r.item && (taker === undefined || taker === r.id)) {
+            const c = this.ctxNow.get(r.id);
+            const pos = (c.rank + 0.5) / c.count;
+            const row = RULES.itemTable[pos < 0.25 ? 0 : pos < 0.625 ? 1 : 2];
+            const item = RULES.itemNames[Base.pickWeighted(row, Base.hash(this.seed ^ 0x3c6ef372, seat === 0 ? r.order : 100 + seat, r.ri) / 4294967296)];
+            r.item = item;
+            if (seat) this.bandTaken.set(key, r.id);
+            this.emit(ev, "pickup", r, t, { ref: "r" + r.ri + (seat ? "b" + (seat - 1) : ""), item, band: seat ? seat - 1 : undefined });
+          }
+          r.ri += 1;
+        }
+      }
       while (r.ri < rows.length && r.s >= rows[r.ri]) {
         if (!r.item) {
           let item = r.rolled[r.ri];
@@ -1380,7 +1466,7 @@
       for (const r of this.runners) {
         if (r.out || r.finishTime !== null) continue;
         const given = inputs && inputs[r.id];
-        const input = { jump: given ? !!given.jump : r.held, item: !!(given && given.item) };
+        const input = { jump: given ? !!given.jump : r.held, item: !!(given && given.item), x: given && given.x !== undefined ? (given.x < 0 ? -1 : given.x > 0 ? 1 : 0) : r.steer };
         const ctx = this.ctxNow.get(r.id);
         this.activeNow = this.sortedNow.filter(x => !x.out && x.finishTime === null);
         this.entryNow = { tick: t, state: null, input, ctx, active: this.activeNow };
@@ -1392,6 +1478,7 @@
         this.advance(r, t, input, ctx, ev);
         this.record(r, ev, tickEvents);
       }
+      if (this.course.side) this.shoulder(t, tickEvents);
       this.applyGlobal(tickEvents, t);
       this.tick = t + 1;
       this.schedule(this.tick);
@@ -1452,7 +1539,7 @@
       const saved = { sorted: this.sortedNow, ctx: this.ctxNow };
       for (let i = index; i < h.length; i++) {
         const entry = h[i];
-        entry.input = { jump: edge.jump === undefined ? entry.input.jump : !!edge.jump, item: entry.input.item };
+        entry.input = { jump: edge.jump === undefined ? entry.input.jump : !!edge.jump, item: entry.input.item, x: entry.input.x };   // 좌우 이동은 되돌리지 않는다(공유구역의 일은 그 틱의 자리로 한 번만 정한다)
         entry.state = cloneRunner(r);
         this.ctxNow = new Map([[id, entry.ctx]]);
         this.activeNow = entry.active;
@@ -1622,13 +1709,14 @@
         time: t * DT,
         phase: this.phase,
         lanes: { first: this.laneFirst, count: this.laneCount },   // 길이 가진 레인 구간(달리는 수만큼)
+        bands: this.course.side ? Array.from(this.bandTaken.keys()) : undefined,   // 폭이 있는 맵: 누가 받아 간 공유구역 풍선(줄 번호 × 16 + 공유구역 번호 + 1)
         countdown: this.countdownLeft * DT,
         winner: this.winner,
         reason: this.reason,
         climax: this.climax,
         ranks: this.ranks.slice(),
         players: this.runners.map(r => ({
-          id: r.id, lane: r.lane, s: r.s, x: r.x, y: r.y, vy: r.vy, v: r.v, push: r.push, flow: r.flow,
+          id: r.id, lane: r.lane, u: r.u, s: r.s, x: r.x, y: r.y, vy: r.vy, v: r.v, push: r.push, flow: r.flow,
           state: this.stateOf(r, t),
           item: r.item,
           shield: this.shielded(r, t) ? r.shield : 0,

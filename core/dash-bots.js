@@ -16,12 +16,15 @@
   // 등급 0이 가장 숙련된 봇이다.
   const profiles = Object.freeze(Array.from({ length: 8 }, (_, i) => Object.freeze({
     grade: i,
-    reactionMs: Math.round(80 + i * 320 / 7),
+    reactionMs: [80, 169, 257, 346, 434, 540, 700, 800][i],
     timingErrorMs: Math.round(14 + i * 84 / 7),
     wrongJump: lerp(0.01, 0.08, i / 7),
     mash: lerp(0.01, 0.06, i / 7),
     trampoline: lerp(0.95, 0.6, i / 7),   // 푸딩을 밟고 뛸 확률. 밟지 않으면 걸리는 규칙(2026-12-23)이 생겨 전보다 높였다(이전 0.8 → 0.3).
-    watchesLane: i < 4
+    watchesLane: i < 4,
+    // 정적 장애물을 알아차리는 거리(m). 아래 단계일수록 늦게 본다. 거리만 줄여서는 승률이 움직이지 않아서(R52 §9.3 실측)
+    // 시야에 들어온 뒤 reactionMs 가 지나야 알아차리는 지연과 함께 쓴다(사용자 지시 2026-12-31: 봇의 인지범위를 줄인다).
+    sight: [40, 40, 40, 32, 26, 20, 14, 12][i]
   })));
 
   const names = ["연습 토끼 1", "연습 토끼 2", "연습 토끼 3", "연습 토끼 4", "연습 토끼 5", "연습 토끼 6", "연습 토끼 7", "연습 토끼 8"];
@@ -43,12 +46,14 @@
       while (u < 1e-12) u = random();
       return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random());
     };
-    const bots = new Map(contestants.map(c => [c.id, {
+    const bots = new Map(contestants.map((c, ci) => [c.id, {
       profile: profiles[c.grade === undefined ? 0 : c.grade],
       hold: 0,
       plan: null,
       memo: new Map(),      // 장애물별로 한 번만 뽑는 값(오차, 실수 여부)
       seen: new Map(),      // 방해물을 알아차리는 틱
+      seenObs: new Map(),   // 코스에 고정된 장애물을 알아차리는 틱
+      gate: 0, side: ci % 2 ? -1 : 1,     // 폭이 있는 맵: 다음 줄기둥 번호, 풍선을 노릴 때 나가는 쪽(-1 왼쪽, 1 오른쪽. 아래에서 정한다)
       itemAt: -1,
       confAt: -1,
       hadItem: null,
@@ -66,8 +71,12 @@
       const list = [];
       const obstacles = course.obstacles;
       while (bot.next < obstacles.length && obstacles[bot.next].end < p.s - 2) bot.next++;
-      for (let i = bot.next; i < obstacles.length && obstacles[i].s < p.s + 40; i++) {
+      for (let i = bot.next; i < obstacles.length && obstacles[i].s < p.s + bot.profile.sight; i++) {
         const o = obstacles[i];
+        // 시야에 들어온 틱부터 방해물과 같은 지연(reactionMs + 0.15초)이 지나야 알아차린다. bot.next 전진 조건은 그대로 둔다.
+        let at = bot.seenObs.get(o.id);
+        if (at === undefined) { at = snap.tick + Math.ceil((bot.profile.reactionMs / 1000 + 0.15) * HZ); bot.seenObs.set(o.id, at); }
+        if (snap.tick < at) continue;
         list.push({ key: "o" + o.id, type: o.type, s: o.s, end: o.end, h0: o.h0, h1: o.h1, u0: o.u0, u1: o.u1, piece: o.piece });
       }
       for (const h of snap.hazards) {
@@ -146,6 +155,28 @@
         const out = { jump: false, item: false };
         result[p.id] = out;
         if (p.state === "done" || p.state === "out") continue;
+
+        // 폭이 있는 맵(공유구역): 좌우 자리를 고른다. 줄기둥이 시야(prof.sight)에 들어오면 지금 자리에서 가장 가까운 빈 자리로 옮기고,
+        // 아이템이 없고 풍선 줄이 가까우면 공유구역으로 나가 선착순 풍선을 노린다(2026-12-31 300판: 모두 나가면 어깨싸움 판당 23.7회·최하위 4.0%, 아무도 안 나가면 0회·5.0%, 같은 날 기본 맵은 3.3%). 그 밖에는 고유 구역으로 돌아온다.
+        if (course.side) {
+          const gates = course.gates || [];
+          while (bot.gate < gates.length && gates[bot.gate].s <= p.s) bot.gate++;
+          const g = gates[bot.gate];
+          const left = p.lane > snap.lanes.first ? p.lane - 1 : snap.lanes.first + snap.lanes.count - 1;
+          let want = 0;
+          if (g && g.s - p.s < prof.sight) {
+            const open = [];
+            if (!g.own[p.lane]) open.push(0);
+            if (!g.band[p.lane]) open.push(1);
+            if (!g.band[left]) open.push(-1);
+            want = open.sort((a, b) => Math.abs(a - p.u) - Math.abs(b - p.u))[0] || 0;
+          } else if (!p.item) {
+            const row = course.itemRows.find(x => x > p.s);
+            if (row !== undefined && row - p.s < 18) want = bot.side;
+          }
+          const diff = want - p.u;
+          out.x = Math.abs(diff) > 0.06 ? Math.sign(diff) : 0;
+        }
 
         // 방해물은 예고가 뜬 뒤 "반응 지연 + 0.15초"가 지나야 대응을 계획할 수 있다.
         let danger = false;

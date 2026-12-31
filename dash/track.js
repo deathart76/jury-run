@@ -329,6 +329,36 @@
         }
       }
     }
+    // 폭이 있는 맵(공유구역, 계획서 2.4절). 레인 폭은 그대로 두고, 레인 경계를 가운데로 한 띠(폭 = 레인 폭 × side.band)가 공유구역이다.
+    // 띠는 바닥 표시로 깔고(맵의 shared.road 두 색), 맨 끝 두 레인의 바깥 띠는 서로 같은 띠다(고리). 줄기둥은 줄마다 막힌 자리에 선다.
+    if (course.side) {
+      const bw = W * course.side.band, colors = (map.shared && map.shared.road) || ["#fff1c9", "#ffe2a6"];
+      const edges = [];
+      for (let lane = LANE_FIRST; lane <= lanes; lane++) edges.push(laneX(lane) - W / 2);
+      for (const f of floors) for (const [a, b] of cut(f.s0, f.s1, TILE * 2)) {
+        const row = Math.floor((a + 1e-6) / (TILE * 2));
+        edges.forEach((x, i) => {
+          const outer = i === 0 || i === edges.length - 1;
+          slab("mark", a, b, outer ? x + (i === 0 ? bw / 4 : -bw / 4) : x, outer ? bw / 2 : bw, 0, MARK - 0.002, colors[(row + i) & 1]);
+        });
+      }
+      const POLE = 2.6, PW = bw * 0.8;
+      const pole = (g, x, wide) => {
+        rim(g.s, g.s + 0.6, x, wide, 0, POLE);
+        for (let i = 0; i < 4; i++) slab("solid", g.s, g.s + 0.6, x, wide, i * POLE / 4, (i + 1) * POLE / 4, P.arch.bar[i & 1]);
+        shade(g.s, g.s + 0.6, x, wide);
+      };
+      for (const g of course.gates || []) {
+        for (let lane = LANE_FIRST; lane < lanes; lane++) {
+          if (g.own[lane]) pole(g, laneX(lane), PW);
+          if (g.band[lane]) {
+            // 오른쪽 띠. 맨 끝 레인의 오른쪽 띠는 맨 앞 레인의 왼쪽 띠와 같으므로 양 끝에 반쪽씩 세운다
+            if (lane < lanes - 1) pole(g, laneX(lane) + W / 2, PW);
+            else { pole(g, laneX(lane) + W / 2 - PW / 4, PW / 2); pole(g, laneX(LANE_FIRST) - W / 2 + PW / 4, PW / 2); }
+          }
+        }
+      }
+    }
     // 구덩이: 구멍으로 읽혀야 한다. ① 끊긴 길 밑에 먹색 바닥을 깔고 건너편 벽(길의 단면)을 먹색으로 칠해 "깊은 구멍"이 보이게 한다
     // ② 앞뒤 가장자리에는 경고색·흰색을 번갈아 칠한 줄무늬 띠(공사장 안전 띠)를 두른다 ③ 끊긴 자리 밑에서 구름이 삐져나온다(길 높이보다 낮아 건널 거리는 그대로 보인다)
     const TAPE = 8, TAPE_W = HALF_TRACK * 2 / TAPE;
@@ -357,7 +387,8 @@
     for (const zone of map.zones) {
       const z0 = zone === map.zones[0] ? start : zone.from;
       const z1 = zone === map.zones[map.zones.length - 1] ? end : zone.to;
-      for (const [a, b] of cut(z0, z1, CHUNK)) {
+      // 턱은 곡선을 따라가야 해서 노면과 같은 TILE(4m) 로 자른다. CHUNK(40m) 로 자르면 상자 하나가 현이 되어 굽은 길에서 2~4m 어긋난다(R49 P2).
+      for (const [a, b] of cut(z0, z1, TILE)) {
         for (const side of [-1, 1]) slab("curb", a, b, side * (HALF_TRACK + 0.15), 0.3, -0.12, map.lane.curbHeight, zone.curb);
       }
     }
@@ -467,6 +498,15 @@
       for (let lane = LANE_FIRST; lane < lanes; lane++) {
         balloons.push({ row, lane, s, x: laneX(lane), y: 1.45, d: 0.6, tied: !pits.some(p => s > p.s0 && s < p.s1), c: P.pickup });
       }
+      // 폭이 있는 맵: 공유구역(레인 경계의 띠)마다 풍선 하나. 먼저 닿은 한 명만 받으므로 색을 달리한다(노랑). 맨 끝의 띠는 고리라 양 끝에 하나씩 그린다(같은 풍선).
+      if (course.side) {
+        for (let lane = LANE_FIRST; lane < lanes; lane++) {
+          const other = lane < lanes - 1 ? lane + 1 : LANE_FIRST;
+          const one = x => balloons.push({ row, lane, other, band: lane, s, x, y: 1.75, d: 0.68, tied: !pits.some(p => s > p.s0 && s < p.s1), c: P.balloon[7] });
+          one(laneX(lane) + W / 2);
+          if (lane === lanes - 1 && LANE_COUNT > 1) one(laneX(LANE_FIRST) - W / 2);
+        }
+      }
     });
 
     // 출발·결승 문과 바닥의 바둑판 띠
@@ -515,11 +555,13 @@
     }
     if (map.finish) place(map.finish.prefab, end + map.finish.behind, 0, -0.6, 0);
 
-    // 시야를 가릴 수 있는 장애물(벽·가로대·터널·창틀): 막는 높이 구간(h)과, 바로 뒤에 이어지는 다음 장애물의 시작 거리·높이(next).
-    // 카메라는 토끼 6.4m 뒤 3.3m 높이에서 보므로 높이 1.5m 벽은 그 뒤 10m 남짓을, 가로대(2.3m)와 창틀의 윗가로대(2.7m)는 더 먼 길을 가린다.
+    // 시야를 가릴 수 있는 장애물(가로대·창틀): 막는 높이 구간(h)과, 바로 뒤에 이어지는 다음 장애물의 시작 거리·높이(next).
+    // 카메라는 토끼 5.0m 뒤 2.7m 높이에서 보므로(game/race.js 의 cam.back·cam.up) 높이 1.5m 벽은 그 뒤 10m 남짓을, 가로대(2.3m)와 창틀의 윗가로대(2.7m)는 더 먼 길을 가린다.
     // 정말 시선이 막힐 때만 반투명으로 바꾼다(build 의 ghostFor, 판정은 sightBlocked)
+    // 벽은 비침 대상이 아니다(2026-12-27 사용자 지시, R49): 멀리서 비치다가 7m 에서 갑자기 실물이 되면 "나타나는 것"처럼 보인다. 벽은 항상 실물로 그린다.
+    // 가로대·창틀은 가림 구간이 길어 그대로 비친다. 고리는 원래 대상이 아니다. 네 종류를 달리 다룬다.
     const ordered = course.obstacles.slice().sort((a, b) => a.s - b.s);
-    const ghostable = course.obstacles.filter(o => o.type === "wall" || o.type === "arch" || o.type === "window").map(o => {
+    const ghostable = course.obstacles.filter(o => o.type === "arch" || o.type === "window").map(o => {
       const next = ordered.find(q => q.s > o.s + 1e-9);
       return { id: o.id, type: o.type, s0: o.s, s1: o.end, h: o.type === "window" ? [[o.h0, o.h1], [o.u0, o.u1]] : [[o.h0, o.h1]], next: next ? { s: next.s, top: next.h1 || 0 } : null };
     });
@@ -1258,7 +1300,8 @@
       ringRim.instanceMatrix.needsUpdate = true;
 
       plan.balloons.forEach((b, n) => {
-        const taken = view.rows && view.rows[b.lane] > b.row;
+        const taken = b.band === undefined ? view.rows && view.rows[b.lane] > b.row
+          : (view.bands && view.bands.has(b.row * 16 + b.band + 1)) || (view.rows && view.rows[b.lane] > b.row && view.rows[b.other] > b.row);
         const near = b.s > s - 24 && b.s < s + map.fog.far;
         if (taken || !near) { for (const m of [balloon, balloonRim, gift, string]) m.setMatrixAt(n, hidden); return; }
         const y = b.y + Math.sin(view.time * 2.2 + b.lane * 0.9 + b.row) * 0.08;
