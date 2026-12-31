@@ -3055,3 +3055,30 @@ body.run-result-open .oops {
   background: #c84e7ad9;
   border: 2px solid #fff;
 }
+
+/* 속도선: 미끄럼틀에서 아주 빠를 때 화면 가장자리에 흐르는 줄. 가운데(토끼와 앞길)는 비운다. 세기는 game/race.js 가 opacity 로 준다. */
+.run-speed {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: repeating-conic-gradient(from 0deg at 50% 62%, #ffffff00 0deg 5deg, #ffffffcc 5deg 5.6deg, #ffffff00 5.6deg 11deg);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 62%, transparent 42%, #000 78%);
+  mask-image: radial-gradient(ellipse at 50% 62%, transparent 42%, #000 78%);
+  transition: opacity 0.2s;
+}
+/* 어깨싸움: 화면을 옆으로 한 번 툭 친다 */
+.run-view.fx-bump canvas {
+  animation: run-bump 0.22s ease-out;
+}
+@keyframes run-bump {
+  0% { transform: translateX(0); }
+  30% { transform: translateX(7px); }
+  60% { transform: translateX(-4px); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-speed { display: none; }
+  .run-view.fx-bump canvas { animation: none; }
+}

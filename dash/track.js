@@ -329,6 +329,24 @@
         }
       }
     }
+    // 지형 표시(바닥). 사다리는 가로대를 촘촘히 깔고, 굽잇길은 굽은 쪽 가장자리에 경고색 띠를 두른다(어느 쪽 키인지가 길에서 읽히게), 오르막은 앞쪽을 가리키는 줄을 깐다.
+    for (const z of course.terrain || []) {
+      if (z.type === "ladder") {
+        for (let at = z.s; at < z.end; at += 0.5) slab("mark", at, at + 0.14, 0, HALF_TRACK * 2, 0, MARK + 0.004, P.ink);
+        for (const side of [-1, 1]) slab("mark", z.s, z.end, side * (HALF_TRACK - 0.08), 0.16, 0, MARK + 0.006, P.ink);
+      } else if (z.type === "curve") {
+        for (const [a, b] of cut(z.s, z.end, TILE)) if (Math.floor(a / TILE) & 1) slab("mark", a, b, z.dir * (HALF_TRACK - 0.25), 0.5, 0, MARK + 0.004, P.warn);
+      } else if (z.type === "decks") {
+        // 다층 발판: 위층은 살만 있는 다리로 그린다(아래층의 내 토끼를 가리지 않게). 발판 앞 도약 표시는 바닥의 경고색 띠다(여기서 뛴다).
+        for (const p of z.plats) {
+          for (let at = p.s; at < p.end - 0.2; at += 0.9) slab("solid", at, at + 0.28, 0, HALF_TRACK * 2, z.h - 0.12, z.h, P.balloon[(Math.round(at / 0.9)) & 7]);
+          for (const side of [-1, 1]) { slab("solid", p.s, p.end, side * (HALF_TRACK - 0.06), 0.12, z.h - 0.16, z.h + 0.04, P.ink); for (const ps of [p.s + 0.1, p.end - 0.1]) slab("solid", ps - 0.08, ps + 0.08, side * (HALF_TRACK + 0.1), 0.16, 0, z.h, P.ink); }
+          for (let at = p.s - RULES.deckPad; at < p.s - 0.4; at += 0.8) slab("mark", at, at + 0.4, 0, HALF_TRACK * 2, 0, MARK + 0.004, P.warn);
+        }
+      } else if (z.type === "climb") {
+        for (let at = z.s + 1; at < z.end; at += 3) slab("mark", at, at + 0.2, 0, HALF_TRACK * 1.6, 0, MARK + 0.004, P.shade);
+      }
+    }
     // 폭이 있는 맵(공유구역, 계획서 2.4절). 레인 폭은 그대로 두고, 레인 경계를 가운데로 한 띠(폭 = 레인 폭 × side.band)가 공유구역이다.
     // 띠는 바닥 표시로 깔고(맵의 shared.road 두 색), 맨 끝 두 레인의 바깥 띠는 서로 같은 띠다(고리). 줄기둥은 줄마다 막힌 자리에 선다.
     if (course.side) {

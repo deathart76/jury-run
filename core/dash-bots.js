@@ -53,7 +53,7 @@
       memo: new Map(),      // 장애물별로 한 번만 뽑는 값(오차, 실수 여부)
       seen: new Map(),      // 방해물을 알아차리는 틱
       seenObs: new Map(),   // 코스에 고정된 장애물을 알아차리는 틱
-      gate: 0, side: ci % 2 ? -1 : 1,     // 폭이 있는 맵: 다음 줄기둥 번호, 풍선을 노릴 때 나가는 쪽(-1 왼쪽, 1 오른쪽. 아래에서 정한다)
+      zone: -1, zoneAt: 0, dashAt: 0, ski: -1, deck: -1, hop: -1, gate: 0, side: ci % 2 ? -1 : 1,     // 폭이 있는 맵: 다음 줄기둥 번호, 풍선을 노릴 때 나가는 쪽(-1 왼쪽, 1 오른쪽. 아래에서 정한다)
       itemAt: -1,
       confAt: -1,
       hadItem: null,
@@ -155,6 +155,41 @@
         const out = { jump: false, item: false };
         result[p.id] = out;
         if (p.state === "done" || p.state === "out") continue;
+
+        // 방향키(지형). 굽잇길에서는 굽은 쪽을 누르고, 사다리에서는 ↑ 를 누르고 있고, 오르막에 들어서면 ↑ 를 한 번 눌러 가속한다.
+        // 아래 단계일수록 늦게 알아차린다(구간에 들어선 뒤 반응 지연만큼 지나서 누른다). 평지의 가속은 모든 단계가 쓴다(윗단계 넷만 쓰게 했더니 200판에서 아랫단계 승률이 0.5~4%로 떨어졌다).
+        {
+          const z = course.terrain ? Core.terrainAt(course, p.s) : null;
+          // 스키점프 도약대: 끝이 가까우면 점프를 눌러 더 멀리 난다(도약대마다 한 번 정한다. 윗단계일수록 잘 누른다: 맨 위 100%, 맨 아래 20%)
+          if (z && z.type === "slide" && z.lift && bot.ski !== z.s && z.end - p.s < p.v * 0.5) {
+            bot.ski = z.s;
+            if (random() < 1 - (prof.reactionMs - 80) / 400) bot.hold = Math.ceil(0.6 * HZ);
+          }
+          // 다층 발판: 도약 표시에서 뛰어 위층에 오르고, 발판 끝에서 다시 뛰어 건넌다(발판마다 한 번 정한다. 윗단계일수록 잘 탄다)
+          if (z && z.type === "decks") {
+            const plat = z.plats.find(q => q.end > p.s);
+            const on = Core.deckAt(z, p.s);
+            if (plat && p.y <= 0 && p.s >= plat.s - 3 && p.s < plat.s - 0.8 && bot.deck !== plat.s) {
+              bot.deck = plat.s;
+              if (random() < 1 - (prof.reactionMs - 80) / 500) bot.hold = 3;
+            } else if (on && p.y > 1 && on.end - p.s < p.v * 0.12 && bot.hop !== on.s) {
+              bot.hop = on.s;
+              if (random() < 1 - (prof.reactionMs - 80) / 500) bot.hold = 3;
+            }
+          }
+          if (z && z.type !== "slide" && z.type !== "weave" && z.type !== "decks") {
+            if (bot.zone !== z.s) { bot.zone = z.s; bot.zoneAt = snap.tick + Math.ceil(prof.reactionMs / 1000 * HZ); }
+            if (snap.tick >= bot.zoneAt) {
+              if (z.type === "curve") out.x = z.dir;
+              else if (z.type === "ladder") out.up = true;
+              else if (z.type === "climb") out.up = (snap.tick - bot.zoneAt) % (Core.RULES.dashWait + 6) < 3;
+            }
+          } else if (!z && snap.tick >= bot.dashAt) {
+            // 평지: 다음 장애물이 멀 때만 가속을 쓴다
+            const o = course.obstacles[bot.next];
+            if (!o || o.s - p.s > 20) { out.up = true; bot.dashAt = snap.tick + Core.RULES.dashWait + Math.ceil(random() * 2 * HZ); }
+          }
+        }
 
         // 폭이 있는 맵(공유구역): 좌우 자리를 고른다. 줄기둥이 시야(prof.sight)에 들어오면 지금 자리에서 가장 가까운 빈 자리로 옮기고,
         // 아이템이 없고 풍선 줄이 가까우면 공유구역으로 나가 선착순 풍선을 노린다(2026-12-31 300판: 모두 나가면 어깨싸움 판당 23.7회·최하위 4.0%, 아무도 안 나가면 0회·5.0%, 같은 날 기본 맵은 3.3%). 그 밖에는 고유 구역으로 돌아온다.

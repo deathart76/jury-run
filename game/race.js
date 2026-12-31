@@ -347,7 +347,7 @@
       request, map, race, course, track, plan, control, actors, mine, boxGeo, net, guest,
       waitGo: !!net, sentAt: -99, out: [], remote: new Map(), gotAt: 0, sentHeld: false,
       prev: first, snap: first, acc: 0, last: 0, fresh: true,
-      held: false, steer: 0, sentSteer: 0, useItem: false, toasts: [], known: new Map(), warned: new Set(), dice: new Map(),
+      zoneSaid: new Set(), held: false, steer: 0, sentSteer: 0, up: false, down: false, sentUp: false, sentDown: false, useItem: false, toasts: [], known: new Map(), warned: new Set(), dice: new Map(),
       rows: new Array(RULES.lanes).fill(0), broke: new Array(RULES.lanes).fill(null),
       shift: window.DashTrack.center(),   // 코어의 x 를 화면의 x 로: 길이 화면 가운데에 오게 옮긴 만큼
       winAt: null, allAt: null, over: false, shown: false, guestWinAt: null, guestAllAt: null,
@@ -384,6 +384,9 @@
       a.tag.remove();
       a.dot.remove();
     }
+    if (game.wrap) for (const m of game.wrap) { scene.remove(m); m.material.dispose(); }
+    el('runSpeed').style.opacity = '0';
+    el('runView').classList.remove('fx-bump');
     game.boxGeo.dispose();
     game = null;
   }
@@ -449,6 +452,12 @@
         g.dice.set(e.id, { value: e.value, time: e.tick / HZ });
         if (e.id === mineId) say(DICE[e.value], e.tick, 3, 1);
       }
+      // 어깨싸움: 내가 밀렸든 내가 밀어냈든 화면을 옆으로 한 번 툭 친다(연출을 껐으면 치지 않는다)
+      if (e.type === 'shoulder' && (e.id === mineId || e.by === mineId) && !fxOff() && !fxReduce()) {
+        const view = el('runView');
+        view.classList.remove('fx-bump'); void view.offsetWidth; view.classList.add('fx-bump');
+        if (e.by === mineId) say('어깨싸움에서 밀어냈어요', e.tick, 1.6, 1);
+      }
       if (e.id !== mineId) continue;
       if (e.type === 'pickup') say((ITEMS[e.item] || e.item) + ' 획득', e.tick, 2, 1);
       else if (e.type === 'stumble' || e.type === 'pitFall') {
@@ -508,10 +517,10 @@
     const inputs = g.control ? g.control.inputs(snap) : {};
     g.actors.forEach((a, i) => {
       if (a.p.bot) return;
-      if (i === g.mine) { inputs[a.p.id] = { jump: g.held, item: g.useItem, x: g.steer }; g.useItem = false; return; }
+      if (i === g.mine) { inputs[a.p.id] = { jump: g.held, item: g.useItem, x: g.steer, up: g.up, down: g.down }; g.useItem = false; return; }
       // 다른 사람: 마지막으로 받은 누름 상태를 쓴다. 아이템은 한 번 쓰고 지운다.
       const r = g.remote.get(a.p.id);
-      inputs[a.p.id] = { jump: !!(r && r.jump), item: !!(r && r.item), x: (r && r.x) || 0 };
+      inputs[a.p.id] = { jump: !!(r && r.jump), item: !!(r && r.item), x: (r && r.x) || 0, up: !!(r && r.up), down: !!(r && r.down) };
       if (r) r.item = false;
     });
     const events = g.race.step(inputs);
@@ -548,7 +557,7 @@
     let k;
     if (g.guest) {
       // 누른 것이 바뀌었을 때만 보낸다(순서가 보장되는 연결이라 다시 보내지 않아도 된다).
-      if (g.mine >= 0 && (g.held !== g.sentHeld || g.steer !== g.sentSteer || g.useItem)) { g.net.input({ jump: g.held, item: g.useItem, x: g.steer }); g.sentHeld = g.held; g.sentSteer = g.steer; g.useItem = false; }
+      if (g.mine >= 0 && (g.held !== g.sentHeld || g.steer !== g.sentSteer || g.up !== g.sentUp || g.down !== g.sentDown || g.useItem)) { g.net.input({ jump: g.held, item: g.useItem, x: g.steer, up: g.up, down: g.down }); g.sentHeld = g.held; g.sentSteer = g.steer; g.sentUp = g.up; g.sentDown = g.down; g.useItem = false; }
       if (!g.snap) return;
       k = Math.min(1, (now - g.gotAt) / (SEND_EVERY * DT * 1000));
     } else {
@@ -583,6 +592,8 @@
         y = actor.dropY; vy = actor.dropV;
       } else actor.dropY = null;
       actor.holder.position.set(x, y, -s);
+      // 미끄럼틀 위에서는 몸을 뒤로 젖힌다(미끄러지는 자세)
+      actor.holder.rotation.x = y <= 0.05 && p.state !== 'done' && onSlide(g, s) ? 0.4 : 0;
       if (actor.made) actor.made.rig.apply(actor.animator.update({ state: p.state, v: p.v, vy, y, time: at }, step));
       const rolled = g.dice.get(p.id);
       // 로켓 발동 연출: 타기 시작한 시각과 자리를 기억해 길 그리기에 넘긴다(발동 순간의 큰 불꽃과 떠난 자리의 연기).
@@ -595,6 +606,7 @@
       g.rows[p.lane] = p.rows;
       g.broke[p.lane] = p.broke;
       if (i === g.mine) me = { p, s, x, y };
+      if (i === g.mine) g.deckY = p.state === 'run' && y > 1 ? y : 0;   // 위층 발판에 서 있으면 '나' 표식도 그 높이에 둔다
     });
     // 관전: 선두를 따라간다.
     if (!me) { const lead = Math.max(0, b.players.findIndex((p) => p.id === b.ranks[0])), h0 = g.actors[lead].holder.position; me = { p: b.players[lead], s: -h0.z, x: h0.x, y: h0.y, watching: true }; }
@@ -621,6 +633,39 @@
     }
     camera.fov = shot.fov;
     if (window.DashBend) window.DashBend.at(me.s);
+    // 속도선: 미끄럼틀에서 상한(14m/s)을 넘겨 달리는 동안 화면 가장자리에 줄이 흐른다(내 토끼만, 연출을 껐으면 없다)
+    const fast = g.mine >= 0 && !fxOff() ? Math.max(0, Math.min(1, ((me.p ? me.p.v : 0) - RULES.maxSpeed) / RULES.slideOver)) : 0;
+    const fastNow = Math.round(fast * 10) / 10;
+    if (fastNow !== g.fastShown) { g.fastShown = fastNow; el('runSpeed').style.opacity = String(fastNow * 0.8); }
+    // 건너편 이웃(폭이 있는 맵): 맨 끝 두 레인은 서로 이웃이다. 끝 레인의 토끼가 바깥쪽으로 나오면 반대편 끝에 그 토끼 색의 반투명 표식을 세워 "여기로 들어온다"를 보인다.
+    if (g.course.side) {
+      if (!g.wrap) {
+        g.wrap = [0, 1].map(() => { const m = new THREE.Mesh(g.boxGeo, new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.5, depthWrite: false })); m.visible = false; scene.add(m); return m; });
+      }
+      const first = b.lanes.first, last = b.lanes.first + b.lanes.count - 1, width = b.lanes.count * RULES.laneWidth;
+      [[first, -1, 1], [last, 1, -1]].forEach(([lane, out, move], n) => {
+        const i = b.players.findIndex((p) => p.lane === lane), mesh = g.wrap[n];
+        const p = i >= 0 ? b.players[i] : null;
+        mesh.visible = !!p && b.lanes.count > 1 && p.u * out > 0.15 && p.state !== 'done';
+        if (!mesh.visible) return;
+        const h = g.actors[i].holder.position;
+        mesh.position.set(h.x + move * width, h.y, h.z);
+        mesh.material.color.set(g.actors[i].p.color);
+        mesh.material.opacity = 0.2 + 0.45 * Math.min(1, (p.u * out - 0.15) / 0.85);
+      });
+    }
+    // 지형 예고: 닿기 전에(22m 앞) 무엇을 누르면 좋은지 한 번 알린다(앞만 보고 달린다: 눌러야 할 것은 닿기 전에 보인다)
+    if (g.mine >= 0 && g.course.terrain && b.phase === 'racing') {
+      for (const z of g.course.terrain) {
+        if (g.zoneSaid.has(z.s) || z.s - me.s > 22 || z.s - me.s < -2) continue;
+        g.zoneSaid.add(z.s);
+        const text = z.type === 'climb' ? '오르막 — ↑ 로 가속해요' : z.type === 'ladder' ? '사다리 — ↑ 를 누르고 있으면 빨리 올라요'
+          : z.type === 'curve' ? (z.dir < 0 ? '왼쪽으로 굽은 길 — ← 를 누르고 있어요' : '오른쪽으로 굽은 길 — → 를 누르고 있어요')
+          : z.type === 'decks' ? '발판 — 빨간 표시에서 뛰면 위층으로 올라가요'
+          : z.type === 'slide' ? (z.lift ? '도약대 — 끝에서 점프를 누르면 더 멀리 날아요' : '미끄럼틀 — 아이템은 못 써요') : '';
+        if (text) say(text, b.tick, 3, 1);
+      }
+    }
     camera.position.set(shot.pos[0], shot.pos[1], shot.pos[2]);
     look.set(shot.look[0], shot.look[1], shot.look[2]);
     camera.updateProjectionMatrix();
@@ -709,7 +754,7 @@
       const p = b.players[i], done = p.finishTime !== null, mineTag = i === g.mine;
       if (!done && !mineTag) { actor.tag.style.display = 'none'; return; }
       // 내 이름표는 발 아래에 둔다. 머리 위에 두면 화면에서 내 레인 앞의 장애물을 가린다(R40 N1).
-      projected.set(actor.holder.position.x, (mineTag ? -0.05 : actor.holder.position.y + 2.15) + (window.DashBend ? window.DashBend.offset(-actor.holder.position.z) : 0), actor.holder.position.z).project(camera);
+      projected.set(actor.holder.position.x + (window.DashBend ? window.DashBend.offsetX(-actor.holder.position.z) : 0), (mineTag ? (g.deckY || 0) - 0.05 : actor.holder.position.y + 2.15) + (window.DashBend ? window.DashBend.offset(-actor.holder.position.z) : 0), actor.holder.position.z).project(camera);
       const on = projected.z < 1 && Math.abs(projected.x) < 1.05 && Math.abs(projected.y) < 1.05;
       actor.tag.style.display = on ? 'block' : 'none';
       if (!on) return;
@@ -781,11 +826,16 @@
 
   // ── 조작 ──
   const racing = () => !!game && UI.current() === 'game';
-  const JUMP = new Set(['Space', 'ArrowUp', 'KeyW']), ITEM = new Set(['KeyE', 'ShiftLeft', 'ShiftRight', 'Enter', 'KeyX']);
+  // 점프는 스페이스(와 화면 누르기)다. ↑·W 는 2026-12-31 부터 점프가 아니라 짧은 가속·사다리 오르기, ↓·S 는 감속이다(사용자 결정).
+  const JUMP = new Set(['Space']), ITEM = new Set(['KeyE', 'ShiftLeft', 'ShiftRight', 'Enter', 'KeyX']);
   // 좌우 이동(폭이 있는 맵에서만 쓰인다): ←/A, →/D. 둘 다 누르면 나중에 누른 쪽.
   const SIDE = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 }, sideDown = [];
+  const VERT = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down' }, vertDown = new Set();
+  const vertNow = (g) => { g.up = stick.v < 0 || [...vertDown].some((c) => VERT[c] === 'up'); g.down = stick.v > 0 || [...vertDown].some((c) => VERT[c] === 'down'); };
+  window.addEventListener('keydown', (e) => { if (!racing() || e.repeat || !(e.code in VERT)) return; vertDown.add(e.code); vertNow(game); e.preventDefault(); });
+  window.addEventListener('keyup', (e) => { if (!vertDown.delete(e.code)) return; if (game) vertNow(game); });
   const steerNow = () => (sideDown.length ? SIDE[sideDown[sideDown.length - 1]] : 0);
-  window.addEventListener('keydown', (e) => { if (!racing() || e.repeat || !(e.code in SIDE) || !game.course.side) return; sideDown.push(e.code); game.steer = stick.dir || steerNow(); e.preventDefault(); });
+  window.addEventListener('keydown', (e) => { if (!racing() || e.repeat || !(e.code in SIDE) || !(game.course.side || game.course.steer)) return; sideDown.push(e.code); game.steer = stick.dir || steerNow(); e.preventDefault(); });
   window.addEventListener('keyup', (e) => { const i = sideDown.indexOf(e.code); if (i < 0) return; sideDown.splice(i, 1); if (game) game.steer = stick.dir || steerNow(); });
   window.addEventListener('keydown', (e) => {
     if (!racing() || e.repeat) return;
@@ -800,28 +850,34 @@
   // 점프를 끊지 않도록 경기판에서 시작한 포인터만 센다(R40 N7).
   const pointersDown = new Set(), keysDown = new Set();
   const holding = () => pointersDown.size > 0 || keysDown.size > 0;
-  // 가상 스틱(폭이 있는 맵, 손가락·펜): 경기판 왼쪽 절반을 짚으면 그 자리에 가로 스틱이 뜬다. 좌우로 12px 넘게 끌면 그쪽으로 움직인다.
+  // 가상 스틱(손가락·펜, 모든 맵): 경기판 왼쪽 절반을 짚으면 그 자리에 스틱이 뜬다. 12px 넘게 끌면 그쪽이 눌린다(위 = 가속·오르기, 아래 = 감속, 좌우 = 좌우가 있는 맵의 이동).
   // Jury Up!(cotton-hop)의 스틱과 같은 방식이다. 오른쪽 절반은 지금처럼 점프다. 키보드의 ←/→ 와 함께 눌리면 스틱이 이긴다.
-  const STICK_DEAD = 12, STICK_RADIUS = 28, stick = { id: null, cx: 0, dir: 0 };
+  const STICK_DEAD = 12, STICK_RADIUS = 28, stick = { id: null, cx: 0, cy: 0, dir: 0, v: 0 };
   const stickEnd = (e) => {
     if (stick.id === null || (e && e.pointerId !== stick.id)) return false;
-    stick.id = null; stick.dir = 0;
+    stick.id = null; stick.dir = 0; stick.v = 0;
+    if (game) vertNow(game);
     el('runStick').classList.remove('on');
     if (game) game.steer = steerNow();
     return true;
   };
   window.addEventListener('pointermove', (e) => {
     if (e.pointerId !== stick.id || !game) return;
-    const dx = e.clientX - stick.cx;
-    el('runStickKnob').style.transform = 'translateX(' + Math.max(-STICK_RADIUS, Math.min(STICK_RADIUS, dx)) + 'px)';
-    stick.dir = Math.abs(dx) <= STICK_DEAD ? 0 : dx < 0 ? -1 : 1;
+    const dx = e.clientX - stick.cx, dy = e.clientY - stick.cy;
+    const clamp = (v) => Math.max(-STICK_RADIUS, Math.min(STICK_RADIUS, v));
+    // 더 많이 끈 축 하나만 쓴다: 가로는 좌우 이동(좌우가 있는 맵에서만), 세로는 위(가속·오르기)·아래(감속)
+    const wide = Math.abs(dx) >= Math.abs(dy) && (game.course.side || game.course.steer);
+    el('runStickKnob').style.transform = wide ? 'translateX(' + clamp(dx) + 'px)' : 'translateY(' + clamp(dy) + 'px)';
+    stick.dir = wide && Math.abs(dx) > STICK_DEAD ? (dx < 0 ? -1 : 1) : 0;
+    stick.v = !wide && Math.abs(dy) > STICK_DEAD ? (dy < 0 ? -1 : 1) : 0;
     game.steer = stick.dir || steerNow();
+    vertNow(game);
   });
   canvas.addEventListener('pointerdown', (e) => {
     if (!game) return;
     const box = canvas.getBoundingClientRect();
-    if (game.course.side && game.mine >= 0 && e.pointerType !== 'mouse' && stick.id === null && e.clientX < box.left + box.width / 2) {
-      stick.id = e.pointerId; stick.cx = e.clientX; stick.dir = 0;
+    if (game.mine >= 0 && e.pointerType !== 'mouse' && stick.id === null && e.clientX < box.left + box.width / 2) {
+      stick.id = e.pointerId; stick.cx = e.clientX; stick.cy = e.clientY; stick.dir = 0; stick.v = 0;
       const base = el('runStick');
       base.style.left = (e.clientX - box.left) + 'px'; base.style.top = (e.clientY - box.top) + 'px';
       el('runStickKnob').style.transform = 'translateX(0)';
@@ -911,7 +967,7 @@
   };
   window.JuryRunLobby.onGo = () => { if (game) { game.waitGo = false; game.last = performance.now(); } };
   window.JuryRunLobby.onState = receive;
-  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {}; game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true, x: i.x === -1 || i.x === 1 ? i.x : 0 }); };
+  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {}; game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true, x: i.x === -1 || i.x === 1 ? i.x : 0, up: i.up === true, down: i.down === true }); };
   window.JuryRunLobby.onLeave = (id) => { if (game) game.remote.set(id, { jump: false, item: false }); };
   window.JuryRunLobby.onNetBack = () => { stop(); el('runResult').classList.add('hidden'); };
 })();

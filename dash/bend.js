@@ -12,7 +12,9 @@
   if (!THREE) return;
   const MAX = 4;   // 한 코스의 지형 구간 수 상한(셰이더 배열 크기)
   const zones = Array.from({ length: MAX }, () => new THREE.Vector4(0, 0, 0, 0));
-  const shared = { uBendS: { value: 0 }, uBendZ: { value: zones } };
+  const curves = Array.from({ length: MAX }, () => new THREE.Vector4(0, 0, 0, 0));
+  const shared = { uBendS: { value: 0 }, uBendZ: { value: zones }, uBendC: { value: curves } };
+  let turns = [];
   let list = [];
 
   const DECLARE = [
@@ -20,6 +22,16 @@
     "uniform vec4 uBendZ[" + MAX + "];",
     "const float RAMP_AT = 0.72;",
     "const float LAND = 30.0;",
+    "uniform vec4 uBendC[" + MAX + "];",
+    "float bendX(float s) {",
+    "  float x = 0.0;",
+    "  for (int i = 0; i < " + MAX + "; i++) {",
+    "    vec4 z = uBendC[i];",
+    "    float k = clamp((s - z.x) / max(z.y - z.x, 0.001), 0.0, 1.0);",
+    "    x += z.z * k * k * (3.0 - 2.0 * k);",
+    "  }",
+    "  return x;",
+    "}",
     "float bendH(float s) {",
     "  float h = 0.0;",
     "  for (int i = 0; i < " + MAX + "; i++) {",
@@ -44,6 +56,7 @@
     "#endif",
     "vec4 bendW = modelMatrix * mvPosition;",
     "bendW.y += bendH(-bendW.z) - bendH(uBendS);",
+    "bendW.x += bendX(-bendW.z) - bendX(uBendS);",
     "mvPosition = viewMatrix * bendW;",
     "gl_Position = projectionMatrix * mvPosition;"
   ].join("\n");
@@ -52,6 +65,7 @@
     if (shader.vertexShader.indexOf("#include <project_vertex>") < 0) return;
     shader.uniforms.uBendS = shared.uBendS;
     shader.uniforms.uBendZ = shared.uBendZ;
+    shader.uniforms.uBendC = shared.uBendC;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\n" + DECLARE)
       .replace("#include <project_vertex>", PROJECT);
@@ -70,10 +84,19 @@
     return h;
   }
 
+  function side(s) {
+    let x = 0;
+    for (const z of turns) { const k = Math.min(1, Math.max(0, (s - z.s) / Math.max(z.end - z.s, 0.001))); x += z.dir * z.bend * k * k * (3 - 2 * k); }
+    return x;
+  }
+
   root.DashBend = {
     // 코스의 지형 구간을 건다. 없으면(null) 평평하다.
     set(terrain) {
       list = (terrain || []).filter(z => z.drop).slice(0, MAX);
+      // 굽잇길(curve): 구간을 지나는 동안 길이 굽은 쪽으로 bend(m)만큼 옮겨 간다. 내 자리가 기준이라 앞쪽 길이 옆으로 휘어 보인다
+      turns = (terrain || []).filter(z => z.type === "curve").slice(0, MAX);
+      curves.forEach((v, i) => { const z = turns[i]; if (z) v.set(z.s, z.end, z.dir * z.bend, 0); else v.set(0, 0, 0, 0); });
       zones.forEach((v, i) => { const z = list[i]; if (z) v.set(z.s, z.end, z.drop, z.lift || 0); else v.set(0, 0, 0, 0); });
       shared.uBendS.value = 0;
     },
@@ -81,6 +104,8 @@
     at(s) { shared.uBendS.value = s; },
     // s 자리의 것이 화면에서 위아래로 얼마나 옮겨 그려지는가(m). 이름표처럼 셰이더 밖에서 자리를 계산할 때 쓴다.
     offset(s) { return list.length ? height(s) - height(shared.uBendS.value) : 0; },
+    // s 자리의 것이 화면에서 옆으로 얼마나 옮겨 그려지는가(m)
+    offsetX(s) { return turns.length ? side(s) - side(shared.uBendS.value) : 0; },
     height
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

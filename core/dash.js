@@ -142,6 +142,17 @@
     rampGuardSec: 0.8,            // 도약대 끝에서 이 시간 안에 닿는 자리부터는 일반 점프를 내지 않는다(일반 점프가 뜬 채로 끝을 지나면 스키점프가 취소된다). 이 안에서 누른 점프는 스키 push 로 센다(R49~R52 P1). 값은 일반 점프의 체공 시간(2×jumpSpeed/gravity = 0.727초)보다 길어야 한다 — 0.6 으로 두었더니 가드 밖 1.2~2.4m 띠에서 시작한 점프가 끝을 넘어 스키를 취소했다(R52 판정)
     skiGravity: 16,               // 스키점프로 나는 동안의 중력
     slideOver: 5,                 // 미끄럼틀 위에서만 상한(maxSpeed)보다 이만큼 더 빨라진다(사용자 결정 2026-12-26)
+    // 방향키(계획서 4.14절 "맵의 특성"). 안 써도 지나갈 수 있고 쓰면 이득이다.
+    dashBoost: 3,                 //   ↑ 짧은 가속: 목표 속도에 더하는 값(m/s). 상한 maxSpeed 안에서
+    dashTicks: ticks(0.6),        //   가속이 이어지는 시간
+    dashWait: ticks(4),           //   다시 쓸 수 있을 때까지(누른 순간부터)
+    brakeSlow: 3,                 //   ↓ 감속: 누르고 있는 동안 목표 속도에서 빼는 값. 바닥은 minAirSpeed(풀이가 본 가장 느린 속도)
+    climbSlow: 2.5,               //   오르막(지형 climb): 목표 속도에서 빼는 값. ↑ 가속 중에는 빼지 않는다
+    curveSlow: 2,                 //   굽잇길(지형 curve): 굽은 쪽 방향키를 누르고 있지 않으면 목표 속도에서 빼는 값
+    deckHeight: 1.6, deckLength: 11, deckGap: 4, deckPad: 4,   // 다층 발판(지형 decks): 위층 높이, 발판 하나의 길이, 발판 사이 틈, 발판 앞 도약 표시의 길이(m)
+    deckLaunch: 12,               //   도약 표시에서 뛰면 이 세기로 뜬다(꼭대기 2.4m, 위층에 내려앉는다)
+    deckSlow: 2,                  //   발판 구간의 아래층은 이만큼 느리다
+    ladderSlow: 3.5, ladderFast: 7.5,   // 사다리(지형 ladder): 그냥 오르는 속도 / ↑ 를 누르고 있을 때의 속도(m/s). 뛰지 못한다
     // 폭이 있는 맵(공유구역, 계획서 2.4절). 맵의 course.side 가 있을 때만 쓴다.
     //   토끼의 좌우 자리 u 는 -1(왼쪽 공유구역 한가운데) ~ 0(고유 구역) ~ +1(오른쪽 공유구역 한가운데)로 연속이다. |u| > 0.5 면 공유구역에 든 것이다.
     sideSpeed: 3.2,               //   좌우 이동 속도(u/초). 고유 구역 한가운데에서 공유구역 한가운데까지 0.31초
@@ -530,9 +541,16 @@
   }
 
   // 지형 구간(계획서 4.14절 "맵의 특성"). 코스의 terrain 은 [{ type, s, end, boost, drop }] 이고 s 순서다.
+  //   climb  오르막: 목표 속도가 climbSlow 만큼 줄어든다(↑ 가속 중에는 줄지 않는다). drop 을 음수로 주면 화면에서 그만큼 올라간다.
+  //   curve  굽잇길: 굽은 쪽(dir -1 왼쪽, 1 오른쪽) 방향키를 누르고 있지 않으면 curveSlow 만큼 느려진다. bend 는 화면에서 길이 옆으로 옮겨 가는 거리(m). 폭이 있는 맵에는 쓰지 않는다.
+  //   decks  다층 발판: plats 는 위층 발판 [{ s, end }], h 는 높이. 발판 앞 도약 표시에서 뛰면 위층에 오른다. 아래층은 deckSlow 만큼 느리다.
+  //   ladder 사다리: 구간 안에서는 ladderSlow 로 오르고 ↑ 를 누르고 있으면 ladderFast 다. 뛰지 못한다. drop 을 음수로 준다.
   //   slide  내리막 미끄럼: 바닥에 마찰이 없다. 속도가 줄지 않고 초당 pull(m/s²)만큼 계속 붙는다(상한은 maxSpeed + slideOver. 구간을 나오면 상한 위의 속도는 바로 빠져서, 구간 뒤 첫 장애물에서는 풀이가 본 속도 범위 안이다). pull 이 0 이면 빙판(들어온 속도 그대로). lift(m)가 있으면 끝이 그만큼 위로 휜 스키점프 도약대다: 끝까지 타면 달려온 속도로 날아오른다. drop 은 내려가는 높이(m, 화면용).
   // 구간 안에는 장애물을 놓지 않는다. 맵의 course.terrain 한 줄: { type, section(구간 이름), length: [최소, 최대], pull, drop }
   const terrainAt = (course, s) => { const list = course.terrain; if (list) for (const z of list) { if (s < z.s) break; if (s < z.end) return z; } return null; };
+  // 다층 발판 구간에서 s 자리의 위층 발판(없으면 null)과, 도약 표시 위인가
+  const deckAt = (zone, s) => { if (zone && zone.type === "decks") for (const p of zone.plats) if (s >= p.s && s < p.end) return p; return null; };
+  const deckPadAt = (zone, s) => !!zone && zone.type === "decks" && zone.plats.some(p => s >= p.s - RULES.deckPad && s < p.s - 0.4);
   const TERRAIN_LEAD = 3, TERRAIN_OUT = 18, TERRAIN_OUT_RAMP = 45, TERRAIN_OUT_WEAVE = 8;   // 스키점프는 날아가는 길(최대 약 27m)과 내려앉아 속도가 빠질 길(14m)이 더 필요하다   // 구간 앞에 비워 두는 길, 구간이 끝난 뒤 첫 장애물까지의 길(m)
   function placeTerrain(rng, specs, length) {
     const out = [];
@@ -556,7 +574,16 @@
         out.push({ type: "weave", s, end: Math.round(s + len), out: TERRAIN_OUT_WEAVE, rows });
         continue;
       }
-      out.push({ type: spec.type, s, end: Math.round(s + len), pull: spec.pull || 0, drop: spec.drop || 0, lift: spec.lift || 0, out: spec.lift ? TERRAIN_OUT_RAMP : TERRAIN_OUT });
+      if (spec.type === "decks") {
+        // 다층 발판: 위층 발판이 틈을 두고 이어진다. 발판 앞 도약 표시(pad)에서 뛰면 위층에 오르고, 발판 끝에서 다시 뛰면 다음 발판으로 건넌다. 놓치면 아래층(느리다)으로 내려온다.
+        const plats = [];
+        for (let at = s + RULES.deckPad + 1; at + RULES.deckLength <= s + len; at += RULES.deckLength + RULES.deckGap) plats.push({ s: Math.round(at * 20) / 20, end: Math.round((at + RULES.deckLength) * 20) / 20 });
+        if (plats.length) out.push({ type: "decks", s, end: Math.round(s + len), h: RULES.deckHeight, plats, out: TERRAIN_OUT, lead: 10 });
+        continue;
+      }
+      if (spec.type === "curve") { out.push({ type: "curve", s, end: Math.round(s + len), dir: spec.dir < 0 ? -1 : 1, bend: spec.bend || 10, out: TERRAIN_OUT }); continue; }
+      // 사다리는 앞을 넉넉히 비운다(lead): 바로 앞의 장애물이 사다리를 가리면 닿기 전에 알아볼 수 없다(앞만 보고 달린다)
+      out.push(Object.assign({ type: spec.type, s, end: Math.round(s + len), pull: spec.pull || 0, drop: spec.drop || 0, lift: spec.lift || 0, out: spec.lift ? TERRAIN_OUT_RAMP : TERRAIN_OUT }, spec.type === "ladder" ? { lead: 12 } : null));
     }
     return out.sort((a, b) => a.s - b.s);
   }
@@ -574,10 +601,10 @@
     const terrain = profile && profile.terrain.length ? placeTerrain(rng, profile.terrain, length) : [];
     while (guard++ < 400) {
       // 지형 구간에 닿으면 구간 뒤로 건너뛴다. 조각은 다음 지형 구간 앞(wall)까지만 놓는다.
-      const inside = terrain.find(z => cursor >= z.s - TERRAIN_LEAD - 4 && cursor < z.end + z.out);
+      const inside = terrain.find(z => cursor >= z.s - (z.lead || TERRAIN_LEAD) - 4 && cursor < z.end + z.out);
       if (inside) { cursor = inside.end + inside.out; continue; }
       const ahead = terrain.find(z => z.s > cursor);
-      const wall = ahead ? ahead.s - TERRAIN_LEAD : Infinity;
+      const wall = ahead ? ahead.s - (ahead.lead || TERRAIN_LEAD) : Infinity;
       const section = sectionAt(cursor);
       let chosen = null;
       let extra = 0;
@@ -638,6 +665,7 @@
     }
     const made = { length, pieces, obstacles, itemRows: RULES.itemRows.filter(s => s < length), build };
     if (terrain.length) made.terrain = terrain;
+    if (terrain.some(z => z.type === "curve")) made.steer = true;   // 굽잇길이 있다: 좌우 입력을 받는다
     if (profile && profile.side) {
       made.side = { band: profile.side.band || 0.5 };
       made.gates = [];
@@ -673,7 +701,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, deckOn: -1, upHeld: false, downHeld: false, dashUntil: 0, dashReady: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -753,7 +781,7 @@
     // 눌린 조작을 보낼 입력으로 바꾼다. held·tapped 는 { jump, item } 불리언.
     readInput(held, tapped, tick) {
       if (this.phase !== "racing") return null;
-      return { t: tick === undefined ? this.tick : tick, jump: !!(held && held.jump) || !!(tapped && tapped.jump), item: !!(tapped && tapped.item), x: held && held.x ? (held.x < 0 ? -1 : 1) : 0 };
+      return { t: tick === undefined ? this.tick : tick, jump: !!(held && held.jump) || !!(tapped && tapped.jump), item: !!(tapped && tapped.item), x: held && held.x ? (held.x < 0 ? -1 : 1) : 0, up: !!(held && held.up), down: !!(held && held.down) };
     }
 
     // 받은 입력을 검사해 새 객체로 만든다. 형식이 틀리면 null.
@@ -763,8 +791,15 @@
       if (!Number.isInteger(t) || t < 0 || t > ticks(RULES.limit) + HZ) return null;
       if (typeof raw.jump !== "boolean" || typeof raw.item !== "boolean") return null;
       // x 는 좌우 이동(-1 왼쪽, 0, 1 오른쪽). 폭이 있는 맵에서만 받고, 그 밖의 맵에서는 버린다.
-      if (this.course.side && raw.x !== undefined && raw.x !== -1 && raw.x !== 0 && raw.x !== 1) return null;
-      return raw.x === undefined || !this.course.side ? { t, jump: raw.jump, item: raw.item } : { t, jump: raw.jump, item: raw.item, x: raw.x };
+      if ((this.course.side || this.course.steer) && raw.x !== undefined && raw.x !== -1 && raw.x !== 0 && raw.x !== 1) return null;
+      // up·down 은 방향키 위·아래(누르고 있는가). 있으면 불리언이어야 하고, 참일 때만 싣는다.
+      if ((raw.up !== undefined && typeof raw.up !== "boolean") || (raw.down !== undefined && typeof raw.down !== "boolean")) return null;
+      const clean = { t, jump: raw.jump, item: raw.item };
+      // 좌우(x)는 폭이 있는 맵과 굽잇길이 있는 맵에서만 받는다
+      if (raw.x !== undefined && (this.course.side || this.course.steer)) clean.x = raw.x;
+      if (raw.up === true) clean.up = true;
+      if (raw.down === true) clean.down = true;
+      return clean;
     }
 
     out(id) {
@@ -1068,8 +1103,8 @@
       if (r.out || r.finishTime !== null) return;
 
       // 좌우 이동(폭이 있는 맵). 넘어짐·스턴·로켓 중에는 움직이지 못한다.
+      r.steer = input.x || 0;
       if (this.course.side) {
-        r.steer = input.x || 0;
         if (r.steer && t >= r.stumbleUntil && t >= r.stunUntil && r.rocketUntil === 0) r.u = Math.max(-1, Math.min(1, r.u + r.steer * RULES.sideSpeed * DT));
       }
 
@@ -1190,8 +1225,20 @@
         if (t < r.rageUntil) target += RULES.rageBoost;
         if (t < r.slowUntil) target -= RULES.diceSlow;
         if (gust) target -= RULES.gustSlow;
+        // 방향키와 지형. ↑ 는 새로 누른 순간 짧은 가속(사다리에서는 오르기라 가속이 나가지 않는다), ↓ 는 누르는 동안 감속.
+        const zone = terrainAt(this.course, r.s);
+        const kind = zone ? zone.type : "";
+        if (input.up && !r.upHeld && kind !== "ladder" && t >= r.dashReady) { r.dashUntil = t + RULES.dashTicks; r.dashReady = t + RULES.dashWait; this.emit(ev, "dash", r, t); }
+        const dashing = t < r.dashUntil;
+        if (dashing) target += RULES.dashBoost;
+        if (kind === "climb" && !dashing) target -= RULES.climbSlow;
+        if (kind === "curve" && r.steer !== zone.dir) target -= RULES.curveSlow;
+        if (input.down && r.grounded) target = Math.max(RULES.minAirSpeed, target - RULES.brakeSlow);
+        if (kind === "decks" && r.grounded && r.y <= 0) target -= RULES.deckSlow;   // 발판 구간의 아래층
+        if (kind === "ladder") target = input.up ? RULES.ladderFast : RULES.ladderSlow;
         target = Math.min(RULES.maxSpeed, target);   // 분노도 이 상한 안에서 합친다. 상한 밖에서 더하면 1,000판 최하위 승률이 7.5→7.2%(기준 8%)로 내려가 되돌렸다 — 사용자 결정 대기
       }
+      r.upHeld = !!input.up; r.downHeld = !!input.down;
       // 미끄럼틀(지형 slide): 바닥에 마찰이 없다. 속도는 목표 속도로 끌려가지 않고(줄지 않는다) 경사가 당기는 만큼(pull) 계속 붙는다. 상한은 maxSpeed.
       // 구간을 나온 뒤에도 붙은 속도는 관성으로 천천히 빠진다(glide). 넘어지거나 스턴에 걸리면 평소대로 멈춘다.
       const ground = !stumbling && !stunned ? terrainAt(this.course, r.s) : null;
@@ -1220,6 +1267,11 @@
       // 수직 운동.
       let landed = false;
       const tumbling = r.tumble;
+      // 다층 발판: 위층에 서 있다가 발판이 끝나면 떨어지기 시작한다. 바닥 높이는 "위에서 내려온 때의 발판 위"만 위층이다(밑으로 지나가면 걸리지 않는다).
+      const deckZone = this.course.terrain ? terrainAt(this.course, r.s) : null;
+      const deckHere = deckAt(deckZone, r.s);
+      if (r.grounded && r.y > 0 && !deckHere) { r.grounded = false; r.vy = 0; r.airV = Math.max(r.v, RULES.minAirSpeed); r.cut = true; r.airTicks = RULES.tapMaxTicks + 1; r.tramp = false; r.padJump = false; }
+      const floor = deckHere && r.y >= deckZone.h - 0.05 ? deckZone.h : 0;
       if (r.grounded) {
         const pit = this.pitUnder(r, t);
         r.coyote = pit ? r.coyote + 1 : 0;
@@ -1227,7 +1279,9 @@
         const rampGuard = r.ramp && r.rampLeft <= r.v * RULES.rampGuardSec;   // 도약대 끝이 가깝다: 일반 점프는 내지 않고 끝에서 스키점프로 보낸다
         // 삼킨 점프를 같은 틱 값으로 push 로 기억한다(입력 가장자리에서 읽으면 한 틱 늦은 rampLeft 라 경계 띠에서 push 가 소실됐다 — R52 부분 리뷰)
         if (rampGuard && r.bufferTick >= t && t >= r.jumpFrom && !locked) r.rampPush = true;
-        if (r.bufferTick >= t && t >= r.jumpFrom && !locked && !rampGuard) {
+        const deckZoneNow = this.course.terrain ? terrainAt(this.course, r.s) : null;
+        const onLadder = (deckZoneNow || {}).type === "ladder";   // 사다리에서는 뛰지 못한다(누른 점프는 버린다)
+        if (r.bufferTick >= t && t >= r.jumpFrom && !locked && !rampGuard && !onLadder) {
           r.airTicks = 0;
           r.released = !input.jump;
           r.tumble = false;
@@ -1246,6 +1300,10 @@
             r.bigJumpUntil = 0;
             r.tramp = true; r.padJump = false; r.cut = true; Phys.launch(r, RULES.trampSpeed);
             this.emit(ev, "jump", r, t, { big: true });
+          } else if (r.y <= 0 && deckPadAt(deckZoneNow, r.s)) {
+            // 다층 발판의 도약 표시에서 뛰었다: 위층까지 뜬다(높이를 깎지 못한다)
+            r.tramp = true; r.padJump = false; r.cut = true; Phys.launch(r, RULES.deckLaunch);
+            this.emit(ev, "jump", r, t, { deck: true });
           } else {
             r.tramp = false; r.padJump = false; r.cut = false; Phys.launch(r, RULES.jumpSpeed);
             this.emit(ev, "jump", r, t);
@@ -1269,7 +1327,9 @@
           }
         }
         // 풍선 다발은 내려올 때만 중력을 줄인다(뜨는 높이는 그대로, 더 멀리 간다).
-        if (Phys.fall(r, r.ski ? RULES.skiGravity : t < r.balloonUntil && r.vy <= 0 ? RULES.balloonGravity : RULES.gravity, DT)) {
+        if (Phys.fall(r, r.ski ? RULES.skiGravity : t < r.balloonUntil && r.vy <= 0 ? RULES.balloonGravity : RULES.gravity, DT, floor)) {
+          // 위층 발판에 내려앉았다: 발판마다 한 번 흐름 +1
+          if (floor > 0 && r.deckOn !== deckHere.s) { r.deckOn = deckHere.s; r.flow = Math.min(RULES.flowMax, r.flow + 1); this.emit(ev, "deck", r, t, { ref: "d" + deckHere.s }); }
           // 보호는 푸딩을 실제로 밟고 뛴 점프에만 준다(주사위 3 큰 점프는 같은 세기지만 푸딩이 아니다 — R43 P8-1).
           if (r.tramp && r.padJump) r.padGuardUntil = t + RULES.padGuard;
           r.padJump = false;
@@ -1466,7 +1526,7 @@
       for (const r of this.runners) {
         if (r.out || r.finishTime !== null) continue;
         const given = inputs && inputs[r.id];
-        const input = { jump: given ? !!given.jump : r.held, item: !!(given && given.item), x: given && given.x !== undefined ? (given.x < 0 ? -1 : given.x > 0 ? 1 : 0) : r.steer };
+        const input = { jump: given ? !!given.jump : r.held, item: !!(given && given.item), x: given && given.x !== undefined ? (given.x < 0 ? -1 : given.x > 0 ? 1 : 0) : r.steer, up: given ? !!given.up : r.upHeld, down: given ? !!given.down : r.downHeld };
         const ctx = this.ctxNow.get(r.id);
         this.activeNow = this.sortedNow.filter(x => !x.out && x.finishTime === null);
         this.entryNow = { tick: t, state: null, input, ctx, active: this.activeNow };
@@ -1539,7 +1599,7 @@
       const saved = { sorted: this.sortedNow, ctx: this.ctxNow };
       for (let i = index; i < h.length; i++) {
         const entry = h[i];
-        entry.input = { jump: edge.jump === undefined ? entry.input.jump : !!edge.jump, item: entry.input.item, x: entry.input.x };   // 좌우 이동은 되돌리지 않는다(공유구역의 일은 그 틱의 자리로 한 번만 정한다)
+        entry.input = { jump: edge.jump === undefined ? entry.input.jump : !!edge.jump, item: entry.input.item, x: entry.input.x, up: entry.input.up, down: entry.input.down };   // 좌우 이동은 되돌리지 않는다(공유구역의 일은 그 틱의 자리로 한 번만 정한다)
         entry.state = cloneRunner(r);
         this.ctxNow = new Map([[id, entry.ctx]]);
         this.activeNow = entry.active;
@@ -1755,7 +1815,7 @@
   function createRace(options) { return new Race(options); }
 
   return Object.freeze({
-    DT, HZ, RULES, SHAPES, PIECES, SECTIONS, terrainAt,
+    DT, HZ, RULES, SHAPES, PIECES, SECTIONS, terrainAt, deckAt, deckPadAt,
     random, ticks,
     arc, takeoffRanges, arcClear, needsJump, isBox, makeObstacle, hitPart, placePiece,
     solve, generateCourse, validateCourse, createRace

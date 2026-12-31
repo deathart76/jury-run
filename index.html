@@ -9,7 +9,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23bfe6ff'/%3E%3Cpath d='M17 22Q12 4 18 6q4 1 5 13h2q1-12 5-13 6-2 1 16 7 4 4 11-3 6-11 6t-11-6q-3-7 4-11z' fill='%23fa91ac' stroke='%232b2340' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="game/style.css?v=20261231103000" />
+    <link rel="stylesheet" href="game/style.css?v=20261231123000" />
   </head>
   <body>
     <header class="top">
@@ -188,10 +188,11 @@
     <!-- 경기 화면: 작업 순서 11단계에서 만든다 -->
     <main class="hidden run-wrap" id="game">
       <div class="run-view" id="runView">
-        <canvas id="runCanvas" aria-label="경기 화면. 화면을 누르거나 스페이스로 점프합니다."></canvas>
+        <canvas id="runCanvas" aria-label="경기 화면. 화면을 누르거나 스페이스로 점프합니다. 방향키 위는 가속과 오르기, 아래는 감속입니다."></canvas>
         <div class="run-tags" id="runTags" aria-hidden="true"></div>
         <i class="run-aim" id="runAim" aria-hidden="true"></i>
         <div class="run-stick" id="runStick" aria-hidden="true"><i id="runStickKnob"></i></div>
+        <i class="run-speed" id="runSpeed" aria-hidden="true"></i>
         <div class="run-top">
           <b id="runRank"></b>
           <div class="run-progress" id="runProgress" aria-hidden="true"><i class="run-goal"></i></div>
@@ -229,23 +230,23 @@
         <div id="dialogContent"></div>
       </div>
     </dialog>
-    <script src="vendor/three.min.js?v=20261231103000"></script>
-    <script src="base/sim.js?v=20261231103000"></script>
-    <script src="base/physics.js?v=20261231103000"></script>
-    <script src="core/dash.js?v=20261231103000"></script>
-    <script src="core/dash-bots.js?v=20261231103000"></script>
-    <script src="dash/character.js?v=20261231103000"></script>
-    <script src="dash/turntable.js?v=20261231103000"></script>
-    <script src="dash/maps.js?v=20261231103000"></script>
-    <script src="dash/track.js?v=20261231103000"></script>
-    <script src="dash/bend.js?v=20261231103000"></script>
-    <script src="dash/director.js?v=20261231103000"></script>
-    <script src="dash/props.js?v=20261231103000"></script>
-    <script src="vendor/peerjs.min.js?v=20261231103000"></script>
-    <script src="game/ui.js?v=20261231103000"></script>
-    <script src="game/home.js?v=20261231103000"></script>
-    <script src="game/network.js?v=20261231103000"></script>
-    <script src="game/lobby.js?v=20261231103000"></script>
-    <script src="game/race.js?v=20261231103000"></script>
+    <script src="vendor/three.min.js?v=20261231123000"></script>
+    <script src="base/sim.js?v=20261231123000"></script>
+    <script src="base/physics.js?v=20261231123000"></script>
+    <script src="core/dash.js?v=20261231123000"></script>
+    <script src="core/dash-bots.js?v=20261231123000"></script>
+    <script src="dash/character.js?v=20261231123000"></script>
+    <script src="dash/turntable.js?v=20261231123000"></script>
+    <script src="dash/maps.js?v=20261231123000"></script>
+    <script src="dash/track.js?v=20261231123000"></script>
+    <script src="dash/bend.js?v=20261231123000"></script>
+    <script src="dash/director.js?v=20261231123000"></script>
+    <script src="dash/props.js?v=20261231123000"></script>
+    <script src="vendor/peerjs.min.js?v=20261231123000"></script>
+    <script src="game/ui.js?v=20261231123000"></script>
+    <script src="game/home.js?v=20261231123000"></script>
+    <script src="game/network.js?v=20261231123000"></script>
+    <script src="game/lobby.js?v=20261231123000"></script>
+    <script src="game/race.js?v=20261231123000"></script>
   </body>
 </html>
