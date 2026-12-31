@@ -288,7 +288,7 @@
       if (token !== startToken) return;
     }
     // 자리 번호 순으로 왼쪽 레인부터 선다. 참가·관전은 규칙을 돌리지 않는다(방장이 보내 주는 상태를 그린다).
-    const race = guest ? null : window.DashCore.createRace({ seed: request.seed, players: players.map((p) => ({ id: p.id })), course, shuffleLanes: false, continueAfterWin: true });
+    const race = guest ? null : window.DashCore.createRace({ seed: request.seed, players: players.map((p) => ({ id: p.id })), course, shuffleLanes: false, continueAfterWin: true, history: !!net });   // 방 경기에서는 늦게 도착한 입력을 되돌려 계산할 기록을 켠다(계획서 4.7절)
     const first = race ? race.snapshot() : null;
     mark('race');
     // 길이 가진 레인 구간: 달리는 수만큼, 가운데부터(코어와 같은 식).
@@ -352,6 +352,7 @@
       shift: window.DashTrack.center(),   // 코어의 x 를 화면의 x 로: 길이 화면 가운데에 오게 옮긴 만큼
       winAt: null, allAt: null, over: false, shown: false, guestWinAt: null, guestAllAt: null,
       // 연출 카메라는 내 토끼가 달릴 때만 쓴다(개인의 영역: 관전 화면은 대상이 아니다). 참가자 쪽도 방장이 확정해 보낸 상태만 그리므로 그대로 켠다(예측을 넣으면 다시 본다).
+      predict: guest && mine >= 0 && window.DashPredict ? window.DashPredict.create({ rules: RULES }) : null,
       director: mine >= 0 && window.DashDirector ? window.DashDirector.create({ rules: RULES, hz: HZ, off: fxOff(), reduce: fxReduce(), seed: request.seed }) : null,
       nextAt: 0,
     };
@@ -473,6 +474,8 @@
         if (e.by === mineId) say('어깨싸움에서 밀어냈어요', e.tick, 1.6, 1);
       }
       if (e.id !== mineId) continue;
+      // 늦은 입력을 되돌려 계산한 결과 넘어짐·추락이 없던 일이 됐다(방 경기). 방금 띄운 실패 안내와 원인 연출을 내린다
+      if (e.type === 'retract' && (e.of === 'stumble' || e.of === 'pitFall')) { g.toasts = g.toasts.filter((t) => !(t.prio === 2 && t.tick >= e.tick - RULES.lateTicks - 2)); g.cause = null; continue; }
       // 연출 카메라에 넘길 원인과 긴 체공(스키점프 비행, 푸딩 큰 도약)을 적어 둔다
       const why = causeOf(e);
       if (why) g.cause = { key: why, at: e.tick / HZ };
@@ -575,10 +578,11 @@
     }
     let k;
     if (g.guest) {
-      // 누른 것이 바뀌었을 때만 보낸다(순서가 보장되는 연결이라 다시 보내지 않아도 된다).
-      if (g.mine >= 0 && (g.held !== g.sentHeld || g.steer !== g.sentSteer || g.up !== g.sentUp || g.down !== g.sentDown || g.useItem)) { g.net.input({ jump: g.held, item: g.useItem, x: g.steer, up: g.up, down: g.down }); g.sentHeld = g.held; g.sentSteer = g.steer; g.sentUp = g.up; g.sentDown = g.down; g.useItem = false; }
+      // 누른 것이 바뀌었을 때만 보낸다(순서가 보장되는 연결이라 다시 보내지 않아도 된다). t 는 누른 순간 내 화면에 보이던 경기 틱이다(방장이 그 틱으로 되돌려 계산한다).
+      if (g.mine >= 0 && (g.held !== g.sentHeld || g.steer !== g.sentSteer || g.up !== g.sentUp || g.down !== g.sentDown || g.useItem)) { g.net.input({ jump: g.held, item: g.useItem, x: g.steer, up: g.up, down: g.down, t: g.seenTick }); g.sentHeld = g.held; g.sentSteer = g.steer; g.sentUp = g.up; g.sentDown = g.down; g.useItem = false; }
       if (!g.snap) return;
       k = Math.min(1, (now - g.gotAt) / (SEND_EVERY * DT * 1000));
+      g.seenTick = Math.round((g.prev || g.snap).tick + (g.snap.tick - (g.prev || g.snap).tick) * k);
     } else {
       if (!g.waitGo && !g.over) {
         g.acc += dt;
@@ -601,6 +605,8 @@
       // 폭이 있는 맵: 좌우 자리 u(-1~1)만큼 레인 안에서 옮겨 그린다(±1 이 레인 경계 = 공유구역 한가운데)
       const s = lerp(q.s, p.s, k), x = lerp(q.x, p.x, k) - g.shift + (g.course.side ? lerp(q.u || 0, p.u || 0, k) * RULES.laneWidth / 2 : 0);
       let y = lerp(q.y, p.y, k), vy = p.vy;
+      // 참가자: 내 토끼는 누른 순간 먼저 뛰어오르게 그린다(dash/predict.js). 보이는 높이만 바뀌고 판정은 방장의 것이다
+      if (g.guest && i === g.mine && g.predict) { const shown = g.predict.update(g.held, { y, state: p.state }, dt); if (shown > y) { y = shown; if (p.state === 'run') vy = 1; } }
       if (g.fresh) { actor.animator = C.createAnimator(); actor.dropY = null; actor.last = at; }
       const step = Math.max(0, at - actor.last);
       actor.last = Math.max(actor.last, at);
@@ -1047,7 +1053,10 @@
   };
   window.JuryRunLobby.onGo = () => { if (game) { game.waitGo = false; game.last = performance.now(); } };
   window.JuryRunLobby.onState = receive;
-  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {}; game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true, x: i.x === -1 || i.x === 1 ? i.x : 0, up: i.up === true, down: i.down === true }); };
+  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {};
+    // 늦은 입력 인정(계획서 4.7절): 점프 누름·뗌이 바뀌었고 참가자가 본 틱이 적혀 있으면 그 토끼만 그 틱으로 되돌려 다시 계산한다.
+    // 되돌릴 수 있는 창(RULES.lateTicks, 0.2초)을 벗어난 틱은 코어가 지금 누른 것으로 처리한다. 생긴 사건·취소(retract)는 다음 틱의 사건과 함께 나간다.
+    if (game.race && game.snap && game.snap.phase === 'racing' && (i.jump === true) !== !!r.jump && Number.isInteger(i.t)) game.race.applyLate(id, { tick: i.t, jump: i.jump === true }); game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true, x: i.x === -1 || i.x === 1 ? i.x : 0, up: i.up === true, down: i.down === true }); };
   window.JuryRunLobby.onLeave = (id) => { if (game) game.remote.set(id, { jump: false, item: false }); };
   window.JuryRunLobby.onNetBack = () => { stop(); el('runResult').classList.add('hidden'); };
 })();

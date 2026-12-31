@@ -500,6 +500,22 @@ ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.
   ok("효과물: 모르는 원인과 원인 없음은 아무것도 더하지 않는다", partsOf({ why: { key: "없는원인", age: 0.2 } }).length === plain && partsOf({ why: null }).length === plain);
   ok("효과물: 색종이는 도착 뒤 6초 동안만 떨어진다", partsOf({ confetti: 1 }).length === plain + 24 && partsOf({ confetti: 6 }).length === plain && partsOf({ confetti: undefined }).length === plain);
   ok("효과물: 색종이는 토끼 머리 위에서 발밑 사이에 있다", partsOf({ confetti: 2.3 }).slice(plain).every((q) => q.y > 0 && q.y <= 3.31 && Math.abs(q.x) <= 1.01));
+
+  // 내 토끼 예측(dash/predict.js, 15단계): 참가자 화면에서 누른 순간 먼저 뛰어오르고, 방장의 상태가 따라오면 그쪽이 보인다
+  const Predict = require("../dash/predict.js");
+  // 방장의 상태는 lag 초 늦게 같은 점프를 보여 준다(꾹 누른 점프)
+  const realY = (t) => (t <= 0 ? 0 : Math.max(0, RULES.jumpSpeed * t - RULES.gravity * t * t / 2));
+  const runPredict = (lag, accepted, holdFor) => { const pr = Predict.create({ rules: RULES }); const tr = []; pr.update(false, { y: 0, state: "run" }, 1 / 60); for (let f = 1; f <= 90; f++) { const t = f / 60, ry = accepted ? realY(t - lag) : 0; tr.push({ t, shown: pr.update(t <= (holdFor || 9), { y: ry, state: ry > 0.02 ? "air" : "run" }, 1 / 60), real: ry, on: pr.active }); } return tr; };
+  const lagged = runPredict(0.12, true);
+  ok("예측: 누른 다음 프레임부터 떠오른다(방장의 상태는 아직 땅이다)", lagged[1].shown > 0.2 && lagged[1].real === 0);
+  ok("예측: 보이는 높이는 방장의 높이보다 낮지 않다", lagged.every((q) => q.shown >= q.real - 1e-9));
+  ok("예측: 내려앉은 뒤에는 방장의 높이 그대로다", lagged.filter((q) => q.t > 1.0).every((q) => q.shown === q.real && !q.on));
+  ok("예측: 보이는 높이가 프레임 사이에 뚝 끊기지 않는다", lagged.every((q, i) => i === 0 || Math.abs(q.shown - lagged[i - 1].shown) < 0.35));
+  const refused = runPredict(0.12, false);
+  ok("예측: 방장이 점프를 받지 않으면 0.3초 뒤 내려앉아 사라진다", refused.filter((q) => q.t > 0.75).every((q) => q.shown === 0 && !q.on) && Math.max(...refused.map((q) => q.shown)) < 2.2);
+  ok("예측: 톡 치면 낮게 뜬다", Math.max(...runPredict(0.12, false, 0.05).map((q) => q.shown)) < Math.max(...refused.map((q) => q.shown)) - 0.3);
+  ok("예측: 공중이나 넘어진 상태에서 누르면 시작하지 않는다", ["air", "stumble", "stun", "fall", "rocket", "done"].every((state) => { const pr = Predict.create({ rules: RULES }); pr.update(false, { y: 0, state }, 1 / 60); pr.update(true, { y: 0, state }, 1 / 60); return !pr.active; }));
+  ok("예측: 뜬 채로 넘어지면 바로 방장의 상태를 따른다", (() => { const pr = Predict.create({ rules: RULES }); pr.update(false, { y: 0, state: "run" }, 1 / 60); pr.update(true, { y: 0, state: "run" }, 1 / 60); pr.update(true, { y: 0, state: "run" }, 1 / 60); return pr.update(true, { y: 0, state: "stumble" }, 1 / 60) === 0 && !pr.active; })());
 }
 
 console.log("시드 " + seeds + "개 (" + first + "~" + (first + seeds - 1) + ")");
