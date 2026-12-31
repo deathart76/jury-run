@@ -622,6 +622,10 @@
       // 내 화면의 내 토끼에게만 낸다(개인의 영역, 사용자 지시 2026-12-26). 다른 토끼의 로켓은 발동이 끝난 모습으로 그린다.
       if (p.state !== 'rocket' || i !== g.mine) actor.rocketAt = null;
       else if (actor.rocketAt == null) { actor.rocketAt = at; actor.rocketFrom = { s, x, y }; }
+      // 원인별 효과물은 본인 토끼에게만, 색종이는 우승한 토끼에게(모두의 화면에). 연출을 껐거나 움직임 줄이기면 내지 않는다
+      const showFx = !fxOff() && !fxReduce();
+      actor.cue.why = showFx && i === g.mine && g.cause ? { key: g.cause.key, age: at - g.cause.at } : null;
+      actor.cue.confetti = showFx && p.state === 'done' && b.ranks[0] === p.id && p.finishTime !== null ? at - p.finishTime : undefined;
       Object.assign(actor.cue, { rocketAge: actor.rocketAt == null ? undefined : at - actor.rocketAt, rocketFrom: actor.rocketFrom, id: p.id, held: i === g.mine ? null : p.item || null, rage: p.rageUntil > at, x, y, s, drunk: p.drunkUntil > at, tired: p.tiredUntil > at, slip: p.slipUntil > at, stun: p.stunUntil > at, confuse: p.confuseUntil > at,
         shield: p.shield > 0, candy: p.candyUntil > at, balloon: p.balloonUntil > at, rocket: p.state === 'rocket', slow: p.slowUntil > at, bigJump: p.bigJumpUntil > at,
         dice: rolled && at >= rolled.time ? { value: rolled.value, age: at - rolled.time } : null });

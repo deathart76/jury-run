@@ -603,6 +603,7 @@
   // 예고는 걸릴 자리의 바닥에 먼저 뜬다: 테두리는 처음부터 다 보이고 안쪽이 시간에 맞춰 채워진다(깜빡이지 않는다).
   // 띠(돌풍·안개·땡볕)는 걸리는 구간 전체를 바닥 띠와 옅은 장막(veil)으로 보이고, 무늬로 종류를 가른다. 부피도 윤곽선도 없다(막는 것으로 읽히면 안 된다).
   // 조각에 rim 이 참이면 윤곽선(뒤집어 그리는 먹색)이고, veil 이 참이면 반투명 장막이다.
+  const FX_WHY = 0.8, FX_CONFETTI = 6;   // 원인별 효과물이 보이는 시간, 1위 색종이가 떨어지는 시간(초)
   function hazardParts(view, map) {
     const out = [];
     const P = paint(map.tone), W = RULES.laneWidth, at = view.at || 0, top = MARK + 0.006, EDGE = 0.12;
@@ -809,6 +810,48 @@
         }
       }
       if (r.confuse) for (let i = 0; i < 4; i++) out.push({ k: "box", s: r.s + Math.sin(-at * 4 + i * 1.57) * 0.36, x: r.x + Math.cos(-at * 4 + i * 1.57) * 0.36, y: r.y + 1.5 + Math.sin(at * 4 + i * 1.57) * 0.14, w: 0.1, h: 0.26, l: 0.1, c: it.top, rx: 0.5 });
+      // 원인별 효과물(작업 순서 13단계, 계획서 4.13절 표의 효과물 칸): 무엇에 당했는지를 0.8초 동안의 작은 조각으로 보인다.
+      // why: { key(원인 이름. game/race.js 의 causeOf), age(당한 뒤 흐른 시간, 초) }. 경기 화면이 본인 토끼에게만 준다. 그리기만 한다(판정 없음).
+      if (r.why && r.why.age >= 0 && r.why.age < FX_WHY) {
+        const a = r.why.age, u = a / FX_WHY, key = r.why.key, left = 1 - u;
+        // 흩어지는 조각: n 개가 제각기 튀어 올랐다 떨어진다(바닥 아래로는 내려가지 않는다). fwd 는 앞으로 쏠리는 속도
+        const scatter = (n, colors, size, speed, y0, fwd) => {
+          for (let i = 0; i < n; i++) {
+            const ang = i * 2.399 + 0.7, vx = Math.cos(ang) * speed * (0.5 + (i % 3) * 0.25), vs = (fwd || 0) + Math.sin(ang) * speed * 0.5, vy = 2.2 + (i % 4) * 0.7;
+            out.push({ k: "box", s: r.s + vs * a, x: r.x + vx * a, y: r.y + Math.max(size / 2, y0 + vy * a - 9 * a * a), w: size, h: size, l: size, c: colors[i % colors.length], rz: ang + a * 9 });
+          }
+        };
+        if (key === "hurdle" || key === "tramp") scatter(6, [it.coconut, it.dust], 0.12, 1.6, 0.4, 1.5);                    // 울타리: 웨이퍼 부스러기가 앞으로 튄다
+        else if (key === "wall") scatter(3, [it.candy, P.light], 0.3, 0.9, 1.2, -0.6);                                     // 벽: 벽돌 몇 장이 굴러떨어진다
+        else if (key === "arch" || key === "tunnel") scatter(3, [P.light], 0.14, 0.8, 1.9, 0);                              // 가로대: 머리에서 흰 불똥 셋
+        else if (key === "ring" || key === "window") scatter(8, [it.candy, it.banana, it.battery, it.top], 0.08, 1.2, 1.5, 0); // 고리·도너츠: 스프링클이 떨어진다
+        else if (key === "gate") scatter(5, [P.warn, P.light], 0.13, 1.4, 1.0, 0);                                         // 줄기둥: 줄무늬 조각
+        else if (key === "spinner") {                                                                                      // 솟는 말뚝: 발밑에서 충격 고리가 퍼진다
+          for (let i = 0; i < 8; i++) { const ang = i * Math.PI / 4, rad = 0.3 + 1.2 * u; out.push({ k: "box", s: r.s + Math.sin(ang) * rad, x: r.x + Math.cos(ang) * rad, y: r.y + 0.08, w: 0.26 * left + 0.04, h: 0.06, l: 0.26 * left + 0.04, c: P.light }); }
+        } else if (key === "ram") {                                                                                        // 불량 토끼: 옆으로 먼지가 인다
+          for (let i = 0; i < 4; i++) { const d = 0.2 + 0.5 * Math.sin(Math.PI * u); ball(r.s - 0.2 + i * 0.15, r.x + (i % 2 ? 1 : -1) * (0.4 + u * (0.5 + i * 0.2)), r.y + 0.15 + d / 2, d, d * 0.8, it.dust); }
+        } else if (key === "battery") {                                                                                    // 건전지: 몸 둘레에 번개 줄이 번쩍인다
+          if (Math.floor(a * 20) % 2 === 0) for (const [dx, dy, ds] of [[-0.5, 1.5, 0.1], [0.5, 0.9, -0.1], [0.1, 1.9, 0.3]]) part("bolt", r.s + ds, r.x + dx, r.y + dy, 0.34, 0.5, 0.3, it.bolt);
+        } else if (key === "dice1") {                                                                                      // 주사위 1: 머리를 치고 통통 굴러 나간다
+          const hop = Math.abs(Math.sin(a * 9)) * 0.5 * left;
+          out.push({ k: "box", s: r.s + 1.6 * a, x: r.x + 1.3 * a, y: r.y + 0.2 + hop + 1.6 * Math.max(0, 0.15 - a) * 6, w: 0.34, h: 0.34, l: 0.34, c: it.dice, rz: a * 8 });
+          out.push({ k: "box", s: r.s + 1.6 * a - 0.18, x: r.x + 1.3 * a, y: r.y + 0.2 + hop + 1.6 * Math.max(0, 0.15 - a) * 6, w: 0.09, h: 0.09, l: 0.03, c: P.warn, rz: a * 8 });
+        } else if (key === "bomb") {                                                                                       // 폭탄: 그을음 연기 고리가 퍼진다
+          for (let i = 0; i < 6; i++) { const ang = i * Math.PI / 3 + 0.4, rad = 0.4 + 1.1 * u, d = 0.3 + 0.3 * left; out.push({ k: "ball", s: r.s + Math.sin(ang) * rad, x: r.x + Math.cos(ang) * rad, y: r.y + 0.9 + 0.6 * u, w: d, h: d, l: d, c: P.shade, veil: true }); }
+        } else if (key === "coconut") {                                                                                    // 코코넛: 두 쪽으로 쪼개져 흰 속이 보인다
+          for (const side of [-1, 1]) { const x = r.x + side * (0.15 + 1.1 * a), y = r.y + Math.max(0.15, 1.7 + 1.2 * a - 9 * a * a), s = r.s - 0.3 + 0.8 * a; ball(s, x, y, 0.3, 0.3, it.coconut); ball(s, x - side * 0.07, y, 0.2, 0.2, P.light); }
+        } else if (key === "meteor") {                                                                                     // 유성 구덩이: 불티가 솟는다
+          for (let i = 0; i < 5; i++) out.push({ k: "box", s: r.s + Math.sin(i * 2.1) * 0.4, x: r.x + Math.cos(i * 2.1) * 0.4, y: r.y + 0.2 + (1.2 + i * 0.4) * a, w: 0.09 * left + 0.02, h: 0.09 * left + 0.02, l: 0.09 * left + 0.02, c: i % 2 ? it.flameGlow : it.flameCore });
+        }
+      }
+      // 1위 색종이(13단계 도착 연출): 우승한 토끼 위로 색종이가 FX_CONFETTI 초 동안 떨어진다. confetti 는 도착한 뒤 흐른 시간(초). 모두의 화면에 보인다.
+      if (r.confetti !== undefined && r.confetti >= 0 && r.confetti < FX_CONFETTI) {
+        const colors = [it.candy, it.banana, it.battery, it.top, it.rocket, it.leaf], ease = Math.min(1, (FX_CONFETTI - r.confetti) / 0.8);
+        for (let i = 0; i < 24; i++) {
+          const ph = (r.confetti * 0.45 + i / 24) % 1;
+          out.push({ k: "box", s: r.s + Math.cos(i * 1.7) * 0.9, x: r.x + Math.sin(i * 2.4) * 0.9 + Math.sin(at * 3 + i) * 0.1, y: r.y + 3.3 - ph * 3.2, w: 0.1 * ease, h: 0.14 * ease, l: 0.02, c: colors[i % colors.length], rz: at * 4 + i });
+        }
+      }
       if (r.shield) {                                                                                  // 방울: 바닥에 닿는 완전한 구(지름 2.1m)와 카메라 쪽 하이라이트
         for (const d of [2.1, 2.0, 1.9]) out.push({ k: "ball", s: r.s, x: r.x, y: r.y + 1.05, w: d, h: d, l: d, c: it.skyBubble, veil: true });
         ball(r.s - 0.7, r.x - 0.45, r.y + 1.65, 0.3, 0.18, P.light);

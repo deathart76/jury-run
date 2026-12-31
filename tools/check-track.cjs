@@ -485,6 +485,21 @@ ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.
   ok("연출: 움직임 줄이기에서는 컷·흔들기·번쩍이 없다", every.every((h) => play(h, { reduce: true }).every((t) => t.same && t.flash === 0)));
   // 풀리자마자 눌러야 하는 장애물이 있으면 당기기를 흔들기로 낮춘다
   ok("연출: 다음 장애물이 코앞이면 넘어짐 컷을 흔들기로 낮춘다", play((at) => at < 1.8 ? { state: "stumble", stumbleUntil: 1.8, cause: "gate", nextIn: 0.5 } : null).every((t) => t.grade !== "push"));
+
+  // 원인별 효과물과 1위 색종이(dash/track.js 의 hazardParts): 당한 뒤 0.8초 동안만 조각이 나오고, 원인마다 모양이 다르다
+  const partsOf = (runner) => Track.hazardParts({ at: 3.21, hazards: [], runners: [Object.assign({ x: 0, y: 0, s: 90 }, runner)] }, map);
+  const plain = partsOf({}).length;
+  const whys = ["hurdle", "wall", "arch", "ring", "gate", "spinner", "ram", "battery", "dice1", "bomb", "coconut", "meteor"];
+  const shape = (key, age) => partsOf({ why: { key, age } }).map((q) => [q.k, q.c, q.w.toFixed(2), (q.x).toFixed(2), (q.y).toFixed(2), (q.s - 90).toFixed(2)].join(":")).join("|");
+  for (const key of whys) {
+    ok("효과물: " + key + " 은 당한 직후 조각이 나온다", partsOf({ why: { key, age: 0.2 } }).length > plain);
+    ok("효과물: " + key + " 은 0.8초 뒤에는 없다", partsOf({ why: { key, age: 0.8 } }).length === plain && partsOf({ why: { key, age: -0.1 } }).length === plain);
+    ok("효과물: " + key + " 의 조각은 값이 유한하고 바닥 위에 있다", [0, 0.1, 0.3, 0.5, 0.79].every((age) => partsOf({ why: { key, age } }).every((q) => [q.s, q.x, q.y, q.w, q.h, q.l].every(Number.isFinite) && q.y > 0 && q.w > 0 && q.h > 0)));
+  }
+  ok("효과물: 원인 열두 가지의 모양이 서로 다르다", new Set(whys.map((key) => shape(key, 0.2))).size === whys.length);
+  ok("효과물: 모르는 원인과 원인 없음은 아무것도 더하지 않는다", partsOf({ why: { key: "없는원인", age: 0.2 } }).length === plain && partsOf({ why: null }).length === plain);
+  ok("효과물: 색종이는 도착 뒤 6초 동안만 떨어진다", partsOf({ confetti: 1 }).length === plain + 24 && partsOf({ confetti: 6 }).length === plain && partsOf({ confetti: undefined }).length === plain);
+  ok("효과물: 색종이는 토끼 머리 위에서 발밑 사이에 있다", partsOf({ confetti: 2.3 }).slice(plain).every((q) => q.y > 0 && q.y <= 3.31 && Math.abs(q.x) <= 1.01));
 }
 
 console.log("시드 " + seeds + "개 (" + first + "~" + (first + seeds - 1) + ")");
