@@ -1450,6 +1450,161 @@ function botRace(seed, options) {
   check("스키 도약대: 끝에서 멀리(25m) 누른 점프는 평소대로 일반 점프이고 스키는 그대로 이어진다", early.normal && early.ski && !early.ski.push, early);
 }
 
+// ── 12단계: 맵의 지형과 폭이 있는 맵(공유구역) ──
+// 지형 구간·방향키·좌우 이동·줄기둥·공유 풍선·어깨싸움. 값은 RULES 에서 읽는다(계획서 4.14절 "맵의 특성", 2.4절).
+{
+  const R = Core.RULES;
+  const idle = (extra) => Object.assign({ jump: false, item: false }, extra);
+  const solo = (course, extra) => Core.createRace(Object.assign({ seed: 7, players: [{ id: "a" }], course, hazards: false, countdown: 0, shuffleLanes: false }, extra));
+  const duo = (course, extra) => Core.createRace(Object.assign({ seed: 7, players: [{ id: "a" }, { id: "b" }], course, hazards: false, countdown: 0, shuffleLanes: false }, extra));
+  // 장애물이 없는 코스에 지형 구간 하나를 직접 놓는다
+  const flat = (terrain, more) => Object.assign({ length: 500, pieces: [], obstacles: [], itemRows: [], build: {}, seed: 1, regenerated: 0, safe: false, terrain }, more);
+  const runTo = (race, id, s, input) => { const r = race.byId.get(id); let n = 0; while (r.s < s && n++ < 4000) { race.step({ [id]: input ? input(r) : idle() }); race.snapshot(); } return r; };
+
+  // 옵션이 없으면 전과 같은 코스
+  check("지형: 옵션이 없으면 코스가 그대로다", JSON.stringify(Core.generateCourse(7)) === JSON.stringify(Core.generateCourse(7, {})));
+
+  // 미끄럼틀: 상한 +slideOver, 아이템 금지, 나오면 상한 아래로
+  {
+    const race = solo(flat([{ type: "slide", s: 60, end: 140, pull: 2.5, drop: 7, lift: 0, out: 18 }]));
+    const r = race.byId.get("a"); let top = 0, used = 0;
+    r.item = "candy";
+    while (r.s < 139) { race.step({ a: idle({ item: r.s > 70 }) }); for (const e of race.snapshot().events) if (e.type === "useItem") used++; top = Math.max(top, r.v); }
+    check("미끄럼틀: 상한보다 slideOver 만큼 더 빨라진다", near(top, R.maxSpeed + R.slideOver, 0.01), top);
+    check("미끄럼틀: 위에서는 아이템을 쓰지 못한다", used === 0 && r.item === "candy", { used, item: r.item });
+    runTo(race, "a", 140 + 18);
+    check("미끄럼틀: 구간 뒤 18m 에서는 상한 아래다", r.v <= R.maxSpeed + 1e-9, r.v);
+  }
+  // 스키점프: 끝까지 타면 날아오르고, 끝에서 누르면 더 세게 뜬다
+  {
+    const fly = (press) => {
+      const race = solo(flat([{ type: "slide", s: 60, end: 100, pull: 2.5, drop: 7, lift: 2.5, out: 45 }]));
+      const r = race.byId.get("a"); let ski = null;
+      while (r.s < 130 && !ski) { race.step({ a: idle({ jump: press && r.s > 97 }) }); ski = race.snapshot().events.find(e => e.type === "jump" && e.ski) || null; }
+      return { ski, vy: r.vy, v: r.v };
+    };
+    const plain = fly(false), pushed = fly(true);
+    check("스키점프: 끝까지 타면 날아오른다", !!plain.ski && plain.ski.push === false && plain.vy > 0, plain);
+    check("스키점프: 끝에서 누르면 더 세게 뜬다", !!pushed.ski && pushed.ski.push === true && pushed.vy > plain.vy, { plain: plain.vy, pushed: pushed.vy });
+  }
+  // 오르막·가속·감속
+  {
+    const race = solo(flat([{ type: "climb", s: 80, end: 200, pull: 0, drop: -4, lift: 0, out: 18 }]));
+    const r = runTo(race, "a", 70);
+    const base = r.v;
+    runTo(race, "a", 150);
+    check("오르막: climbSlow 만큼 느려진다", near(r.v, base - R.climbSlow, 0.05), { base, v: r.v });
+    let dashes = 0, fast = 0;
+    for (let i = 0; i < R.dashTicks + 6; i++) { race.step({ a: idle({ up: true }) }); for (const e of race.snapshot().events) if (e.type === "dash") dashes++; fast = Math.max(fast, r.v); }
+    check("가속: ↑ 를 누르고 있어도 한 번만 나간다", dashes === 1, dashes);
+    check("가속: 오르막에서도 가속 중에는 빨라진다", fast > base, { base, fast });
+    race.step({ a: idle() }); race.step({ a: idle({ up: true }) });
+    check("가속: 기다리는 시간 안에는 다시 나가지 않는다", !race.snapshot().events.some(e => e.type === "dash"));
+    const flatRace = solo(flat([]));
+    const q = runTo(flatRace, "a", 60);
+    for (let i = 0; i < 120; i++) flatRace.step({ a: idle({ down: true }) });
+    check("감속: 바닥은 minAirSpeed 다", near(q.v, Math.max(R.minAirSpeed, R.baseSpeed - R.brakeSlow), 0.01), q.v);
+  }
+  // 굽잇길: 굽은 쪽을 누르고 있으면 느려지지 않는다
+  {
+    const speed = (x) => { const race = solo(flat([{ type: "curve", s: 60, end: 200, dir: -1, bend: 10, out: 18 }], { steer: true })); return runTo(race, "a", 150, () => idle({ x })).v; };
+    const lean = speed(-1), none = speed(0), wrong = speed(1);
+    check("굽잇길: 굽은 쪽을 누르지 않으면 curveSlow 만큼 느리다", near(lean - none, R.curveSlow, 0.05) && near(none, wrong, 0.01), { lean, none, wrong });
+    const race = solo(flat([{ type: "curve", s: 60, end: 200, dir: -1, bend: 10, out: 18 }], { steer: true }));
+    check("입력 검사: 굽잇길이 있는 코스는 x 를 받는다", JSON.stringify(race.cleanInput({ t: 1, jump: false, item: false, x: -1, up: true })) === JSON.stringify({ t: 1, jump: false, item: false, x: -1, up: true }));
+    check("입력 검사: up 이 불리언이 아니면 거부", race.cleanInput({ t: 1, jump: false, item: false, up: 1 }) === null);
+  }
+  // 사다리: ↑ 로 빨리 오르고, 뛰지 못한다
+  {
+    const time = (up) => { const race = solo(flat([{ type: "ladder", s: 80, end: 86, pull: 0, drop: -4, lift: 0, out: 18, lead: 12 }])); const r = runTo(race, "a", 80); const t0 = race.tick; let jumped = false; while (r.s < 86) { race.step({ a: idle({ up, jump: !up }) }); if (race.snapshot().events.some(e => e.type === "jump")) jumped = true; } return { ticks: race.tick - t0, jumped }; };
+    const slow = time(false), fast = time(true);
+    check("사다리: ↑ 를 누르고 있으면 더 빨리 오른다", fast.ticks < slow.ticks, { slow: slow.ticks, fast: fast.ticks });
+    check("사다리: 뛰지 못한다", slow.jumped === false);
+  }
+  // 다층 발판: 도약 표시에서 뛰면 위층에 서고, 발판이 끝나면 내려온다. 아래층은 느리다
+  {
+    const zone = { type: "decks", s: 60, end: 112, h: R.deckHeight, plats: [{ s: 65, end: 76 }, { s: 80, end: 91 }], out: 18, lead: 10 };
+    const race = solo(flat([zone]));
+    const r = runTo(race, "a", 62.5);
+    let deck = 0, onTop = false;
+    for (let i = 0; i < 70; i++) { race.step({ a: idle({ jump: i < 3 }) }); for (const e of race.snapshot().events) if (e.type === "deck") deck++; if (r.grounded && near(r.y, R.deckHeight, 1e-9)) onTop = true; }
+    check("다층 발판: 도약 표시에서 뛰면 위층에 내려앉는다", deck === 1 && onTop, { deck, onTop, y: r.y, s: r.s });
+    runTo(race, "a", 79.5);
+    check("다층 발판: 발판이 끝나면 아래로 내려온다", r.y < R.deckHeight, { y: r.y, s: r.s });
+    const low = solo(flat([zone]));
+    const q = runTo(low, "a", 55), base = q.v;
+    runTo(low, "a", 100);
+    check("다층 발판: 아래층은 deckSlow 만큼 느리다", near(q.v, base - R.deckSlow, 0.05), { base, v: q.v });
+  }
+
+  // 폭이 있는 맵
+  const side = (more) => flat([], Object.assign({ side: { band: 0.5 }, gates: [] }, more));
+  {
+    for (let seed = 1; seed <= 30; seed++) {
+      const course = Core.generateCourse(seed, { side: { band: 0.5 }, terrain: [{ type: "weave", section: "중반", length: [40, 52] }] });
+      const bad = course.gates.filter(g => g.own.some((x, lane) => x && g.band[lane]));
+      if (bad.length) check("줄기둥: 고유 자리와 오른쪽 띠가 함께 막히지 않는다", false, { seed, bad: bad.length });
+      const inZone = course.obstacles.filter(o => course.terrain.some(z => o.end > z.s && o.s < z.end));
+      if (inZone.length) check("줄기둥: 구간 안에 점프 장애물이 없다", false, { seed });
+    }
+    check("줄기둥: 30개 코스에서 빈 자리 보장과 구간 비우기", true);
+  }
+  {
+    const race = solo(side());
+    const r = runTo(race, "a", 20);
+    for (let i = 0; i < 120; i++) race.step({ a: idle({ x: 1 }) });
+    check("좌우 이동: 오른쪽 끝(u = 1)에서 멈춘다", r.u === 1 && race.seatOf(r) === r.lane + 1, r.u);
+    for (let i = 0; i < 240; i++) race.step({ a: idle({ x: -1 }) });
+    check("좌우 이동: 왼쪽 끝(u = -1)에서 멈춘다", r.u === -1, r.u);
+    check("입력 검사: 폭이 있는 맵은 x 를 받고, 범위 밖은 거부한다", JSON.stringify(race.cleanInput({ t: 1, jump: false, item: false, x: 1 })) === JSON.stringify({ t: 1, jump: false, item: false, x: 1 }) && race.cleanInput({ t: 1, jump: false, item: false, x: 2 }) === null);
+  }
+  {
+    // 줄기둥: 막힌 자리로 지나면 걸리고, 빈 자리로 옮기면 지난다(뛰어도 소용없다)
+    const lanes = n => Array.from({ length: R.lanes }, () => n);
+    const pass = (x, jump) => {
+      const race = solo(side({ gates: [{ id: 0, s: 60, own: lanes(true), band: lanes(false) }] }));
+      const r = race.byId.get("a"); const seen = [];
+      while (r.s < 64) { race.step({ a: idle({ x: r.s > 40 ? x : 0, jump: !!jump && r.s > 57 }) }); for (const e of race.snapshot().events) if (String(e.ref) === "g0") seen.push(e.type); }
+      return seen.join(",");
+    };
+    check("줄기둥: 막힌 고유 자리로 지나면 걸린다", pass(0) === "stumble", pass(0));
+    check("줄기둥: 뛰어넘지 못한다", pass(0, true) === "stumble", pass(0, true));
+    check("줄기둥: 빈 띠로 옮기면 지난다", pass(1) === "clear", pass(1));
+  }
+  {
+    // 공유구역의 풍선은 먼저 닿은 한 명만 받는다. 고유 자리의 풍선은 저마다 받는다
+    const race = duo(side({ itemRows: [60, 90] }));
+    const a = race.byId.get("a"), b = race.byId.get("b");
+    const toward = a.lane < b.lane ? 1 : -1;
+    let picks = [];
+    while (Math.min(a.s, b.s) < 65) { b.s = Math.max(b.s, a.s + 0.05 > 59 ? b.s : b.s); race.step({ a: idle({ x: a.s > 30 ? toward : 0 }), b: idle({ x: b.s > 30 ? -toward : 0 }) }); picks = picks.concat(race.snapshot().events.filter(e => e.type === "pickup")); }
+    const band = picks.filter(e => e.band !== undefined);
+    check("공유 풍선: 같은 띠에 선 둘 가운데 한 명만 받는다", band.length === 1 && picks.length === 1, picks.map(e => [e.id, e.band]));
+    check("공유 풍선: 받아 간 것이 스냅숏에 실린다", race.snapshot().bands.length === 1);
+    while (Math.min(a.s, b.s) < 95) race.step({ a: idle({ x: -toward }), b: idle({ x: toward }) });
+    check("공유 풍선: 고유 자리로 돌아오면 저마다 제 풍선을 받는다", !!a.item && !!b.item, { a: a.item, b: b.item });
+  }
+  {
+    // 어깨싸움: 같은 띠에서 붙으면 뒤쪽이 밀려나고, 늦은 입력으로 되돌려도 밀림이 남는다(R53 F3)
+    const race = duo(side(), { history: true });
+    const a = race.byId.get("a"), b = race.byId.get("b");
+    const toward = a.lane < b.lane ? 1 : -1;
+    for (let i = 0; i < 60; i++) race.step({ a: idle(), b: idle() });
+    b.s = a.s + 0.3;
+    let shove = null;
+    for (let i = 0; i < 60 && !shove; i++) { race.step({ a: idle({ x: toward }), b: idle({ x: -toward }) }); shove = race.snapshot().events.find(e => e.type === "shoulder") || null; }
+    check("어깨싸움: 뒤쪽 토끼가 밀려난다", !!shove && shove.id === "a" && shove.by === "b", shove);
+    // 손을 뗀다(x 를 빼고 보내면 직전 좌우 입력이 이어지므로 0 을 보낸다)
+    for (let i = 0; i < 3; i++) { race.step({ a: idle({ x: 0 }), b: idle({ x: 0 }) }); race.snapshot(); }
+    const before = a.u;
+    check("어깨싸움: 밀린 토끼는 제 고유 구역에 있다", Math.abs(before) <= 0.5 + R.sideSpeed * Core.DT + 1e-9 && race.seatOf(b) > 0, { a: before, b: b.u });
+    const applied = race.applyLate("a", { tick: shove.tick - 2, jump: true });
+    const out = race.snapshot().events;
+    check("어깨싸움: 늦은 입력으로 되돌려도 밀림이 남는다", applied && near(a.u, before, 1e-9), { applied, before, after: a.u });
+    check("어깨싸움: 늦은 입력이 어깨싸움 사건을 취소하지 않는다", !out.some(e => e.type === "retract"), out.map(e => e.type));
+  }
+}
+
 console.log("규칙 검사: 통과 " + passed + "건, 실패 " + failures.length + "건");
 for (const f of failures) console.log("  실패: " + f);
 process.exit(failures.length ? 1 : 0);

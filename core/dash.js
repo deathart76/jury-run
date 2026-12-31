@@ -749,6 +749,7 @@
       // 방해물은 이 구간 밖의 레인을 고르지 않고, 화면(dash/track.js)은 이 구간만 그린다. 여덟이 달리면 0~7 전부다.
       this.laneFirst = first;
       this.laneCount = n;
+      this.shoved = new Map();      // 폭이 있는 맵: 정해진 어깨싸움(토끼:틱 → 밀려날 자리)
       this.bandTaken = new Map();   // 폭이 있는 맵: 풍선 줄·공유구역마다 먼저 받은 토끼
       this.runners = opt.players.map((p, i) => createRunner(p.id, i, lanes[i]));
       this.byId = new Map(this.runners.map(r => [r.id, r]));
@@ -1105,6 +1106,12 @@
       // 좌우 이동(폭이 있는 맵). 넘어짐·스턴·로켓 중에는 움직이지 못한다.
       r.steer = input.x || 0;
       if (this.course.side) {
+        // 앞 틱에 정해진 어깨싸움을 여기서 치른다(밀린 쪽은 제 고유 구역으로, 둘 다 한동안 다시 부딪치지 않는다)
+        const shove = this.shoved.get(r.id + ":" + t);
+        if (shove) {
+          r.bandUntil = t + RULES.bandWait;
+          if (shove.u !== undefined) { r.u = shove.u; this.emit(ev, "shoulder", r, t, { ref: "s" + t + ":" + shove.by, by: shove.by }); }
+        }
         if (r.steer && t >= r.stumbleUntil && t >= r.stunUntil && r.rocketUntil === 0) r.u = Math.max(-1, Math.min(1, r.u + r.steer * RULES.sideSpeed * DT));
       }
 
@@ -1441,18 +1448,21 @@
     }
 
     // 어깨싸움: 같은 공유구역에 앞뒤로 가까이 든 두 토끼 가운데 뒤쪽이 제 고유 구역으로 밀려난다. 그 틱의 자리로 한 번만 정한다.
-    shoulder(t, sink) {
+    // 여기서는 정하기만 하고(this.shoved 에 다음 틱 몫으로 적는다) 밀어내는 것은 다음 틱의 advance 가 한다.
+    // 이렇게 해야 늦은 입력으로 그 토끼를 되돌려 다시 계산할 때도 같은 밀림이 다시 일어난다(여기서 u 를 직접 고치면 되돌릴 때 밀림과 사건이 사라진다 — R53 F3).
+    shoulder(t) {
       const inBand = this.runners.filter(r => !r.out && r.finishTime === null && t >= r.bandUntil && this.seatOf(r) > 0);
+      const busy = new Set();
       for (let i = 0; i < inBand.length; i++) for (let j = i + 1; j < inBand.length; j++) {
         const a = inBand[i], b = inBand[j];
-        if (t < a.bandUntil || t < b.bandUntil || this.seatOf(a) !== this.seatOf(b) || Math.abs(a.s - b.s) > RULES.bandReach) continue;
+        if (busy.has(a.id) || busy.has(b.id) || this.seatOf(a) !== this.seatOf(b) || Math.abs(a.s - b.s) > RULES.bandReach) continue;
         const back = a.s < b.s || (a.s === b.s && a.order > b.order) ? a : b, front = back === a ? b : a;
-        back.u = back.u > 0 ? 0.45 : -0.45;
-        a.bandUntil = b.bandUntil = t + RULES.bandWait;
-        const ev = [];
-        this.emit(ev, "shoulder", back, t, { ref: "s" + t + ":" + front.id, by: front.id });
-        this.record(back, ev, sink);
+        busy.add(a.id); busy.add(b.id);
+        this.shoved.set(back.id + ":" + (t + 1), { u: back.u > 0 ? 0.45 : -0.45, by: front.id });
+        this.shoved.set(front.id + ":" + (t + 1), { by: null });
       }
+      // 되돌릴 수 있는 범위를 넘긴 기록은 지운다
+      if (t % HZ === 0) for (const key of this.shoved.keys()) if (Number(key.slice(key.lastIndexOf(":") + 1)) < t - 2 * RULES.lateTicks) this.shoved.delete(key);
     }
 
     afterMove(r, t, speed, ev) {
@@ -1538,7 +1548,7 @@
         this.advance(r, t, input, ctx, ev);
         this.record(r, ev, tickEvents);
       }
-      if (this.course.side) this.shoulder(t, tickEvents);
+      if (this.course.side) this.shoulder(t);
       this.applyGlobal(tickEvents, t);
       this.tick = t + 1;
       this.schedule(this.tick);
@@ -1595,6 +1605,8 @@
       const before = log.filter(e => e.tick < from);
       const old = log.filter(e => e.tick >= from);
       Object.assign(r, cloneRunner(h[index].state));
+      // 되돌린 구간에서 이 토끼가 받았던 공유구역 풍선은 다시 계산하므로 표시를 지운다(다시 받으면 다시 적힌다)
+      for (const [key, taker] of this.bandTaken) if (taker === id && Math.floor(key / 16) >= r.ri) this.bandTaken.delete(key);
       const fresh = [];
       const saved = { sorted: this.sortedNow, ctx: this.ctxNow };
       for (let i = index; i < h.length; i++) {
