@@ -549,6 +549,81 @@
       };
     }
   };
+
+  // ───────── 원인별 고유 동작 (작업 순서 13단계, 계획서 4.13절 "이벤트별 고유 연출"의 토끼 동작 칸) ─────────
+  // 같은 넘어짐·스턴이라도 무엇에 당했는지에 따라 동작이 다르다. 이름은 "상태 자세:원인"이고, update 에 cause 를 주면 고른다.
+  // 원인이 없거나 표에 없으면 위의 상태별 자세다. 세 번째 인자 u 는 이 자세가 시작된 뒤 흐른 시간(초)이다(한 번만 하는 동작에 쓴다).
+  // 경기 화면은 본인의 토끼에게만 원인을 준다(개인의 영역). 도착 동작(cheer:mid·cheer:last)은 순위로 정해지므로 모두에게 준다.
+  const clamp01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
+  const bonk = (t, g) => ({   // 가로대·터널 천장에 이마를 받았다: 고개가 뒤로 젖혀지고 두 손이 머리로 간다
+    leftArm: [2.5, 0, 0.5], rightArm: [2.5, 0, -0.5], leftLeg: [0.3, 0, 0], rightLeg: [-0.1, 0, 0],
+    body: [0, 0, 0], head: [-0.75, 0, 0.15 * g * Math.sin(t * 10)], leftEar: [-0.9 + 0.3 * g * Math.sin(t * 20), 0, 0.3], rightEar: [-0.9 - 0.3 * g * Math.sin(t * 20), 0, -0.3], tail: [0, 0, 0],
+    whole: { lift: 0, tilt: [-0.3, 0, 0.07 * g * Math.sin(t * 10)], pivot: 0, squash: 0.96 }
+  });
+  const stuck = (t, g) => ({  // 고리·도너츠에 몸이 끼었다: 매달린 채 몸을 비틀고 다리를 버둥거린다
+    leftArm: [0.2, 0, 0.25 + 0.15 * g * Math.sin(t * 18)], rightArm: [0.2, 0, -0.25 - 0.15 * g * Math.sin(t * 18)], leftLeg: [0.8 * g * Math.sin(t * 24), 0, 0], rightLeg: [-0.8 * g * Math.sin(t * 24), 0, 0],
+    body: [0, 0, 0], head: [-0.2, 0.3 * g * Math.sin(t * 18), 0], leftEar: [0.4, 0, 0.3 + 0.2 * g * Math.sin(t * 18)], rightEar: [0.4, 0, -0.3 + 0.2 * g * Math.sin(t * 18)], tail: [0, 0.6 * g * Math.sin(t * 24), 0],
+    whole: { lift: 0.25, tilt: [0.5, 0.35 * g * Math.sin(t * 18), 0], pivot: 0.5, squash: 1 }
+  });
+  const CAUSE_POSES = {
+    // 벽: 납작 붙었다가(0.12초) 뒤로 벌렁 눕는다
+    "stumble:wall": (t, g, u) => { const back = clamp01((u - 0.12) / 0.25); return {
+      leftArm: [0.3, 0, 1.4], rightArm: [0.3, 0, -1.4], leftLeg: [0.9 * back + 0.2 * g * Math.sin(t * 16), 0, 0.2], rightLeg: [0.9 * back - 0.2 * g * Math.sin(t * 16), 0, -0.2],
+      body: [0, 0, 0], head: [-0.4 * back, 0, 0], leftEar: [0.6 - 1.2 * back, 0, 0.5], rightEar: [0.6 - 1.2 * back, 0, -0.5], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [-1.25 * back, 0, 0.05 * g * Math.sin(t * 12)], pivot: 0.1, squash: back > 0 ? 1 : 0.82 } }; },
+    "stumble:arch": bonk, "stumble:tunnel": bonk,
+    "stumble:ring": stuck, "stumble:window": stuck,
+    // 솟는 말뚝: 아래에서 받혀 통 튀어 오른다. 팔다리가 벌어진다
+    "stumble:spinner": (t, g, u) => { const hop = Math.sin(Math.PI * clamp01(u / 0.5)); return {
+      leftArm: [0.4, 0, 1.5], rightArm: [0.4, 0, -1.5], leftLeg: [0, 0, 0.6], rightLeg: [0, 0, -0.6],
+      body: [0, 0, 0], head: [-0.5, 0, 0], leftEar: [-1.2 * hop, 0, 0.3], rightEar: [-1.2 * hop, 0, -0.3], tail: [0.4, 0, 0],
+      whole: { lift: 0.6 * hop, tilt: [-0.3 * hop, 0, 0.15 * g * Math.sin(t * 14)], pivot: 0.5, squash: 1.1 } }; },
+    // 불량 토끼 돌진: 옆으로 튕겨 한 바퀴 구른다(구르기는 흔들림 쪽에 실어, 끝난 뒤 되감기지 않게 한다)
+    "stumble:ram": (t, g, u) => { const turn = clamp01(u / 0.6), roll = turn < 1 ? 2 * Math.PI * turn * turn * (3 - 2 * turn) : 0; return {
+      leftArm: [1.2, 0, 0.3], rightArm: [1.2, 0, -0.3], leftLeg: [1.0, 0, 0], rightLeg: [1.0, 0, 0],
+      body: [0, 0, 0], head: [0.5, 0, 0], leftEar: [-0.6, 0, 0.2], rightEar: [-0.6, 0, -0.2], tail: [0, 0, 0],
+      whole: { lift: 0.35 * Math.sin(Math.PI * turn), tilt: [0.2, 0, g * roll], pivot: 0.5, squash: 0.95 } }; },
+    // 줄기둥: 어깨로 받고 옆으로 기우뚱한다. 한 손이 머리로 간다
+    "stumble:gate": (t, g) => ({
+      leftArm: [2.4, 0, 0.3], rightArm: [0.3, 0, -0.8], leftLeg: [0.4 * g * Math.sin(t * 14), 0, 0.15], rightLeg: [-0.4 * g * Math.sin(t * 14), 0, -0.25],
+      body: [0, 0, 0], head: [0.1, 0, -0.4], leftEar: [-0.3, 0, 0.6], rightEar: [-0.5, 0, 0.2], tail: [0, 0.4 * g * Math.sin(t * 14), 0],
+      whole: { lift: 0, tilt: [0.15, 0, 0.55 + 0.06 * g * Math.sin(t * 9)], pivot: 0, squash: 1 } }),
+    // 코코넛: 뒤통수를 맞고 앞으로 꾸벅한다(넘어지지는 않는다)
+    "stumble:coconut": (t, g) => ({
+      leftArm: [0.4, 0, 0.3], rightArm: [0.4, 0, -0.3], leftLeg: [0.25 * g * Math.sin(t * 12), 0, 0], rightLeg: [-0.25 * g * Math.sin(t * 12), 0, 0],
+      body: [0, 0, 0], head: [0.8, 0, 0], leftEar: [0.9, 0, 0.2], rightEar: [0.9, 0, -0.2], tail: [0.3, 0, 0],
+      whole: { lift: 0, tilt: [0.35, 0, 0.04 * g * Math.sin(t * 12)], pivot: 0, squash: 1 } }),
+    // 건전지: 팔다리와 귀가 별 모양으로 뻗고 온몸이 잘게 떤다
+    "stun:battery": (t, g) => ({
+      leftArm: [0, 0, 1.5], rightArm: [0, 0, -1.5], leftLeg: [0, 0, 0.4], rightLeg: [0, 0, -0.4],
+      body: [0, 0, 0], head: [0, 0, 0.2 * g * Math.sin(t * 55)], leftEar: [0, 0, 1.1], rightEar: [0, 0, -1.1], tail: [0, 0.5 * g * Math.sin(t * 55), 0],
+      whole: { lift: 0.12, tilt: [0, 0, 0.08 * g * Math.sin(t * 55)], pivot: 0.5, squash: 1.08 } }),
+    // 주사위 1: 머리에 떨어져 납작해졌다가 튀어 오른다
+    "stun:dice1": (t, g, u) => ({
+      leftArm: [0, 0, 1.2], rightArm: [0, 0, -1.2], leftLeg: [0, 0, 0.5], rightLeg: [0, 0, -0.5],
+      body: [0, 0, 0], head: [0.3, 0, 0], leftEar: [0.2, 0, 1.3], rightEar: [0.2, 0, -1.3], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [0, 0, 0], pivot: 0, squash: u < 0.12 ? 0.6 : 1 + 0.45 * Math.exp(-(u - 0.12) * 6) * Math.cos((u - 0.12) * 14) } }),   // 자세는 조금 늦게 따라가므로 튀어 오르는 폭을 넉넉히 준다
+    // 폭탄: 바람에 밀려 뒤로 젖혀지고 귀와 팔이 뒤로 처진다
+    "stun:bomb": (t, g) => ({
+      leftArm: [-0.4, 0, 0.5], rightArm: [-0.4, 0, -0.5], leftLeg: [0.2, 0, 0.15], rightLeg: [0.2, 0, -0.15],
+      body: [0, 0, 0], head: [-0.3, 0, 0.1 * g * Math.sin(t * 8)], leftEar: [-1.3, 0, 0.3], rightEar: [-1.3, 0, -0.3], tail: [-0.4, 0, 0],
+      whole: { lift: 0, tilt: [-0.3, 0, 0], pivot: 0, squash: 0.97 } }),
+    // 유성 구덩이: 팔다리를 벌린 채 빙글거리며 떨어진다
+    "fall:meteor": (t, g) => ({
+      leftArm: [0.6, 0, 1.3], rightArm: [0.6, 0, -1.3], leftLeg: [0.5, 0, 0.4], rightLeg: [0.5, 0, -0.4],
+      body: [0, 0, 0], head: [-0.3, 0, 0], leftEar: [-1.3, 0, 0.3], rightEar: [-1.3, 0, -0.3], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [0.4 * g * Math.sin(t * 7), 0, 0.5 * g * Math.sin(t * 5)], pivot: 0.5, squash: 1 } }),
+    // 도착, 가운데 순위: 무릎을 짚고 숨을 고른다
+    "cheer:mid": (t, g) => { const breath = Math.sin(t * 5) * g; return {
+      leftArm: [0.9, 0, 0.15], rightArm: [0.9, 0, -0.15], leftLeg: [-0.2, 0, 0.05], rightLeg: [-0.2, 0, -0.05],
+      body: [0, 0, 0], head: [0.3 + 0.08 * breath, 0, 0], leftEar: [0.4 + 0.1 * breath, 0, 0.3], rightEar: [0.4 + 0.1 * breath, 0, -0.3], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [0.45, 0, 0], pivot: 0, squash: 1 + 0.03 * breath } }; },
+    // 도착, 꼴찌: 털썩 주저앉아 고개를 떨군다
+    "cheer:last": (t, g) => { const sigh = Math.sin(t * 2.5) * g; return {
+      leftArm: [-0.5, 0, 0.4], rightArm: [-0.5, 0, -0.4], leftLeg: [1.45, 0, 0.2], rightLeg: [1.45, 0, -0.2],
+      body: [0, 0, 0], head: [0.5 + 0.06 * sigh, 0, 0], leftEar: [0.9, 0, 0.4], rightEar: [0.9, 0, -0.4], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [-0.3, 0, 0], pivot: 0, squash: 1 + 0.02 * sigh } }; }
+  };
   // 경기 상태 → 자세 이름.
   const STATE_MOTION = Object.freeze({ run: "run", air: "air", stumble: "stumble", stun: "stun", slip: "slip", fall: "fall", rocket: "rocket", done: "cheer", out: "idle", idle: "idle", cheer: "cheer" });
   // 땅을 밟지 않는 자세.
@@ -567,7 +642,7 @@
   //   input = { state, v(전진 속도 m/s), vy(수직 속도 m/s), y(발 높이 m, 생략하면 0), time(초) }
   // 걸음 박자는 간 거리로 세고(속도가 바뀌어도 팔다리가 튀지 않는다), 바탕 자세는 조금씩 따라가며, 착지하면 한 번 눌린다.
   function createAnimator() {
-    let phase = 0, kind = "idle", landLeft = 0, wasOff = false, current = null, gain = 0, pace = 0, shown = null;
+    let phase = 0, kind = "idle", landLeft = 0, wasOff = false, current = null, gain = 0, pace = 0, shown = null, since = 0;
     // 몸의 반응: 귀(좌우 따로 조금 다르게 쳐서 어긋나게 출렁인다), 꼬리, 몸 쏠림. 직전 속도와 견주어 바뀐 만큼 친다.
     const react = { leftEar: { x: 0, v: 0 }, rightEar: { x: 0, v: 0 }, tail: { x: 0, v: 0 }, lean: { x: 0, v: 0 } };
     let lastV = null, lastVy = null;
@@ -579,7 +654,7 @@
     const poseOf = (name, input, w) => {
       if (name === "run") return runPose(phase, pace, w);
       if (name === "air") return airPose(input.vy || 0, input.y || 0);
-      return FIXED_POSES[name](input.time || 0, w);
+      return (FIXED_POSES[name] || CAUSE_POSES[name])(input.time || 0, w, since);
     };
     return {
       // 읽기 전용으로만 내보낸다(밖에서 고쳐 자세를 망가뜨리지 못하게).
@@ -591,6 +666,8 @@
         if (next === "run" && (input.v || 0) < 0.5) next = "idle";
         // 공중에서 결승했으면 내려앉을 때까지는 공중 자세다(떠서 환호하지 않는다).
         if (next === "cheer" && (input.y || 0) > 0.02) next = "air";
+        // 원인이 왔고 그 원인의 고유 동작이 있으면 그것을 쓴다(13단계). 없으면 상태별 자세 그대로다.
+        if (input.cause && CAUSE_POSES[next + ":" + input.cause]) next = next + ":" + input.cause;
         if (next === "run") phase += (input.v || 0) * step / MOTION.stride * Math.PI;
         // 착지는 발 높이로 가린다: 떠 있다가(y > 0) 땅에 닿는 순간이다. 규칙 코어는 공중에서 걸리면 그 틱에 상태를 넘어짐으로 바꾸므로,
         // 상태 이름으로 가리면 걸린 순간 공중에서 눌리고 정작 땅에 닿을 때는 눌리지 않는다. 구덩이에서 다시 서는 것(높이가 0 인 채 상태만 바뀜)은 착지가 아니다.
@@ -601,7 +678,7 @@
           wasOff = up;
         } else {
           const off = next === "air";
-          if (wasOff && !off && OFF_GROUND[next] !== true) landLeft = MOTION.landTime;
+          if (wasOff && !off && OFF_GROUND[next.split(":")[0]] !== true) landLeft = MOTION.landTime;
           wasOff = off;
         }
         // 처음 부를 때는 바로 그 자세로 선다. 그 뒤에는 흐른 시간만큼 따라간다(시간이 멈추면 자세도 멈춘다).
@@ -615,7 +692,9 @@
             Object.assign(current.whole, { lift: shown.whole.lift, tilt: shown.whole.tilt.slice(), squash: shown.whole.squash });
           }
           gain = 0;
+          since = 0;
         }
+        since += step;
         gain += (1 - gain) * k;
         kind = next;
         // 팔다리를 젓는 폭과 숙이는 정도에 쓰는 속도는 조금씩 따라간다(속도가 갑자기 바뀌어도 폭이 튀지 않게). 박자는 실제 속도로 센다.
@@ -1325,7 +1404,7 @@
     LIMITS, FIT, FUR, MARK, PALETTE, DIGITS, EMBLEMS, EMBLEM_SCALE, SPECIAL_LOOKS, OUTFITS, lookFor, dressLook, builtFor, OUTLINE, ROLE_NAMES, THREE_FACES, CharacterError,
     parseGeometry, humanoidGeometry, rabbitGeometry, humanoid, rabbit, earBand,
     roleOf, faceCorners, build, pose, load,
-    MOTION, MOTION_ROLES, STATE_MOTION, runPose, airPose, settle, createAnimator,
+    MOTION, MOTION_ROLES, STATE_MOTION, CAUSE_POSES, runPose, airPose, settle, createAnimator,
     configureTexture, textureFrom, materials, toThree,
     readPngSize, checkImage, expandLegacySkin, recolorFur, faceTexel, dressRabbit, normalizeSkin, sanitizeImage
   });

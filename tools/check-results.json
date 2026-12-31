@@ -1,24 +1,24 @@
 {
   "node": "v24.22.1",
   "date": "2026-12-31",
-  "sourceFingerprint": "0443802709537311",
+  "sourceFingerprint": "b0b5466db7e81ec6",
   "base": {
     "passed": 62,
     "failed": 0,
     "exit": 0
   },
   "rules": {
-    "passed": 310,
+    "passed": 312,
     "failed": 0,
     "exit": 0
   },
   "character": {
-    "passed": 270,
+    "passed": 292,
     "failed": 0,
     "exit": 0
   },
   "track": {
-    "passed": 2822,
+    "passed": 2863,
     "failed": 0,
     "exit": 0,
     "partsMean": 5468,

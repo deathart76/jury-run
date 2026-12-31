@@ -412,6 +412,81 @@ ok("모르는 소품 이름은 오류를 낸다", (() => {
 })());
 ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.generateCourse(1), { zones: [] }); return false; } catch (e) { return true; } })());
 
+// ───────── 연출 카메라(dash/director.js, 작업 순서 13단계) ─────────
+// 화면 없이 숫자만 본다: 원인마다 컷이 다른가, 입력이 풀리기 전에 평소 카메라로 돌아오는가, 끄면 아무것도 하지 않는가.
+{
+  const Director = require("../dash/director.js");
+  const base = { pos: [0, 4.2, 8], look: [0, 1.2, -6], fov: 60 };
+  const same = (o) => near(o.pos[0], base.pos[0]) && near(o.pos[1], base.pos[1]) && near(o.pos[2], base.pos[2]) && near(o.fov, base.fov) && near(o.look[1], base.look[1]);
+  const blank = { x: 0, y: 0, s: 0, rank: 0, count: 8, rocketUntil: 0, stumbleUntil: 0, stunUntil: 0, slipUntil: 0, drunkUntil: 0, tiredUntil: 0, confuseUntil: 0, nextIn: 5 };
+  // 달리다가 at=1 에 당한다. 한 프레임(1/60초)씩 돌려 컷의 자취를 모은다.
+  const play = (hit, opt, until) => {
+    const d = Director.create(Object.assign({ rules: RULES, hz: 60, seed: 7 }, opt || {}));
+    const trace = [];
+    for (let f = 0; f <= Math.round((until || 2.4) * 60); f++) {
+      const at = f / 60, me = Object.assign({}, blank, { state: "run" }, at >= 1 ? hit(at) : null);
+      const o = d.update(base, me, at, "racing", 0);
+      trace.push({ at, kind: o.kind, grade: o.grade, w: o.weight, x: o.pos[0], y: o.pos[1], z: o.pos[2], fov: o.fov, lookY: o.look[1], flash: o.fx.flash, same: same(o) });
+    }
+    return trace;
+  };
+  const stumble = (cause) => (at) => at < 1.8 ? { state: "stumble", stumbleUntil: 1.8, cause } : null;
+  const stun = (cause, len) => (at) => at < 1 + len ? { state: "stun", stunUntil: 1 + len, cause } : null;
+  const peak = (tr) => tr.reduce((m, t) => (t.w > m.w ? t : m), tr[0]);
+
+  // 넘어짐: 원인 아홉 가지가 서로 다른 자취를 남긴다(자리나 시야각이 다르다)
+  const trips = Object.keys(Director.TRIP);
+  const marks = trips.map((c) => { const tr = play(stumble(c)); const m = peak(tr); const pop = Math.max(...tr.map((t) => t.fov)), sway = Math.max(...tr.map((t) => Math.abs(t.x))); return [m.x, m.y, m.z, m.fov, pop, sway].map((v) => v.toFixed(3)).join(","); });
+  ok("연출: 넘어짐의 원인별 변주가 아홉 가지다", trips.length === 9, String(trips.length));
+  ok("연출: 넘어짐 컷이 원인마다 서로 다르다", new Set(marks).size === trips.length, marks.join(" | "));
+  for (const c of trips) {
+    const tr = play(stumble(c));
+    ok("연출: 넘어짐(" + c + ")은 당기기 등급으로 돈다", tr.some((t) => t.kind === "stumble" && t.grade === "push" && t.w > 0.9));
+    // 입력은 1.8초에 풀린다. 그 0.3초 전(1.5초)부터는 평소 카메라여야 한다
+    ok("연출: 넘어짐(" + c + ")은 입력이 풀리기 0.3초 전에 돌아와 있다", tr.filter((t) => t.at >= 1.8 - Director.RETURN - 1e-9).every((t) => t.same));
+  }
+  ok("연출: 원인을 모르는 넘어짐은 기본 컷이다", (() => { const m = peak(play(stumble(null))); return m.grade === "push" && near(m.x, 0, 1e-9); })());
+
+  // 스턴: 넷이 서로 다르고, 카메라는 제자리 근처(0.6m 안)에 머문다
+  const stuns = [["battery", RULES.batteryStunTicks / 60], ["dice1", RULES.stunTicks / 60], ["bomb", RULES.stunTicks / 60], ["coconut", RULES.coconutStunTicks / 60]];
+  const stunMarks = stuns.map(([c, len]) => { const tr = play(stun(c, Math.max(len, 0.4))); return [Math.max(...tr.map((t) => Math.abs(t.x))), Math.min(...tr.map((t) => t.y)), Math.min(...tr.map((t) => t.z)), Math.max(...tr.map((t) => t.fov)), Math.max(...tr.map((t) => t.flash))].map((v) => v.toFixed(3)).join(","); });
+  ok("연출: 스턴 컷이 원인마다 서로 다르다", new Set(stunMarks).size === 4, stunMarks.join(" | "));
+  for (const [c, len] of stuns) {
+    const tr = play(stun(c, Math.max(len, 0.4)));
+    ok("연출: 스턴(" + c + ")은 흔들기 등급이고 카메라가 자리를 뜨지 않는다", tr.some((t) => t.grade === "shake") && tr.every((t) => Math.abs(t.x - base.pos[0]) < 0.6 && Math.abs(t.y - base.pos[1]) < 0.6 && Math.abs(t.z - base.pos[2]) < 0.6));
+  }
+  ok("연출: 번쩍은 건전지와 폭탄에만 있다", stuns.every(([c, len]) => (Math.max(...play(stun(c, Math.max(len, 0.4))).map((t) => t.flash)) > 0) === (c === "battery" || c === "bomb")));
+  ok("연출: 번쩍의 세기는 0.6 이하다", Object.values(Director.STUN).every((v) => !v.flash || v.flash <= 0.6));
+
+  // 추락: 유성 구덩이는 다른 컷(옆에서 낮게)
+  const fall = (cause) => (at) => at < 2.4 ? { state: "fall", cause } : null;
+  const pit = peak(play(fall("pit"), null, 3)), crater = peak(play(fall("meteor"), null, 3));
+  ok("연출: 구덩이 추락은 클로즈업이다", pit.kind === "fall" && pit.grade === "close");
+  ok("연출: 유성 구덩이 추락은 다른 컷이고 더 낮다", crater.kind === "crater" && crater.grade === "close" && crater.y < pit.y - 1);
+
+  // 긴 체공: 스키점프 비행과 푸딩 큰 도약. 뒤·위로 물러나고, 내려앉기 전에 돌아온다
+  const flyOf = (kind, len) => (at) => at < 1 + len ? { state: "air", y: 2, fly: { kind, landIn: 1 + len - at } } : null;
+  for (const [kind, len] of [["ski", 1.6], ["pudding", 0.9]]) {
+    const tr = play(flyOf(kind, len), null, 3), m = peak(tr);
+    ok("연출: " + kind + " 체공은 뒤·위로 물러난다", m.kind === kind && m.grade === "back" && m.w > 0.9 && m.z > base.pos[2] + 1 && m.y > base.pos[1] + 0.5 && m.fov > base.fov);
+    ok("연출: " + kind + " 체공은 내려앉기 전에 돌아와 있다", tr.filter((t) => t.at >= 1 + len - Director.LAND - 1e-9).every((t) => t.same));
+  }
+  ok("연출: 스키점프 비행이 푸딩 도약보다 멀리 물러난다", peak(play(flyOf("ski", 1.6))).z > peak(play(flyOf("pudding", 1.6))).z);
+  // 사다리: 구간 안에서만 낮게 다가가 올려다보고, 구간 끝에서는 평소 자리다
+  const ladder = (at) => at < 2 ? { state: "run", zone: "ladder", zoneU: at - 1 } : null;
+  const lad = play(ladder, null, 2.4), ladMid = lad.find((t) => near(t.at, 1.5, 1e-6));
+  ok("연출: 사다리 가운데에서는 낮게 다가가 올려다본다", ladMid.kind === "ladder" && ladMid.y < base.pos[1] && ladMid.z < base.pos[2] && ladMid.lookY > base.look[1]);
+  ok("연출: 사다리 구간의 끝과 밖에서는 평소 카메라다", lad.filter((t) => t.at <= 1 + 1e-9 || t.at >= 2 - 1e-9).every((t) => t.same));
+  ok("연출: 다층 발판·굽잇길·미끄럼틀에서는 카메라가 움직이지 않는다(조작이 필요하다)", ["decks", "curve", "slide", "climb", "weave"].every((z) => play((at) => ({ state: "run", zone: z, zoneU: 0.5 })).every((t) => t.same)));
+
+  // 끄기와 움직임 줄이기: 컷도 번쩍도 없다
+  const every = [stumble("wall"), stun("bomb", 0.4), fall("meteor"), flyOf("ski", 1.6), ladder];
+  ok("연출: 끄면 아무것도 하지 않는다", every.every((h) => play(h, { off: true }).every((t) => t.same && t.flash === 0 && t.kind === null)));
+  ok("연출: 움직임 줄이기에서는 컷·흔들기·번쩍이 없다", every.every((h) => play(h, { reduce: true }).every((t) => t.same && t.flash === 0)));
+  // 풀리자마자 눌러야 하는 장애물이 있으면 당기기를 흔들기로 낮춘다
+  ok("연출: 다음 장애물이 코앞이면 넘어짐 컷을 흔들기로 낮춘다", play((at) => at < 1.8 ? { state: "stumble", stumbleUntil: 1.8, cause: "gate", nextIn: 0.5 } : null).every((t) => t.grade !== "push"));
+}
+
 console.log("시드 " + seeds + "개 (" + first + "~" + (first + seeds - 1) + ")");
 console.log("조각 수: 평균 " + Math.round(sumParts / seeds) + ", 최대 " + maxParts + " / 40m 묶음 하나의 최대 " + maxChunk);
 console.log("통과 " + pass + "건, 실패 " + fail + "건");

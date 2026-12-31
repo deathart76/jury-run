@@ -160,7 +160,13 @@
     bandReach: 0.9,               //   같은 공유구역에서 앞뒤로 이 거리(m) 안이면 어깨싸움이 난다
     bandWait: ticks(0.6),         //   어깨싸움 뒤 이 시간 동안은 다시 부딪치지 않는다
     bandBalloon: Object.freeze([-6, -3]),   //   폭이 있는 맵: 공유구역 풍선이 줄 위치(고유 풍선)보다 앞서 놓이는 거리(m). 짝수 번 띠는 6m, 홀수 번 띠는 3m 앞 — 한 레인의 왼쪽 띠·고유·오른쪽 띠가 나란히 놓이지 않는다(R53 후속 사용자 지시)
-    bandTier: 1,                  //   공유구역 풍선은 아이템 표에서 이 단계만큼 센 줄을 쓴다(먹기 어렵고 어깨싸움 위험이 있는 만큼 값을 높인다 — R53 P2-D)
+    // 공유구역 풍선은 먹기 어렵고 어깨싸움 위험이 있어 값을 높인다(R53 P2-D). 순위 묶음(앞·중간·뒤)별로 쓰는 줄: 앞은 그대로(방어 표 — 선두에게 공세 아이템을 쥐여 주지 않는다),
+    // 중간은 뒤 묶음 표, 뒤는 로켓·건전지를 더 늘린 표(R54: 단순히 한 단계 올리면 뒤 묶음은 이미 상한이라 이득이 0이었다).
+    bandTable: Object.freeze([
+      Object.freeze([40, 30, 10, 0, 0, 20, 0, 0, 0, 0, 0]),
+      Object.freeze([2, 14, 5, 11, 28, 4, 13, 9, 14, 0, 0]),
+      Object.freeze([2, 10, 5, 8, 40, 2, 11, 7, 15, 0, 0])
+    ]),
     shoveLock: ticks(0.13),       //   어깨싸움에 밀린 토끼는 이 시간 동안 좌우 조작이 먹지 않는다(안 그러면 다음 틱에 조향으로 띠에 되돌아와 밀림이 사라진다 — R53 P2-C)
     glideGrip: 0.15,              // 미끄럼틀을 나온 뒤: 붙은 속도가 천천히 빠진다(초당 0.9m/s)
     slipGrip: 0.15,               // 미끄러짐: 바닥을 못 딛어 속도가 거의 안 바뀐다(관성)
@@ -714,7 +720,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, shoveLockUntil: 0, pi: 0, deckOn: -1, upHeld: false, downHeld: false, dashUntil: 0, dashReady: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, shoveLockUntil: 0, pi: 0, gotRow: -1, deckOn: -1, upHeld: false, downHeld: false, dashUntil: 0, dashReady: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -1512,15 +1518,17 @@
         while (r.pi < pts.length && r.s >= pts[r.pi].s) {
           const pt = pts[r.pi], seat = this.seatOf(r), key = pt.row * 16 + pt.seat;
           // 그 풍선의 자리에 선 토끼만 받는다(줄 한 번에 한 개, 들고 있으면 못 받는다)
-          if (seat === pt.seat && !r.item) {
+          // 한 줄에서는 한 번만 받는다: 띠 풍선을 받고 바로 쓴 뒤 같은 줄의 고유 풍선을 또 받지 못한다(R54 F2)
+          if (seat === pt.seat && !r.item && r.gotRow !== pt.row) {
             const taker = seat === 0 ? undefined : this.bandTaken.get(key);
             if (taker === undefined || taker === r.id) {
               const c = this.ctxNow.get(r.id);
               const pos = (c.rank + 0.5) / c.count;
               const tier = pos < 0.25 ? 0 : pos < 0.625 ? 1 : 2;
-              const row = RULES.itemTable[Math.min(2, tier + (seat ? RULES.bandTier : 0))];
+              const row = (seat ? RULES.bandTable : RULES.itemTable)[tier];
               const item = RULES.itemNames[Base.pickWeighted(row, Base.hash(this.seed ^ 0x3c6ef372, seat === 0 ? r.order : 100 + seat, pt.row) / 4294967296)];
               r.item = item;
+              r.gotRow = pt.row;
               if (seat) this.bandTaken.set(key, r.id);
               this.emit(ev, "pickup", r, t, { ref: "r" + pt.row + (seat ? "b" + (seat - 1) : ""), item, band: seat ? seat - 1 : undefined });
             }

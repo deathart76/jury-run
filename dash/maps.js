@@ -202,34 +202,34 @@
   // 맵은 겉모습만 다르면 안 된다(사용자 의견 2026-12-26). 맵마다 "무엇이 자주 나오고 어디가 촘촘한가"를 다르게 준다.
   // 값의 뜻은 core/dash.js 의 courseProfile 에 있다. 구간 이름은 규칙 코어의 것(출발·중반·중후반·후반·결승 직선)이다.
   // 기본 맵(구름섬 발사장)은 성격을 주지 않는다(course: {}). 기준이 되는 고른 코스다.
-  // trait 는 대기실에서 맵 이름 옆에 보이는 한 줄 설명이다.
+  // trait 는 대기실의 자리 목록 위에 보이는 한 줄 설명이다(game/lobby.js 의 mapTrait). 지형이 있으면 지형을 먼저 적는다.
   const COURSES = {
     // 빈 길이 길어 속도가 붙고, 얼음 틈(구덩이)이 자주 나온다. 한 번 빠지면 쌓은 속도를 잃는다.
-    "sherbet-peak": { trait: "긴 빙판과 얼음 틈. 속도가 붙는 만큼 한 번의 실수가 크다", course: {
+    "sherbet-peak": { trait: "긴 빙판 미끄럼틀과 스키점프. 속도가 붙는 만큼 한 번의 실수가 크다", course: {
       weights: { pit: 3, widePit: 3, tramp: 1.5, hurdle: 0.5, wall: 0.4, arch: 0.4, tunnel: 0.3, spinner: 0.3, window: 0.5, ring: 0.6 },
       sections: { "중반": { gap: [22, 32], rest: 0.4 }, "중후반": { gap: [20, 30], rest: 0.35 }, "후반": { gap: [12, 18] } },
       // 미끄럼틀 둘. 뒤의 것은 끝이 위로 휜 스키점프 도약대다(lift). 화면의 높낮이는 dash/bend.js 가 그린다.
       terrain: [{ type: "slide", section: "중반", length: [36, 48], pull: 2.5, drop: 7 }, { type: "slide", section: "중후반", length: [34, 44], pull: 2.5, drop: 7, lift: 2.5 }] } },
     // 낮은 울타리와 푸딩이 촘촘하게 이어진다. 어렵지는 않지만 쉴 틈이 적어 박자를 놓치면 줄줄이 걸린다.
-    "carrot-farm": { trait: "낮은 울타리와 푸딩이 촘촘하다. 박자를 타는 맵", course: {
+    "carrot-farm": { trait: "낮은 울타리와 푸딩이 촘촘하다. 언덕을 넘으며 박자를 타는 맵", course: {
       weights: { hurdle: 3, tramp: 2.5, pit: 1.2, wall: 0.4, arch: 0.5, tunnel: 0.3, spinner: 0.3, window: 0.6, ring: 0.8 },
       sections: { "중반": { grades: [1, 2], gap: [10, 15], rest: 0.1 }, "중후반": { grades: [1, 2], gap: [9, 14], rest: 0.1 }, "후반": { grades: [2, 3], gap: [9, 13], rest: 0.1 }, "결승 직선": { grades: [3], gap: [8, 12] } },
       // 완만한 언덕: 오르막 하나(↑ 가속으로 만회)와 그 뒤의 짧은 미끄럼 내리막
       terrain: [{ type: "climb", section: "중반", length: [30, 38], drop: -4 }, { type: "slide", section: "중후반", length: [26, 32], pull: 1.5, drop: 4 }] } },
     // 가로대와 터널이 많다. 뛰지 않고 참아야 하는 곳이 뛰는 곳 사이에 끼어 손이 먼저 나가면 걸린다.
-    "jelly-jungle": { trait: "덩굴 가로대와 터널. 뛰지 않고 참는 곳이 많다", course: {
+    "jelly-jungle": { trait: "굽잇길과 덩굴 사다리. 뛰지 않고 참는 곳이 많다", course: {
       weights: { arch: 3, tunnel: 3, window: 1.5, hurdle: 1, pit: 0.6, widePit: 0.5, wall: 0.5, spinner: 0.5, tramp: 0.4, ring: 0.6 },
       sections: { "중반": { grades: [2], gap: [15, 22] }, "중후반": { grades: [2, 3], gap: [14, 21] } },
       // 굽잇길 둘(왼쪽, 오른쪽)과 덩굴 사다리 하나
       terrain: [{ type: "curve", section: "중반", length: [40, 50], dir: -1, bend: 12 }, { type: "curve", section: "중후반", length: [40, 50], dir: 1, bend: 12 }, { type: "ladder", section: "후반", length: [6, 6], drop: -4 }] } },
     // 고리와 창틀(높이를 맞춰 지나가는 점프)이 많다. 드물게 놓이지만 하나하나가 정밀하다.
-    "starcandy-galaxy": { trait: "별 고리와 창틀. 높이를 맞추는 정밀한 점프", course: {
+    "starcandy-galaxy": { trait: "별 고리와 창틀, 도약대와 별빛 다리. 높이를 맞추는 정밀한 점프", course: {
       weights: { ring: 3.5, window: 3, wall: 1, hurdle: 0.4, pit: 0.6, widePit: 0.6, arch: 0.7, tunnel: 0.6, spinner: 0.6, tramp: 0.4 },
       sections: { "중반": { grades: [2, 3], gap: [20, 28], rest: 0.35 }, "중후반": { grades: [3], gap: [18, 26], rest: 0.3 } },
       // 굽잇길 하나, 별똥 도약대(스키점프) 하나, 다층 발판(별빛 다리) 하나
       terrain: [{ type: "curve", section: "중반", length: [40, 50], dir: 1, bend: 12 }, { type: "slide", section: "중후반", length: [34, 44], pull: 2.5, drop: 7, lift: 2.5 }, { type: "decks", section: "후반", length: [52, 52] }] } },
     // 도는 말뚝과 높은 벽. 가장 험한 곳이 중턱(중반·중후반)에 있고 결승 직선은 트여 있어 막판에 뒤집힌다.
-    "choco-volcano": { trait: "중턱이 가장 험하고 결승 직선은 트여 있다. 막판 뒤집기", course: {
+    "choco-volcano": { trait: "오르막과 사다리로 올라 미끄럼틀로 내려온다. 결승 직선에서 막판 뒤집기", course: {
       weights: { spinner: 3, wall: 2.5, widePit: 1.5, hurdle: 0.6, ring: 0.6, window: 0.7, arch: 1, tunnel: 0.8, tramp: 0.6, pit: 1 },
       sections: { "중반": { grades: [2, 3], gap: [12, 18], rest: 0.15 }, "중후반": { grades: [3, 4], gap: [10, 16], rest: 0.15, cluster: true }, "후반": { grades: [2, 3], gap: [16, 24], rest: 0.3, cluster: false }, "결승 직선": { grades: [1, 2], gap: [16, 22], rest: 0.3, cluster: false } },
       // 화산을 오른다: 오르막, 사다리, 그리고 정상에서 내려가는 미끄럼틀

@@ -38,7 +38,7 @@
   const look = new THREE.Vector3(), projected = new THREE.Vector3();
   let game = null, raf = 0;
   // 연출 카메라(작업 순서 13단계, dash/director.js)에 넘기는 값. 프레임마다 다시 쓴다(새로 만들지 않는다).
-  const shotBase = { pos: [0, 0, 0], look: [0, 0, 0], fov: cam.fov }, shotMe = {};
+  const shotBase = { pos: [0, 0, 0], look: [0, 0, 0], fov: cam.fov }, shotMe = {}, shotFly = { kind: null, landIn: 0 };
   // 연출 끄기: 이 기기에 'fx' 를 'off' 로 저장해 두면 끈다(대기실의 '연출 카메라' 단추). 움직임 줄이기 설정이면 컷과 흔들기를 내지 않는다.
   // 피격 예고: 나를 노린 아이템이 맞기 AIM_LEAD 초 전부터 내 토끼에 잠금 표시(LOCKED)가 뜨고 가벼운 경고음이 난다
   // (사용자 요청 2026-12-26: 맞기 직전에 피격을 알아볼 수 있게, 게임을 방해하지 않는 짧은 연출. 조여 드는 고리보다 비행기 영화의 잠금 표시와 경고음).
@@ -358,6 +358,8 @@
     el('runView').style.removeProperty('--fx-fade');
     el('runView').style.removeProperty('--fx-hit');
     el('runView').classList.remove('fx-hit', 'fx-fade');
+    canvas.style.filter = '';
+    if (camera) camera.clearViewOffset();
     el('runAim').classList.remove('on');
     if (mine >= 0) actors[mine].dot.classList.add('is-me');
     el('runAgain').classList.toggle('hidden', guest);
@@ -445,6 +447,17 @@
     return best;
   }
 
+  // 내게 일어난 사건의 원인을 연출 카메라가 쓰는 이름으로 바꾼다(dash/director.js 의 TRIP·STUN 표). 모르면 null.
+  function causeOf(e) {
+    if (e.type === 'itemHit') return e.hit ? e.item : null;
+    if (e.type === 'dice') return e.value === 1 ? 'dice1' : null;
+    if (e.type !== 'stumble' && e.type !== 'pitFall') return null;
+    const kind = String(e.ref)[0], id = Number(String(e.ref).slice(1));
+    if (kind === 'g') return 'gate';
+    if (kind === 'h') { const hz = game.known.get(id); return hz ? hz.shape || hz.type : null; }
+    const o = game.course.obstacles.find((x) => x.id === id);
+    return o ? o.type : null;
+  }
   // 사건 가운데 내 토끼에게 일어난 것을 안내문으로 바꾼다(주사위 눈은 누구 것이든 머리 위에 띄운다).
   function absorb(events) {
     const g = game, mineId = g.mine >= 0 ? g.actors[g.mine].p.id : null;
@@ -460,6 +473,11 @@
         if (e.by === mineId) say('어깨싸움에서 밀어냈어요', e.tick, 1.6, 1);
       }
       if (e.id !== mineId) continue;
+      // 연출 카메라에 넘길 원인과 긴 체공(스키점프 비행, 푸딩 큰 도약)을 적어 둔다
+      const why = causeOf(e);
+      if (why) g.cause = { key: why, at: e.tick / HZ };
+      if (e.type === 'jump' && e.ski) { g.fly = 'ski'; g.flyAt = e.tick / HZ; }
+      else if (e.type === 'trampoline') { g.fly = 'pudding'; g.flyAt = e.tick / HZ; }
       if (e.type === 'pickup') say((ITEMS[e.item] || e.item) + ' 획득', e.tick, 2, 1);
       else if (e.type === 'stumble' || e.type === 'pitFall') {
         // R44 T4 P2: 푸딩을 못 밟은 뒤 1~2m 앞 구덩이가 100% 따라붙어, 원인 문장이 18프레임(1.2m)만 보이고 구덩이 문장에 덮였다.
@@ -595,7 +613,10 @@
       actor.holder.position.set(x, y, -s);
       // 미끄럼틀 위에서는 몸을 뒤로 젖힌다(미끄러지는 자세)
       actor.holder.rotation.x = y <= 0.05 && p.state !== 'done' && onSlide(g, s) ? 0.4 : 0;
-      if (actor.made) actor.made.rig.apply(actor.animator.update({ state: p.state, v: p.v, vy, y, time: at }, step));
+      // 원인별 고유 동작(13단계): 당한 원인은 내 토끼에게만 준다(개인의 영역). 도착 동작은 순위로 정해져 모두에게 준다(1위 환호, 꼴찌 주저앉기, 그 사이 숨 고르기).
+      let why = i === g.mine && g.cause && at - g.cause.at < 1.6 && at >= g.cause.at - 0.1 ? g.cause.key : null;
+      if (p.state === 'done') { const place = b.ranks.indexOf(p.id); why = place <= 0 ? null : place === b.players.length - 1 && b.players.length > 2 ? 'last' : 'mid'; }
+      if (actor.made) actor.made.rig.apply(actor.animator.update({ state: p.state, v: p.v, vy, y, time: at, cause: why }, step));
       const rolled = g.dice.get(p.id);
       // 로켓 발동 연출: 타기 시작한 시각과 자리를 기억해 길 그리기에 넘긴다(발동 순간의 큰 불꽃과 떠난 자리의 연기).
       // 내 화면의 내 토끼에게만 낸다(개인의 영역, 사용자 지시 2026-12-26). 다른 토끼의 로켓은 발동이 끝난 모습으로 그린다.
@@ -624,7 +645,14 @@
       shotMe.x = me.x; shotMe.y = me.y; shotMe.s = me.s;
       shotMe.rank = Math.max(0, b.ranks.indexOf(me.p.id)); shotMe.count = b.players.length;
       const rolled = g.dice.get(me.p.id);
-      shotMe.cause = rolled && rolled.value === 6 && Math.abs(at - rolled.time) < 0.3 ? 'dice' : shotMe.state === 'rocket' ? shotMe.cause : null;   // 주사위 6 비행은 타는 동안 원인을 붙들어 둔다
+      // 주사위 6 비행은 타는 동안 원인을 붙들어 둔다. 그 밖에는 방금(1.6초 안) 당한 사건의 원인이다(absorb 가 적어 둔다)
+      shotMe.cause = rolled && rolled.value === 6 && Math.abs(at - rolled.time) < 0.3 ? 'dice' : shotMe.state === 'rocket' ? shotMe.cause : g.cause && at - g.cause.at < 1.6 ? g.cause.key : null;
+      // 긴 체공: 뜬 동안만. 내려앉기까지 남은 시간은 지금 높이와 속도로 잰다(스키점프는 약한 중력으로 난다)
+      if (g.fly && at - g.flyAt > 0.2 && me.y <= 0.05) g.fly = null;   // 화면은 사건보다 조금 늦게 뜨므로 뜬 직후에는 지우지 않는다
+      if (g.fly) { const gr = g.fly === 'ski' ? RULES.skiGravity : RULES.gravity, vy0 = me.p.vy; shotFly.kind = g.fly; shotFly.landIn = (vy0 + Math.sqrt(Math.max(0, vy0 * vy0 + 2 * gr * Math.max(0, me.y)))) / gr; }
+      shotMe.fly = g.fly ? shotFly : null;
+      const zoneNow = g.course.terrain ? window.DashCore.terrainAt(g.course, me.s) : null;
+      shotMe.zone = zoneNow ? zoneNow.type : null; shotMe.zoneU = zoneNow ? (me.s - zoneNow.s) / (zoneNow.end - zoneNow.s) : 0;
       // 다음 장애물까지의 여유(초): 지금 자리에서 기본 속도로 잰 거리다. 장애물은 모든 레인에 같고 출발선부터 차례로 놓여 있다.
       const obs = g.course.obstacles;
       while (g.nextAt < obs.length && obs[g.nextAt].s <= me.s) g.nextAt++;
@@ -632,6 +660,9 @@
       shot = g.director.update(shotBase, shotMe, at, b.phase, b.countdown);
       fade = shot.fx.fade;
     }
+    // 번쩍(건전지·폭탄에 맞은 순간): 그림만 잠깐 밝아진다. 값이 바뀔 때만 쓴다
+    const flashNow = shot.fx ? Math.round(shot.fx.flash * 10) / 10 : 0;
+    if (flashNow !== (g.flashShown || 0)) { g.flashShown = flashNow; canvas.style.filter = flashNow > 0 ? 'brightness(' + (1 + flashNow) + ')' : ''; }
     camera.fov = shot.fov;
     if (window.DashBend) window.DashBend.at(me.s);
     // 속도선: 미끄럼틀에서 상한(14m/s)을 넘겨 달리는 동안 화면 가장자리에 줄이 흐른다(내 토끼만, 연출을 껐으면 없다)
@@ -669,6 +700,19 @@
     }
     camera.position.set(shot.pos[0], shot.pos[1], shot.pos[2]);
     look.set(shot.look[0], shot.look[1], shot.look[2]);
+    // 결과 카드가 뜨면 그림을 옆(가로 화면)이나 위(세로 화면)로 밀어, 가운데 카드 뒤에 가려지던 내 토끼의 도착 동작이 보이게 한다(13단계). 0.5초에 걸쳐 민다.
+    const slideTo = g.shown && !me.watching ? 1 : 0;
+    if ((g.viewShift || 0) !== slideTo) {
+      const tNow = performance.now(), dtShift = Math.min(0.1, (tNow - (g.shiftAt || tNow)) / 1000) || 1 / 60;
+      g.shiftAt = tNow;
+      g.viewShift = Math.max(0, Math.min(1, (g.viewShift || 0) + (slideTo ? 1 : -1) * dtShift / 0.5));
+      const k = g.viewShift * g.viewShift * (3 - 2 * g.viewShift);
+      // setViewOffset 은 화면 비율을 넘긴 크기의 비율로 덮어쓰므로 실제 그림 크기를 넘긴다(1:1 로 넘기면 그림이 일그러진다)
+      const vw = canvas.clientWidth || 1, vh = canvas.clientHeight || 1;
+      if (k <= 0) camera.clearViewOffset();
+      else if (vw >= vh * 1.1) camera.setViewOffset(vw, vh, 0.27 * k * vw, 0, vw, vh);
+      else camera.setViewOffset(vw, vh, 0, 0.3 * k * vh, vw, vh);
+    }
     camera.updateProjectionMatrix();
     camera.lookAt(look);
     // 기울임은 미끄러짐 컷의 것만 쓴다. 연출은 유효한 조작을 할 수 없거나 할 필요가 없는 구간에만 둔다(사용자 기준 2026-12-26).
@@ -853,11 +897,15 @@
   const holding = () => pointersDown.size > 0 || keysDown.size > 0;
   // 가상 스틱(손가락·펜, 모든 맵): 경기판 왼쪽 절반을 짚으면 그 자리에 스틱이 뜬다. 12px 넘게 끌면 그쪽이 눌린다(위 = 가속·오르기, 아래 = 감속, 좌우 = 좌우가 있는 맵의 이동).
   // Jury Up!(cotton-hop)의 스틱과 같은 방식이다. 오른쪽 절반은 지금처럼 점프다. 키보드의 ←/→ 와 함께 눌리면 스틱이 이긴다.
-  const STICK_DEAD = 12, STICK_RADIUS = 28, TAP_MS = 200, TAP_JUMP_MS = 90, stick = { id: null, cx: 0, cy: 0, dir: 0, v: 0, t0: 0, moved: false };
+  const STICK_DEAD = 12, STICK_RADIUS = 28, TAP_MS = 200, TAP_JUMP_MS = 90, stick = { id: null, cx: 0, cy: 0, dir: 0, v: 0, moved: false, hold: null, timer: 0 };
   const stickEnd = (e) => {
     if (stick.id === null || (e && e.pointerId !== stick.id)) return false;
-    // R53 P2-F: 왼쪽 절반을 짧게 짚고 끌지 않은 채 떼면 스틱이 아니라 점프다(드래그면 조향·가속·감속, 탭이면 점프). 뗀 때 점프를 낸다.
-    const tap = !!e && e.type === 'pointerup' && !stick.moved && performance.now() - stick.t0 < TAP_MS;
+    // R53 P2-F·R54: 왼쪽 절반을 끌지 않은 채 짚으면 스틱이 아니라 점프다(끌면 조향·가속·감속). 0.2초 안에 떼면 뗀 때 짧은 점프를 내고,
+    // 0.2초를 넘기면 그때부터 점프를 누르고 있는 것으로 쳐서 뗄 때까지 이어진다("꾹 누르면 높게"). 시간은 타이머로 재므로 화면이 잠깐 멈춰도 탭이 사라지지 않는다.
+    clearTimeout(stick.timer);
+    const held = stick.hold;
+    if (held) { pointersDown.delete(held); stick.hold = null; if (game) game.held = holding(); }
+    const tap = !!e && e.type === 'pointerup' && !stick.moved && !held;
     stick.id = null; stick.dir = 0; stick.v = 0;
     if (game) vertNow(game);
     el('runStick').classList.remove('on');
@@ -874,6 +922,7 @@
   // 포커스를 잃거나 경기가 끝나면 조향·스틱·세로 입력이 눌린 채 남지 않게 모두 놓는다(R53 P2-E).
   const resetInput = () => {
     pointersDown.clear(); keysDown.clear(); sideDown.length = 0; vertDown.clear();
+    clearTimeout(stick.timer); stick.hold = null;
     stick.id = null; stick.dir = 0; stick.v = 0; stick.moved = false;
     el('runStick').classList.remove('on');
     if (game) { game.held = false; game.steer = 0; vertNow(game); }
@@ -885,9 +934,13 @@
     // 더 많이 끈 축 하나만 쓴다: 가로는 좌우 이동(좌우가 있는 맵에서만), 세로는 위(가속·오르기)·아래(감속)
     const wide = Math.abs(dx) >= Math.abs(dy) && (game.course.side || game.course.steer);
     el('runStickKnob').style.transform = wide ? 'translateX(' + clamp(dx) + 'px)' : 'translateY(' + clamp(dy) + 'px)';
-    if (Math.abs(dx) > STICK_DEAD || Math.abs(dy) > STICK_DEAD) stick.moved = true;
     stick.dir = wide && Math.abs(dx) > STICK_DEAD ? (dx < 0 ? -1 : 1) : 0;
     stick.v = !wide && Math.abs(dy) > STICK_DEAD ? (dy < 0 ? -1 : 1) : 0;
+    // 쓰이는 축으로 끌었을 때만 '끌었다'고 본다(좌우가 없는 맵의 가로 떨림은 점프를 없애지 않는다 — R54 T2)
+    if (stick.dir || stick.v) {
+      stick.moved = true;
+      if (stick.hold) { pointersDown.delete(stick.hold); stick.hold = null; game.held = holding(); }
+    }
     game.steer = stick.dir || steerNow();
     vertNow(game);
   });
@@ -895,7 +948,12 @@
     if (!game) return;
     const box = canvas.getBoundingClientRect();
     if (game.mine >= 0 && e.pointerType !== 'mouse' && stick.id === null && e.clientX < box.left + box.width / 2) {
-      stick.id = e.pointerId; stick.cx = e.clientX; stick.cy = e.clientY; stick.dir = 0; stick.v = 0; stick.t0 = performance.now(); stick.moved = false;
+      stick.id = e.pointerId; stick.cx = e.clientX; stick.cy = e.clientY; stick.dir = 0; stick.v = 0; stick.moved = false; stick.hold = null;
+      clearTimeout(stick.timer);
+      stick.timer = setTimeout(() => {
+        if (stick.id === null || stick.moved || !game || !racing()) return;
+        stick.hold = {}; pointersDown.add(stick.hold); game.held = true;
+      }, TAP_MS);
       const base = el('runStick');
       base.style.left = (e.clientX - box.left) + 'px'; base.style.top = (e.clientY - box.top) + 'px';
       el('runStickKnob').style.transform = 'translateX(0)';

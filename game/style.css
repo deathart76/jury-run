@@ -521,6 +521,14 @@ legend {
   min-width: 0;
   word-break: keep-all;
 }
+/* 고른 맵의 한 줄 설명 */
+.map-trait {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #6b5f73;
+  word-break: keep-all;
+}
 .roster {
   padding: 0;
   list-style: none;

@@ -326,6 +326,8 @@
   let mapChoice = 'random';
   let roomMap = 'random';   // 참가·관전: 방장이 고른 맵(방 정보로 받는다)
   const mapLabel = (id) => { const m = window.DashMaps.list.find((x) => x.id === id); return m ? m.name : '무작위'; };
+  // 고른 맵의 한 줄 설명(dash/maps.js 의 trait). 무작위면 시작할 때 정해진다고 알린다.
+  const mapTrait = (id) => { const m = window.DashMaps.list.find((x) => x.id === id); return m ? m.name + ' · ' + (m.trait || '') : '무작위 · 시작할 때 맵이 정해져요'; };
   const mapFor = (s) => (mapChoice !== 'random' && window.DashMaps.list.some((m) => m.id === mapChoice) ? mapChoice : window.DashMaps.pick(s));
   const isHost = () => { const me = model && model.find(selfId); return !!(me && me.host); };
   const noteRoom = (text) => { el('roomNotice').textContent = text; };
@@ -392,6 +394,7 @@
     el('roster').replaceChildren(...model.seats.map(seatRow));
     // 방장은 맵 고르기 상자로 보고, 참가·관전은 이 줄에서 방장이 고른 맵을 본다.
     el('capacity').textContent = '달리는 토끼 ' + runners + ' · 사람 ' + people + ' · 레인 ' + runners + '개' + (host ? '' : ' · 맵 ' + mapLabel(roomMap));
+    el('mapTrait').textContent = mapTrait(host ? mapChoice : roomMap);
     el('seatTools').classList.toggle('hidden', !host);
     el('mapPickBox').classList.toggle('hidden', !host);
     el('fillBots').disabled = !model.seats.some((s) => s.kind === 'empty');

@@ -53,8 +53,38 @@
     //   옆을 지날 때는 이웃 토끼들의 머리 위로 넘어간다(같은 줄에 서 있어서 낮게 돌면 몸을 뚫고 지나간다)
     intro:   { at: (u, f) => { const a = lerp(2.6, 0.5, u); return { side: f * Math.sin(a) * 4.2, up: 1.3 + 2.1 * Math.sin(a), back: Math.cos(a) * 4.2, lookUp: 1.0, fov: 52 }; } },
     // 도착 뒤: 앞으로 돌아가 얼굴을 본다. 끝까지 머문다
-    finish:  { at: (u, f) => { const a = lerp(0.4, 2.7, u); return { side: f * Math.sin(a) * 3.8, up: lerp(2.2, 1.3, u), back: Math.cos(a) * 3.8, lookUp: 0.9, fov: 48 }; } }
+    //   옆을 지날 때는 이웃 토끼들의 머리 위로 넘어가고(출발 컷과 같다), 자기 레인의 거의 정면에서 끝난다
+    //   (옆 레인 앞에서 끝나면 나란히 들어온 이웃 토끼가 카메라 바로 앞에 서서 화면을 가린다. 2027-01-01 화면 확인)
+    finish:  { at: (u, f) => { const a = lerp(0.4, 3.0, u); return { side: f * Math.sin(a) * 3.8, up: 1.4 + 1.9 * Math.sin(a), back: Math.cos(a) * 3.8, lookUp: 0.9, fov: 48 }; } },
+    // 유성 구덩이 추락(원인 meteor): 옆에서 낮게 본다. 구덩이의 불빛이 보인다
+    crater:  { at: (u, f) => ({ side: f * lerp(3.4, 2.8, u), up: lerp(0.9, 1.3, u), back: lerp(-0.6, -1.2, u), lookUp: 0.1, fov: 54 }) },
+    // 긴 체공(me.fly): 평소 자리에서 뒤·위로 물러나 착지점이 보이게 한다. 스키점프 비행은 멀리, 푸딩 큰 도약은 조금
+    ski:     { back: 3.2, up: 1.6, fov: 7 },
+    pudding: { back: 1.8, up: 1.0, fov: 4 },
+    // 사다리(me.zone): 낮게 다가가 올려다본다. 오르는 높이가 보인다
+    ladder:  { back: -1.4, up: -0.8, lookUp: 1.5, fov: -4 }
   };
+  // 원인별 변주(계획서 4.13절 "이벤트별 고유 연출"의 카메라 칸). me.cause 로 고른다. 원인을 모르면 위의 기본값을 쓴다.
+  // 넘어짐은 0.8초 이하라 카메라로는 크게 가를 수 없다. 당기는 세기·높이(up)·옆(side)·출렁임(bob)·시야각 튀기(pop)·옆 밀림(shove)만 조금씩 다르다.
+  const TRIP = {
+    hurdle:  { push: 0.42, fov: -6, up: -0.5 },              // 울타리: 낮게
+    wall:    { push: 0.36, fov: -4, pop: 7 },                // 벽: 부딪는 순간 시야각이 튄다
+    arch:    { push: 0.40, fov: -6, up: 1.3 },               // 가로대에 머리: 위에서
+    tunnel:  { push: 0.44, fov: -8, up: 0.9 },               // 터널 천장: 위에서, 더 깊이
+    ring:    { push: 0.40, fov: -5, side: 1.0 },             // 고리: 옆으로 조금
+    window:  { push: 0.40, fov: -7, side: -1.0 },            // 도너츠: 반대쪽 옆
+    spinner: { push: 0.38, fov: -5, bob: 0.35 },             // 솟는 말뚝: 위아래로 한 번 출렁
+    ram:     { push: 0.34, fov: -3, side: 0.7, shove: 0.12 },// 불량 토끼: 옆으로 밀리는 흔들림
+    gate:    { push: 0.38, fov: -5, side: 1.5 }              // 줄기둥: 옆으로 크게(빈 자리가 보인다)
+  };
+  // 스턴은 0.22~0.45초라 카메라는 제자리다. 흔들림의 모양만 다르다. flash 는 화면이 잠깐 밝아지는 세기(fx.flash 로 낸다).
+  const STUN = {
+    battery: { shake: 0.05, wobble: 26, pop: 2, flash: 0.3 },// 건전지: 잘게 떨림 + 번쩍
+    dice1:   { squash: 0.3 },                                // 주사위 1: 위에서 눌리는 흔들림 한 번
+    bomb:    { shake: 0.07, wobble: 9, pop: 11, flash: 0.6 },// 폭탄: 시야각이 크게 튀고 흰 번쩍
+    coconut: { lurch: 0.55 }                                 // 코코넛: 앞으로 쏠린다
+  };
+  const LAND = 0.12;         // 긴 체공 컷은 내려앉기 이만큼 전에 평소 카메라로 돌아와 있다(초)
 
   // 장치 하나를 만든다. 경기 하나에 하나.
   //   opt.rules   DashCore.RULES(추락 시간을 순위로 계산하는 데 쓴다)
@@ -70,7 +100,8 @@
     let prev = null;          // 직전 프레임의 상태 이름
     let cut = null;           // 도는 중인 컷 { kind, grade, t0, t1(평소 카메라로 돌아와 있어야 하는 시각), flip, hold }
     let lastClose = -1e9;     // 마지막 클로즈업이 시작된 시각
-    const out = { pos: [0, 0, 0], look: [0, 0, 0], fov: 60, roll: 0, kind: null, grade: null, weight: 0, fx: { shake: 0, roll: 0, sway: 0, fade: 0, tilt: 0 } };
+    let air = null;           // 도는 중인 긴 체공 컷 { kind, t0 }
+    const out = { pos: [0, 0, 0], look: [0, 0, 0], fov: 60, roll: 0, kind: null, grade: null, weight: 0, fx: { shake: 0, roll: 0, sway: 0, fade: 0, tilt: 0, flash: 0 } };
 
     // 이 상태가 풀리는 시각(초). 스냅숏에 끝나는 시각이 있으면 그것을, 없으면(추락) 규칙의 식으로 계산한다.
     function releaseAt(me, at) {
@@ -88,7 +119,7 @@
     }
 
     function begin(me, at) {
-      const kind = me.state === "rocket" ? (me.cause === "dice" ? "flight" : "rocket") : me.state;
+      const kind = me.state === "rocket" ? (me.cause === "dice" ? "flight" : "rocket") : me.state === "fall" && me.cause === "meteor" ? "crater" : me.state;
       if (!SHOTS[kind]) return;
       const free = releaseAt(me, at), room = free - at;
       let grade = room >= CLOSE_MIN && SHOTS[kind].at ? "close" : room >= PUSH_MIN && (SHOTS[kind].at || SHOTS[kind].push) ? "push" : "shake";
@@ -96,21 +127,24 @@
       if (grade !== "shake" && (at - lastClose < CLOSE_EVERY || (me.nextIn !== undefined && me.nextIn !== null && me.nextIn < BUSY_AHEAD && kind !== "rocket" && kind !== "flight"))) grade = "shake";
       if (opt.reduce) return;
       if (grade !== "shake") lastClose = at;
-      cut = { kind, grade, t0: at, t1: Math.max(at, free - RETURN), flip: flipNext(), hold: false };
+      cut = { kind, grade, t0: at, t1: Math.max(at, free - RETURN), flip: flipNext(), hold: false, cause: me.cause || null };
     }
 
     // 프레임마다 한 번 부른다.
     //   base  평소 카메라 { pos: [x, y, z], look: [x, y, z], fov }(화면 좌표. z 는 -s)
     //   me    자기 토끼 { state, x, y, s(화면에서의 자리. 보간된 값), rank(0 이 선두), count(달리는 수),
     //                    rocketUntil, stumbleUntil, stunUntil, slipUntil, drunkUntil, tiredUntil, confuseUntil(스냅숏 그대로, 초),
-    //                    cause(선택: 원인. "dice" 면 주사위 6 비행),
+    //                    cause(선택: 원인. "dice" 면 주사위 6 비행. 그 밖에는 걸린 장애물의 종류(hurdle·wall·arch·tunnel·ring·window·spinner·gate),
+    //                          방해물(ram·meteor), 맞은 아이템(battery·bomb·coconut), dice1. TRIP·STUN 표에서 변주를 고른다),
+    //                    fly(선택: 긴 체공 { kind: "ski" | "pudding", landIn: 내려앉기까지 남은 초 }),
+    //                    zone(선택: 지금 있는 지형 종류), zoneU(선택: 그 구간 안에서의 진행 0~1),
     //                    nextIn(선택: 입력이 풀린 뒤 다음 장애물까지의 여유, 초. 당한 동안은 거의 서 있으므로 지금 자리에서 기본 속도로 잰 거리를 넘긴다) }
     //   at    경기 시각(초, 보간된 값)
     //   phase "countdown" | "racing" | "finished", countdown(남은 초)
     // 돌려주는 객체는 다음 호출 때 다시 쓴다(새로 만들지 않는다).
     function update(base, me, at, phase, countdown) {
       const fx = out.fx;
-      fx.shake = fx.roll = fx.sway = fx.fade = fx.tilt = 0;
+      fx.shake = fx.roll = fx.sway = fx.fade = fx.tilt = fx.flash = 0;
       out.pos[0] = base.pos[0]; out.pos[1] = base.pos[1]; out.pos[2] = base.pos[2];
       out.look[0] = base.look[0]; out.look[1] = base.look[1]; out.look[2] = base.look[2];
       out.fov = base.fov; out.roll = 0; out.kind = null; out.grade = null; out.weight = 0;
@@ -133,6 +167,21 @@
         else if (!cut || at >= cut.t1 || cut.grade === "shake") { cut = null; if (state !== "run" && state !== "air") begin(me, at); }
         prev = state;
       }
+      // 컷이 없을 때만: 긴 체공과 사다리. 조작이 필요 없는 구간이다(체공 중에는 누를 것이 없고, 사다리 안팎에는 장애물이 없다).
+      if (!me.fly) air = null;
+      if (!cut && !opt.reduce && me.fly && SHOTS[me.fly.kind] && me.state === "air") {
+        if (!air || air.kind !== me.fly.kind) air = { kind: me.fly.kind, t0: at };
+        const p = SHOTS[air.kind], w = Math.min(ease((at - air.t0) / 0.25), ease((me.fly.landIn - LAND) / 0.25));
+        out.pos[1] += p.up * w; out.pos[2] += p.back * w; out.fov = base.fov + p.fov * w;
+        out.kind = air.kind; out.grade = "back"; out.weight = w;
+        return out;
+      }
+      if (!cut && !opt.reduce && me.zone === "ladder" && me.state === "run") {
+        const p = SHOTS.ladder, w = ease(Math.min(me.zoneU || 0, 1 - (me.zoneU || 0)) * 5);
+        out.pos[1] += p.up * w; out.pos[2] += p.back * w; out.look[1] += p.lookUp * w; out.fov = base.fov + p.fov * w;
+        out.kind = "ladder"; out.grade = "zone"; out.weight = w;
+        return out;
+      }
       if (!cut) return out;
       if (cut.kind === "intro" ? phase !== "countdown" || countdown <= RETURN : !cut.hold && at >= cut.t1) { cut = null; return out; }
 
@@ -150,20 +199,30 @@
         out.fov = lerp(base.fov, p.fov, w);
       } else if (cut.grade === "push") {
         // 자리를 옮기지 않는다: 평소 자리에서 토끼 쪽으로 당기기만 한다. 자리 계산이 있는 컷(추락 등)이 낮춰져 왔으면 넘어짐의 당기기 값을 쓴다
-        const push = shot.push || SHOTS.stumble.push, k2 = push * w;
-        out.pos[0] = lerp(base.pos[0], me.x, k2); out.pos[1] = lerp(base.pos[1], Math.max(0, me.y) + 1.2, k2); out.pos[2] = lerp(base.pos[2], -me.s, k2);
-        out.fov = base.fov + (shot.fov || SHOTS.stumble.fov) * w;
+        // 넘어짐은 원인마다 높이·옆·출렁임이 다르다(TRIP). 원인을 모르면 기본값이다.
+        const v = (cut.kind === "stumble" && TRIP[cut.cause]) || {};
+        const push = v.push || shot.push || SHOTS.stumble.push, k2 = push * w;
+        out.pos[0] = lerp(base.pos[0], me.x + cut.flip * (v.side || 0), k2); out.pos[1] = lerp(base.pos[1], Math.max(0, me.y) + 1.2 + (v.up || 0), k2); out.pos[2] = lerp(base.pos[2], -me.s, k2);
+        out.fov = base.fov + (v.fov || shot.fov || SHOTS.stumble.fov) * w;
+        if (v.bob) out.pos[1] += v.bob * w * Math.sin(2 * Math.PI * u);
+        if (v.pop) out.fov += v.pop * w * (1 - u);
+        if (v.shove) out.pos[0] += cut.flip * v.shove * w * Math.sin((at - cut.t0) * 2 * Math.PI * 7);
       } else {
         // 흔들기 등급: 카메라는 평소 자리. 이벤트마다 다른 효과 하나씩(미끄러짐은 기울임, 그 밖은 흔들림과 시야각 튀기)
-        const beat = Math.sin((at - cut.t0) * 2 * Math.PI * (shot.wobble || 9));
+        // 스턴은 원인마다 흔들림의 모양이 다르다(STUN). 코코넛은 자세만 넘어짐이라 넘어짐 컷으로 들어온다.
+        const v = (cut.kind === "stun" || cut.kind === "stumble") && STUN[cut.cause] || null;
+        const beat = Math.sin((at - cut.t0) * 2 * Math.PI * ((v && v.wobble) || shot.wobble || 9));
         if (cut.kind === "slip") { out.roll = cut.flip * shot.roll * w * beat; fx.roll = w; }
-        else { const s = SHOTS.stun; fx.shake = w; out.pos[0] += s.shake * w * beat; out.pos[1] += s.shake * 0.6 * w * Math.cos((at - cut.t0) * 71); out.fov = base.fov + s.pop * w * (1 - u); }
+        else if (v && v.squash) { fx.shake = w; out.pos[1] -= v.squash * w * Math.sin(Math.PI * u); }
+        else if (v && v.lurch) { fx.shake = w; out.pos[2] -= v.lurch * w * (1 - u); out.look[1] -= 0.4 * w * (1 - u); }
+        else { const s = SHOTS.stun, amp = (v && v.shake) || s.shake, pop = v && v.pop !== undefined ? v.pop : s.pop; fx.shake = w; out.pos[0] += amp * w * beat; out.pos[1] += amp * 0.6 * w * Math.cos((at - cut.t0) * 71); out.fov = base.fov + pop * w * (1 - u); }
+        if (v && v.flash) fx.flash = v.flash * w * (1 - u);
       }
       return out;
     }
 
-    return { update, reset() { prev = null; cut = null; lastClose = -1e9; } };
+    return { update, reset() { prev = null; cut = null; air = null; lastClose = -1e9; } };
   }
 
-  return { create, SHOTS, RETURN, IN, OUT, CLOSE_MIN, PUSH_MIN, CLOSE_EVERY, BUSY_AHEAD };
+  return { create, SHOTS, TRIP, STUN, LAND, RETURN, IN, OUT, CLOSE_MIN, PUSH_MIN, CLOSE_EVERY, BUSY_AHEAD };
 });

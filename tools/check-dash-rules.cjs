@@ -1630,6 +1630,21 @@ function botRace(seed, options) {
     check("어깨싸움: 잠금이 끝나면 다시 조향이 먹는다", Math.abs(a.u) > 0.5, { u: a.u });
   }
   {
+    // R54 F2: 한 줄에서는 한 번만 받는다(띠 풍선을 받고 바로 쓴 뒤 같은 줄의 고유 풍선을 또 받지 못한다)
+    const race = solo(side({ itemRows: [60] }));
+    const a = race.byId.get("a");
+    let got = 0;
+    for (let i = 0; i < 1400 && a.s < 70; i++) {
+      race.step({ a: idle({ x: a.s > 20 ? 1 : 0 }) });
+      for (const e of race.snapshot().events) if (e.type === "pickup") { got++; a.item = null; }   // 받자마자 쓴 것으로 친다
+    }
+    check("풍선: 한 줄에서는 한 개만 받는다(받자마자 써도 또 받지 못한다)", got === 1, { got });
+    // R54 F1: 띠 풍선의 값은 뒤 묶음일수록 늘고, 앞 묶음은 방어 표 그대로다
+    const t = R.bandTable, pow = i => t[i][4] + t[i][8];   // 로켓 + 건전지(따라잡는 아이템)
+    const sum100 = t.every(r => r.reduce((x, y) => x + y, 0) === 100), frontSame = JSON.stringify(t[0]) === JSON.stringify(R.itemTable[0]);
+    check("풍선: 띠 풍선 표는 확률 합 100, 앞은 방어 표 그대로, 뒤 묶음은 따라잡는 아이템이 뒤 표보다 늘어난다", sum100 && frontSame && pow(1) < pow(2) && pow(2) > R.itemTable[2][4] + R.itemTable[2][8], [0, 1, 2].map(pow));
+  }
+  {
     // 풍선은 한 레인의 왼쪽 띠·고유·오른쪽 띠가 같은 위치에 나란히 놓이지 않는다(R53 후속)
     const pts = Core.createRace({ seed: 3, players: [{ id: "a" }, { id: "b" }], course: side({ itemRows: [60] }), hazards: false, countdown: 0 }).pickPoints;
     const own = pts.filter(p => p.seat === 0), bands = pts.filter(p => p.seat > 0);

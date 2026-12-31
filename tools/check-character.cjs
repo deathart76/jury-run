@@ -786,6 +786,29 @@ const one = cube => geo([{ name: "body", pivot: [0, 0, 0], cubes: [cube] }]);
   check("움직임: 모든 상태에서 값이 유한하다", states.every(st => finite(run(Character.createAnimator(), { state: st, v: 9, vy: 3 }, 30))));
   check("움직임: 자세에는 아홉 역할과 몸 전체 값이 모두 있다", (() => { const p = run(Character.createAnimator(), { state: "run", v: 9, vy: 0 }, 5); return MOTION_ROLES.length === 9 && MOTION_ROLES.every(r => p[r].length === 3) && p.whole.tilt.length === 3; })());
 
+  // 원인별 고유 동작(13단계): 원인을 주면 그 동작이 나오고, 표에 없는 원인은 상태별 자세 그대로다.
+  {
+    const CP = Character.CAUSE_POSES, names = Object.keys(CP);
+    const pose = (state, cause, frames) => run(Character.createAnimator(), { state, v: 9, vy: 0, y: 0, cause }, frames || 30);
+    const far = (a, b) => flat(a).reduce((m, x, i) => Math.max(m, Math.abs(x - flat(b)[i])), 0);
+    check("고유 동작: 열다섯 이름이 있다(넘어짐 9·스턴 3·추락 1·도착 2, 가로대·터널과 고리·도너츠는 같은 동작)", names.length === 15 && new Set(names.map(n => CP[n])).size === 13, names.length + "개");
+    check("고유 동작: 이름은 모두 '상태 자세:원인'이고 그 상태 자세가 있다", names.every(n => { const [st, cause] = n.split(":"); return !!cause && Object.values(Character.STATE_MOTION).includes(st); }));
+    check("고유 동작: 어느 시각에도 값이 유한하고 아홉 역할이 다 있다", names.every(n => { const [st, cause] = n.split(":"); const state = st === "cheer" ? "done" : st; let fine = true; run(Character.createAnimator(), { state, v: 9, vy: 0, y: 0, cause }, 90, p => { fine = fine && finite(p) && MOTION_ROLES.every(r => p[r].length === 3); }); return fine; }));
+    for (const n of names) {
+      const [st, cause] = n.split(":"), state = st === "cheer" ? "done" : st;
+      check("고유 동작: " + n + " 은 상태별 자세와 다르다", far(pose(state, cause), pose(state, null)) > 0.25);
+    }
+    // 서로 다른 동작끼리는 구별된다(같은 상태 안에서)
+    const groups = {};
+    for (const n of names) { const st = n.split(":")[0]; (groups[st] = groups[st] || []).push(n); }
+    check("고유 동작: 같은 상태의 서로 다른 동작은 구별된다", Object.values(groups).every(list => list.every((a, i) => list.every((b, j) => j <= i || CP[a] === CP[b] || far(pose(a.split(":")[0] === "cheer" ? "done" : a.split(":")[0], a.split(":")[1], 12), pose(b.split(":")[0] === "cheer" ? "done" : b.split(":")[0], b.split(":")[1], 12)) > 0.2))));
+    check("고유 동작: 표에 없는 원인은 상태별 자세 그대로다", far(pose("stumble", "없는원인"), pose("stumble", null)) === 0 && far(pose("run", "wall"), pose("run", null)) === 0);
+    // 불량 토끼에 받혀 구른 뒤 달리기로 돌아올 때 몸이 되감기지 않는다(구르기가 끝난 뒤의 옆 기울기는 작다)
+    check("고유 동작: 구르기는 0.6초에 끝나고 되감기지 않는다", (() => { const a = Character.createAnimator(); let worst = 0; run(a, { state: "stumble", v: 3, vy: 0, y: 0, cause: "ram" }, 48); run(a, { state: "run", v: 9, vy: 0, y: 0 }, 30, p => { worst = Math.max(worst, Math.abs(p.whole.tilt[2])); }); return worst < 0.5; })());
+    // 주사위 1: 처음 0.12초는 납작하고 그 뒤에는 튀어 오른다
+    check("고유 동작: 주사위 1 은 납작해졌다가 튀어 오른다", (() => { const a = Character.createAnimator(); let low = 9, high = 0; run(a, { state: "run", v: 9, vy: 0, y: 0 }, 5); run(a, { state: "stun", v: 3, vy: 0, y: 0, cause: "dice1" }, 30, (p, i) => { if (i < 7) low = Math.min(low, p.whole.squash); else high = Math.max(high, p.whole.squash); }); return low < 0.85 && high > 1.05; })());
+  }
+
   // 걸음 박자는 간 거리로 센다: 속도가 달라도 한 걸음에 가는 거리가 같다(발이 미끄러지지 않는다).
   const strideOf = v => {
     const a = Character.createAnimator();
