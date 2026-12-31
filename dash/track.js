@@ -520,7 +520,8 @@
       if (course.side) {
         for (let lane = LANE_FIRST; lane < lanes; lane++) {
           const other = lane < lanes - 1 ? lane + 1 : LANE_FIRST;
-          const one = x => balloons.push({ row, lane, other, band: lane, s, x, y: 1.75, d: 0.68, tied: !pits.some(p => s > p.s0 && s < p.s1), c: P.balloon[7] });
+          const bs = s + RULES.bandBalloon[lane % 2];   // 띠 풍선은 줄 위치보다 앞에 놓여, 한 레인의 세 풍선이 나란히 서지 않는다
+          const one = x => balloons.push({ row, lane, other, band: lane, s: bs, x, y: 1.75, d: 0.68, tied: !pits.some(p => bs > p.s0 && bs < p.s1), c: P.balloon[7] });
           one(laneX(lane) + W / 2);
           if (lane === lanes - 1 && LANE_COUNT > 1) one(laneX(LANE_FIRST) - W / 2);
         }

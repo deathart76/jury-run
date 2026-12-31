@@ -159,6 +159,9 @@
     gateGap: 12,                  //   연속 장애물(줄기둥)의 줄 사이 거리(m). 최고 속도 14m/s 에서 0.86초 — 끝에서 끝(u 2칸, 0.63초)까지 옮길 수 있다
     bandReach: 0.9,               //   같은 공유구역에서 앞뒤로 이 거리(m) 안이면 어깨싸움이 난다
     bandWait: ticks(0.6),         //   어깨싸움 뒤 이 시간 동안은 다시 부딪치지 않는다
+    bandBalloon: Object.freeze([-6, -3]),   //   폭이 있는 맵: 공유구역 풍선이 줄 위치(고유 풍선)보다 앞서 놓이는 거리(m). 짝수 번 띠는 6m, 홀수 번 띠는 3m 앞 — 한 레인의 왼쪽 띠·고유·오른쪽 띠가 나란히 놓이지 않는다(R53 후속 사용자 지시)
+    bandTier: 1,                  //   공유구역 풍선은 아이템 표에서 이 단계만큼 센 줄을 쓴다(먹기 어렵고 어깨싸움 위험이 있는 만큼 값을 높인다 — R53 P2-D)
+    shoveLock: ticks(0.13),       //   어깨싸움에 밀린 토끼는 이 시간 동안 좌우 조작이 먹지 않는다(안 그러면 다음 틱에 조향으로 띠에 되돌아와 밀림이 사라진다 — R53 P2-C)
     glideGrip: 0.15,              // 미끄럼틀을 나온 뒤: 붙은 속도가 천천히 빠진다(초당 0.9m/s)
     slipGrip: 0.15,               // 미끄러짐: 바닥을 못 딛어 속도가 거의 안 바뀐다(관성)
     confuseTicks: ticks(3),       // 혼란: 짧게 누르면 긴 점프, 길게 누르면 짧은 점프
@@ -568,7 +571,17 @@
         const rows = [];
         for (let at = s + 6; at + 4 <= s + len; at += RULES.gateGap) {
           const band = Array.from({ length: RULES.lanes }, () => rng() < 0.4);
-          const own = band.map(blocked => !blocked && rng() < 0.6);
+          // 줄의 일부(loose)는 고유 자리와 오른쪽 띠가 함께 막힐 수 있다 — 그때는 왼쪽 띠로만 지난다(R53 P2-B: 막히면 오른쪽이 항상 열려 좌우가 반사였다).
+          // 달리는 수에 따라 맨 왼쪽 레인의 왼쪽 띠가 맨 오른쪽 레인의 띠로 이어지므로(seatOf), 왼쪽 띠가 될 수 있는 띠가 모두 열려 있을 때만 막는다.
+          const loose = rng() < 0.5;
+          const own = band.map((blocked, lane) => {
+            if (rng() >= 0.6) return false;
+            if (!blocked) return true;
+            if (!loose) return false;
+            const lefts = lane > 0 ? [lane - 1] : [];
+            if (lane <= 3) lefts.push(4, 5, 6, 7);   // 달리는 수가 2~8 이면 맨 왼쪽 레인(0~3)의 왼쪽 띠는 4~7 번 띠 가운데 하나다
+            return lefts.every(i => !band[i]);
+          });
           rows.push({ s: Math.round(at * 20) / 20, own, band });
         }
         out.push({ type: "weave", s, end: Math.round(s + len), out: TERRAIN_OUT_WEAVE, rows });
@@ -701,7 +714,7 @@
       bufferTick: -1, coyote: 0,
       stumbleUntil: 0, tumbleUntil: 0, fallUntil: 0, respawnS: 0, hitTicks: [], rageUntil: 0,
       item: null, pendingItem: false,
-      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, deckOn: -1, upHeld: false, downHeld: false, dashUntil: 0, dashReady: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
+      shield: 0, shieldUntil: 0, candyUntil: 0, balloonUntil: 0, rocketUntil: 0, immuneUntil: 0, padGuardUntil: 0, padJump: false, staggerUntil: 0, u: 0, steer: 0, gi: 0, bandUntil: 0, shoveLockUntil: 0, pi: 0, deckOn: -1, upHeld: false, downHeld: false, dashUntil: 0, dashReady: 0, glide: false, ramp: false, rampLeft: 0, rampPush: false, ski: false,
       slipUntil: 0, stunUntil: 0, confuseUntil: 0, drunkUntil: 0, tiredUntil: 0, jumpFrom: 0,
       slowUntil: 0, bigJumpUntil: 0, diceRoll: 0, halted: false, haltUntil: 0, haltPending: 0,
       airV: 0,
@@ -750,6 +763,16 @@
       this.laneFirst = first;
       this.laneCount = n;
       this.shoved = new Map();      // 폭이 있는 맵: 정해진 어깨싸움(토끼:틱 → 밀려날 자리)
+      // 폭이 있는 맵의 풍선 받는 자리들: 줄마다 고유 풍선(줄 위치)과 띠마다 풍선(앞서 놓임)을 앞에서 뒤로 정렬한다. 줄의 마지막은 고유 풍선이다.
+      this.pickPoints = [];
+      if (this.course.side) {
+        this.course.itemRows.forEach((row, ri) => {
+          const pts = [{ s: row, seat: 0, row: ri, last: true }];
+          for (let k = 0; k < RULES.lanes; k++) pts.push({ s: row + RULES.bandBalloon[k % 2], seat: k + 1, row: ri, last: false });
+          pts.sort((a, b) => a.s - b.s || (a.last ? 1 : -1));
+          for (const pt of pts) this.pickPoints.push(pt);
+        });
+      }
       this.bandTaken = new Map();   // 폭이 있는 맵: 풍선 줄·공유구역마다 먼저 받은 토끼
       this.runners = opt.players.map((p, i) => createRunner(p.id, i, lanes[i]));
       this.byId = new Map(this.runners.map(r => [r.id, r]));
@@ -1110,9 +1133,15 @@
         const shove = this.shoved.get(r.id + ":" + t);
         if (shove) {
           r.bandUntil = t + RULES.bandWait;
-          if (shove.u !== undefined) { r.u = shove.u; this.emit(ev, "shoulder", r, t, { ref: "s" + t + ":" + shove.by, by: shove.by }); }
+          if (shove.u !== undefined) {
+            const before = this.seatOf(r);
+            r.u = shove.u;
+            r.shoveLockUntil = t + RULES.shoveLock;
+            // 실제로 자리가 바뀐 경우에만 사건을 낸다(이미 제 구역으로 돌아가 있었다면 화면에 밀려났다고 띄우지 않는다)
+            if (this.seatOf(r) !== before) this.emit(ev, "shoulder", r, t, { ref: "s" + t + ":" + shove.by, by: shove.by });
+          }
         }
-        if (r.steer && t >= r.stumbleUntil && t >= r.stunUntil && r.rocketUntil === 0) r.u = Math.max(-1, Math.min(1, r.u + r.steer * RULES.sideSpeed * DT));
+        if (r.steer && t >= r.shoveLockUntil && t >= r.stumbleUntil && t >= r.stunUntil && r.rocketUntil === 0) r.u = Math.max(-1, Math.min(1, r.u + r.steer * RULES.sideSpeed * DT));
       }
 
       // 날아온 솜사탕.
@@ -1479,22 +1508,28 @@
       }
       // 폭이 있는 맵의 풍선 줄: 고유 자리의 풍선은 그 레인의 것이고, 공유구역의 풍선은 먼저 닿은 한 명만 받는다(들고 있는 사람이 닿으면 풍선은 남는다).
       if (this.course.side) {
-        while (r.ri < rows.length && r.s >= rows[r.ri]) {
-          const seat = this.seatOf(r), key = r.ri * 16 + seat;
-          const taker = seat === 0 ? undefined : this.bandTaken.get(key);
-          if (!r.item && (taker === undefined || taker === r.id)) {
-            const c = this.ctxNow.get(r.id);
-            const pos = (c.rank + 0.5) / c.count;
-            const row = RULES.itemTable[pos < 0.25 ? 0 : pos < 0.625 ? 1 : 2];
-            const item = RULES.itemNames[Base.pickWeighted(row, Base.hash(this.seed ^ 0x3c6ef372, seat === 0 ? r.order : 100 + seat, r.ri) / 4294967296)];
-            r.item = item;
-            if (seat) this.bandTaken.set(key, r.id);
-            this.emit(ev, "pickup", r, t, { ref: "r" + r.ri + (seat ? "b" + (seat - 1) : ""), item, band: seat ? seat - 1 : undefined });
+        const pts = this.pickPoints;
+        while (r.pi < pts.length && r.s >= pts[r.pi].s) {
+          const pt = pts[r.pi], seat = this.seatOf(r), key = pt.row * 16 + pt.seat;
+          // 그 풍선의 자리에 선 토끼만 받는다(줄 한 번에 한 개, 들고 있으면 못 받는다)
+          if (seat === pt.seat && !r.item) {
+            const taker = seat === 0 ? undefined : this.bandTaken.get(key);
+            if (taker === undefined || taker === r.id) {
+              const c = this.ctxNow.get(r.id);
+              const pos = (c.rank + 0.5) / c.count;
+              const tier = pos < 0.25 ? 0 : pos < 0.625 ? 1 : 2;
+              const row = RULES.itemTable[Math.min(2, tier + (seat ? RULES.bandTier : 0))];
+              const item = RULES.itemNames[Base.pickWeighted(row, Base.hash(this.seed ^ 0x3c6ef372, seat === 0 ? r.order : 100 + seat, pt.row) / 4294967296)];
+              r.item = item;
+              if (seat) this.bandTaken.set(key, r.id);
+              this.emit(ev, "pickup", r, t, { ref: "r" + pt.row + (seat ? "b" + (seat - 1) : ""), item, band: seat ? seat - 1 : undefined });
+            }
           }
-          r.ri += 1;
+          r.pi += 1;
+          if (pt.last) r.ri = pt.row + 1;
         }
       }
-      while (r.ri < rows.length && r.s >= rows[r.ri]) {
+      while (!this.course.side && r.ri < rows.length && r.s >= rows[r.ri]) {
         if (!r.item) {
           let item = r.rolled[r.ri];
           if (item === undefined) {

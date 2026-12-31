@@ -374,6 +374,7 @@
     if (window.DashBend) window.DashBend.set(null);
     cancelAnimationFrame(raf);
     if (!game) return;
+    resetInput();
     scene.remove(game.track.group);
     scene.remove(game.track.lights);
     game.track.dispose();
@@ -405,7 +406,7 @@
   };
   function failText(e) {
     // 줄기둥(폭이 있는 맵의 연속 장애물)은 뛰어넘는 것이 아니라 옆으로 피한다
-    if (String(e.ref)[0] === 'g' && e.ref !== 'goal') return '기둥에 걸렸어요 — ← → 로 빈 자리로 옮겨요';
+    if (String(e.ref)[0] === 'g' && e.ref !== 'goal') return '기둥에 걸렸어요 — 빈 자리로 옮겨요(← → 키, 폰은 왼쪽을 좌우로 끌기)';
     const id = Number(String(e.ref).slice(1));
     const hz = String(e.ref)[0] === 'h' ? game.known.get(id) : null;
     const o = hz ? { type: hz.shape || hz.type } : game.course.obstacles.find((x) => x.id === id);
@@ -852,14 +853,30 @@
   const holding = () => pointersDown.size > 0 || keysDown.size > 0;
   // 가상 스틱(손가락·펜, 모든 맵): 경기판 왼쪽 절반을 짚으면 그 자리에 스틱이 뜬다. 12px 넘게 끌면 그쪽이 눌린다(위 = 가속·오르기, 아래 = 감속, 좌우 = 좌우가 있는 맵의 이동).
   // Jury Up!(cotton-hop)의 스틱과 같은 방식이다. 오른쪽 절반은 지금처럼 점프다. 키보드의 ←/→ 와 함께 눌리면 스틱이 이긴다.
-  const STICK_DEAD = 12, STICK_RADIUS = 28, stick = { id: null, cx: 0, cy: 0, dir: 0, v: 0 };
+  const STICK_DEAD = 12, STICK_RADIUS = 28, TAP_MS = 200, TAP_JUMP_MS = 90, stick = { id: null, cx: 0, cy: 0, dir: 0, v: 0, t0: 0, moved: false };
   const stickEnd = (e) => {
     if (stick.id === null || (e && e.pointerId !== stick.id)) return false;
+    // R53 P2-F: 왼쪽 절반을 짧게 짚고 끌지 않은 채 떼면 스틱이 아니라 점프다(드래그면 조향·가속·감속, 탭이면 점프). 뗀 때 점프를 낸다.
+    const tap = !!e && e.type === 'pointerup' && !stick.moved && performance.now() - stick.t0 < TAP_MS;
     stick.id = null; stick.dir = 0; stick.v = 0;
     if (game) vertNow(game);
     el('runStick').classList.remove('on');
     if (game) game.steer = steerNow();
+    if (tap && game && racing()) tapJump();
     return true;
+  };
+  // 짧은 점프를 한 번 낸다(손가락이 이미 떨어졌으므로 TAP_JUMP_MS 동안만 눌린 것으로 친다).
+  const tapJump = () => {
+    const key = {};
+    pointersDown.add(key); game.held = true;
+    setTimeout(() => { pointersDown.delete(key); if (game) game.held = holding(); }, TAP_JUMP_MS);
+  };
+  // 포커스를 잃거나 경기가 끝나면 조향·스틱·세로 입력이 눌린 채 남지 않게 모두 놓는다(R53 P2-E).
+  const resetInput = () => {
+    pointersDown.clear(); keysDown.clear(); sideDown.length = 0; vertDown.clear();
+    stick.id = null; stick.dir = 0; stick.v = 0; stick.moved = false;
+    el('runStick').classList.remove('on');
+    if (game) { game.held = false; game.steer = 0; vertNow(game); }
   };
   window.addEventListener('pointermove', (e) => {
     if (e.pointerId !== stick.id || !game) return;
@@ -868,6 +885,7 @@
     // 더 많이 끈 축 하나만 쓴다: 가로는 좌우 이동(좌우가 있는 맵에서만), 세로는 위(가속·오르기)·아래(감속)
     const wide = Math.abs(dx) >= Math.abs(dy) && (game.course.side || game.course.steer);
     el('runStickKnob').style.transform = wide ? 'translateX(' + clamp(dx) + 'px)' : 'translateY(' + clamp(dy) + 'px)';
+    if (Math.abs(dx) > STICK_DEAD || Math.abs(dy) > STICK_DEAD) stick.moved = true;
     stick.dir = wide && Math.abs(dx) > STICK_DEAD ? (dx < 0 ? -1 : 1) : 0;
     stick.v = !wide && Math.abs(dy) > STICK_DEAD ? (dy < 0 ? -1 : 1) : 0;
     game.steer = stick.dir || steerNow();
@@ -877,7 +895,7 @@
     if (!game) return;
     const box = canvas.getBoundingClientRect();
     if (game.mine >= 0 && e.pointerType !== 'mouse' && stick.id === null && e.clientX < box.left + box.width / 2) {
-      stick.id = e.pointerId; stick.cx = e.clientX; stick.cy = e.clientY; stick.dir = 0; stick.v = 0;
+      stick.id = e.pointerId; stick.cx = e.clientX; stick.cy = e.clientY; stick.dir = 0; stick.v = 0; stick.t0 = performance.now(); stick.moved = false;
       const base = el('runStick');
       base.style.left = (e.clientX - box.left) + 'px'; base.style.top = (e.clientY - box.top) + 'px';
       el('runStickKnob').style.transform = 'translateX(0)';
@@ -890,7 +908,7 @@
   const release = (e) => { pointersDown.delete(e.pointerId); if (game) game.held = holding(); };
   window.addEventListener('pointerup', (e) => { if (!stickEnd(e)) release(e); });
   window.addEventListener('pointercancel', (e) => { if (!stickEnd(e)) release(e); });
-  window.addEventListener('blur', () => { pointersDown.clear(); keysDown.clear(); if (game) game.held = false; });
+  window.addEventListener('blur', resetInput);
   // 아이템을 못 쓰는 이유. 쓸 수 있으면 빈 문자열이다.
   // 미끄럼틀 위인가(규칙: 미끄럼틀에서는 아이템을 쓰지 못한다)
   const onSlide = (g, s) => !!g.course.terrain && (window.DashCore.terrainAt(g.course, s) || {}).type === 'slide';

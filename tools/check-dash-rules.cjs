@@ -1540,13 +1540,25 @@ function botRace(seed, options) {
   // 폭이 있는 맵
   const side = (more) => flat([], Object.assign({ side: { band: 0.5 }, gates: [] }, more));
   {
+    let tightSeen = 0;
     for (let seed = 1; seed <= 30; seed++) {
       const course = Core.generateCourse(seed, { side: { band: 0.5 }, terrain: [{ type: "weave", section: "중반", length: [40, 52] }] });
-      const bad = course.gates.filter(g => g.own.some((x, lane) => x && g.band[lane]));
-      if (bad.length) check("줄기둥: 고유 자리와 오른쪽 띠가 함께 막히지 않는다", false, { seed, bad: bad.length });
+      // R53 P2-B: 고유 자리와 오른쪽 띠가 함께 막힐 수는 있지만(왼쪽 띠로만 지나는 줄), 어느 달리는 수·어느 레인이든 빈 자리가 하나는 남아야 한다
+      let bad = 0, tight = 0;
+      for (let count = 2; count <= 8; count++) {
+        const first = Math.floor((8 - count) / 2);
+        for (const g of course.gates) for (let lane = first; lane < first + count; lane++) {
+          const left = lane > first ? lane - 1 : first + count - 1;
+          if (g.own[lane] && g.band[lane] && g.band[left]) bad++;
+          if (count === 8 && g.own[lane] && g.band[lane]) tight++;
+        }
+      }
+      if (bad) check("줄기둥: 어느 레인이든 빈 자리가 하나는 남는다", false, { seed, bad });
+      tightSeen += tight;
       const inZone = course.obstacles.filter(o => course.terrain.some(z => o.end > z.s && o.s < z.end));
       if (inZone.length) check("줄기둥: 구간 안에 점프 장애물이 없다", false, { seed });
     }
+    check("줄기둥: 고유 자리와 오른쪽 띠가 함께 막힌 줄(왼쪽으로만 지나는 줄)이 실제로 나온다", tightSeen > 0, { tightSeen });
     check("줄기둥: 30개 코스에서 빈 자리 보장과 구간 비우기", true);
   }
   {
@@ -1602,6 +1614,26 @@ function botRace(seed, options) {
     const out = race.snapshot().events;
     check("어깨싸움: 늦은 입력으로 되돌려도 밀림이 남는다", applied && near(a.u, before, 1e-9), { applied, before, after: a.u });
     check("어깨싸움: 늦은 입력이 어깨싸움 사건을 취소하지 않는다", !out.some(e => e.type === "retract"), out.map(e => e.type));
+  }
+  {
+    // R53 P2-C: 밀린 토끼는 잠금 시간 동안 조향을 해도 띠로 되돌아오지 못한다(밀림이 한 틱 만에 지워지지 않는다)
+    const race = duo(side());
+    const a = race.byId.get("a"), b = race.byId.get("b");
+    const toward = a.lane < b.lane ? 1 : -1;
+    for (let i = 0; i < 60; i++) race.step({ a: idle(), b: idle() });
+    b.s = a.s + 0.3;
+    let tick = -1;
+    for (let i = 0; i < 60 && tick < 0; i++) { race.step({ a: idle({ x: toward }), b: idle({ x: -toward }) }); if (race.snapshot().events.some(e => e.type === "shoulder")) tick = race.tick; }
+    race.step({ a: idle({ x: toward }), b: idle({ x: -toward }) });
+    check("어깨싸움: 밀린 직후에는 조향을 눌러도 띠로 돌아오지 못한다", race.seatOf(a) === 0 && Math.abs(a.u) < 0.5, { u: a.u });
+    for (let i = 0; i < R.shoveLock + 4; i++) race.step({ a: idle({ x: toward }), b: idle({ x: -toward }) });
+    check("어깨싸움: 잠금이 끝나면 다시 조향이 먹는다", Math.abs(a.u) > 0.5, { u: a.u });
+  }
+  {
+    // 풍선은 한 레인의 왼쪽 띠·고유·오른쪽 띠가 같은 위치에 나란히 놓이지 않는다(R53 후속)
+    const pts = Core.createRace({ seed: 3, players: [{ id: "a" }, { id: "b" }], course: side({ itemRows: [60] }), hazards: false, countdown: 0 }).pickPoints;
+    const own = pts.filter(p => p.seat === 0), bands = pts.filter(p => p.seat > 0);
+    check("풍선: 띠 풍선은 고유 풍선보다 앞에 놓이고 홀짝 띠의 위치가 다르다", own.length === 1 && bands.every(p => p.s < own[0].s) && new Set(bands.map(p => p.s)).size === 2 && pts[pts.length - 1].seat === 0, pts.map(p => [p.seat, p.s]));
   }
 }
 
