@@ -12,9 +12,32 @@
   // 구역의 from/to 는 코스 거리(m)다. 규칙 코어의 구간(출발·중반·중후반·후반·결승 직선)과 같은 경계를 쓴다.
   // scenery 한 줄: prefab(소품 이름), every(평균 간격 m), off([길 가장자리에서 떨어진 거리 최소, 최대]),
   //                side("both" | "left" | "right"), y([높이 최소, 최대], 생략하면 0)
+  // advance 모드(작업 순서 18단계)의 코스: kart/course.js 의 길 그래프 정의다. 톤과 소품은 그 맵 것을 그대로 쓴다.
+  // 폭 9.6m(1.6m 여섯 칸), 갈림 두 곳. 긴 길로만 가면 약 610m 다(기준 속도 10m/s 로 약 61초).
+  //   갈림 1(부스터형)  오른쪽 짧은 길의 앞 26m 가 무거운 바닥이다. 부스터를 쓰면 느려지지 않는다. 긴 길은 왼쪽으로 부풀었다 돌아온다
+  //   갈림 2(위험형)    왼쪽 짧은 길이 좁고(2.4m) 난간이 없다. 긴 길은 오른쪽으로 부풀었다 돌아온다
+  const AW = 9.6;
+  const bump = (R, th, side, w, extra) => [{ len: R * th, k: side / R, w }, { len: 2 * R * th, k: -side / R, w }, { len: R * th, k: side / R, w }].map(g => Object.assign(g, extra));
+  const across = (R, th) => 4 * R * Math.sin(th);   // 부푼 길이 앞으로 나아가는 거리 = 곧은 길의 길이
+  const cloudAdvance = {
+    start: "a", ref: 10,
+    edges: {
+      a: { segs: [{ len: 50, w: AW }, { len: 36, k: 1 / 32, w: AW }, { len: 40, w: AW }, { len: 30, k: -1 / 34, w: AW }, { len: 34, w: AW }],
+        to: { fork: ["l1", "s1"], warn: 18, safe: "left" } },
+      l1: { segs: bump(34, 0.5, -1, AW / 2), to: "b", join: -AW / 4 },
+      s1: { segs: [{ len: 26, w: AW / 2, surface: "heavy" }, { len: across(34, 0.5) - 26, w: AW / 2 }], to: "b", join: AW / 4 },
+      b: { segs: [{ len: 36, w: AW }, { len: 40, k: -1 / 30, w: AW }, { len: 36, w: AW }, { len: 28, k: 1 / 36, w: AW }, { len: 30, w: AW }],
+        to: { fork: ["s2", "l2"], warn: 18, safe: "right" } },
+      s2: { segs: bump(across(22, 0.72) / (4 * Math.sin(0.3)), 0.3, -1, 2.4, { rail: false }), to: "c", join: -AW / 4 },
+      l2: { segs: bump(22, 0.72, 1, AW / 2), to: "c", join: AW / 4 },
+      c: { segs: [{ len: 30, w: AW }, { len: 30, k: 1 / 34, w: AW }, { len: 60, w: AW }] }
+    }
+  };
+
   const cloudLaunch = {
     id: "cloud-launch",
     name: "구름섬 발사장",
+    advance: cloudAdvance,      // advance 모드의 길 그래프(없는 맵은 advance 로 달릴 수 없다)
     summary: "구름섬 마을에서 출발해 풍선 숲과 웨이퍼 협곡을 지나 발사탑까지 달린다.",
     course: {},                 // DashCore.generateCourse 에 넘기는 옵션
     lead: 10,                   // 출발선 앞에 깔아 두는 길(m)
@@ -95,10 +118,9 @@
 
   // ───────────────────────── 12단계의 맵 일곱 (2026-12-25 초안, 2026-12-26 다섯을 list 로 옮김) ─────────────────────────
   // 좌우 이동이 없는 다섯(빙수 봉우리·당근 농장·젤리 정글·별사탕 은하·초콜릿 화산)은 list 에 들어 경기에서 고를 수 있다.
-  // 공유구역이 있는 둘(수박 해변·달빛 야시장)은 아직 초안(drafts)이다. 공유구역 규칙이 없어서 경기·검사는 이 둘을 모른다.
-  //   초안은 견본 화면(dev/track.html?map=아이디)에서만 본다. 공유구역 규칙을 넣은 뒤 list 로 옮긴다(계획서 4.14절).
+  // 공유구역이 있는 둘(수박 해변·달빛 야시장)도 공유구역 규칙이 들어간 뒤 list 로 옮겼다(2026-12-31). 초안 목록(drafts)은 지금 비어 있다.
   // 소품은 dash/props.js 에 있다(index.html 과 견본 화면이 dash/track.js 다음에 싣는다).
-  // 코스 성격(course)은 아래 COURSES 에서 맵마다 준다. 공유구역 맵 둘은 아직 비어 있다.
+  // 코스 성격(course)은 아래 COURSES 에서 맵마다 준다.
   // 길 색은 모두 밝게 둔다(몸 색 2.2:1, 먹 4.5:1, 참가자 표식색 3:1 기준이 밝은 길을 전제로 한다). 밤 맵도 하늘만 어둡고 길은 달빛처럼 밝다.
   const BODY = cloudLaunch.tone.body;
   const tone = (ink, light, shade, warn, body) => ({ ink, light, shade, warn, body: Object.assign({}, BODY, body) });

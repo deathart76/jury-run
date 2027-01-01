@@ -598,9 +598,12 @@ dialog::backdrop {
   padding: 30px;
 }
 .dialog-close {
-  position: absolute;
-  right: 12px;
+  /* 내용이 길어 창 안을 스크롤해도 닫기 단추는 보이는 자리에 남는다(360×640 의 난이도 창). 자리는 전과 같다: 오른쪽·위에서 12px(창 안쪽 여백 30px 에서 18px 당긴다) */
+  position: sticky;
   top: 12px;
+  float: right;
+  margin: -18px -18px 0 0;
+  z-index: 1;
 }
 .dialog-body h2 {
   margin: 0 25px 18px 0;
@@ -2746,6 +2749,42 @@ h2[tabindex="-1"]:focus {
   box-shadow: 0 4px 0 var(--run-ink);
   color: var(--run-ink);
 }
+/* 카트 모드: 부스터 단추(아이템 단추 위)와 길잡이 단추(왼쪽 위, 순위 줄 아래) */
+.run-boost {
+  position: absolute;
+  right: max(22px, env(safe-area-inset-right));
+  bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: #fff3c4;
+  border: 3px solid var(--run-ink);
+  box-shadow: 0 4px 0 var(--run-ink);
+  color: var(--run-ink);
+  font-weight: 800;
+  touch-action: none;
+}
+.run-boost.is-down { transform: translateY(3px); box-shadow: 0 1px 0 var(--run-ink); }
+.run-boost small { font-size: 11px; font-weight: 750; }
+.run-boost span { font-size: 22px; line-height: 1; }
+.run-assist {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  top: calc(92px + env(safe-area-inset-top, 0px));
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #fff7fa;
+  border: 2px solid var(--run-ink);
+  color: var(--run-ink);
+  font-size: 12px;
+  font-weight: 750;
+}
+.run-boost.hidden, .run-assist.hidden { display: none; }
 .run-item small {
   font-size: 11px;
   font-weight: 750;

@@ -244,6 +244,15 @@
   }
 
   async function start(request, link) {
+    // 카트 모드(18단계 advance): 다른 화면 모듈(game/advance.js)이 같은 캔버스에 그린다. 이 화면은 비켜 준다
+    if (request && request.advance && window.JuryRunAdvance && window.JuryRunAdvance.can(request)) {
+      startToken++;
+      stop();
+      if (!ensureRenderer()) { fail('이 브라우저에서는 경기 화면을 그릴 수 없어요(WebGL 을 쓸 수 없습니다).'); return; }
+      UI.sound.warm();
+      await window.JuryRunAdvance.start(request, link, renderer);
+      return;
+    }
     mark('start');
     UI.sound.warm();
     const token = ++startToken;
@@ -381,6 +390,7 @@
   }
 
   function stop() {
+    if (window.JuryRunAdvance) window.JuryRunAdvance.stop();
     if (window.DashBend) window.DashBend.set(null);
     cancelAnimationFrame(raf);
     if (!game) return;
@@ -1056,6 +1066,7 @@
     return '';
   }
   function pressItem() {
+    if (window.JuryRunAdvance && window.JuryRunAdvance.active()) { window.JuryRunAdvance.item(); return; }
     if (!game) return;
     const why = itemWhy(game);
     if (why) say(why, game.snap.tick, 2, 2);
@@ -1064,7 +1075,7 @@
   el('runItem').addEventListener('click', () => { pressItem(); canvas.focus({ preventScroll: true }); });
 
   function leave(toLobby) {
-    const guest = !!game && game.guest;
+    const guest = (!!game && game.guest) || (!!window.JuryRunAdvance && window.JuryRunAdvance.guest());
     stop();
     el('runResult').classList.add('hidden');
     // 참가·관전은 혼자 대기실로 돌아갈 수 없다(방장이 데려간다). 나가면 방에서 나간다.
@@ -1074,6 +1085,7 @@
   // × 를 실수로 눌러 경기를 잃지 않도록, 경기 중에는 한 번 더 눌러야 나간다(장부 U18·N8). 2.5초 안에 다시 누르면 나간다.
   let exitArmed = 0;
   el('runExit').onclick = () => {
+    if (window.JuryRunAdvance && window.JuryRunAdvance.active()) { if (window.JuryRunAdvance.exit()) leave(true); return; }
     const racing = game && game.snap && !game.over;
     if (!racing || performance.now() - exitArmed < 2500) { exitArmed = 0; leave(true); return; }
     exitArmed = performance.now();
@@ -1112,14 +1124,15 @@
   // 방: 시작 알림을 받으면 각자 경기 화면을 만들고 준비를 알린다. 캐릭터는 대기실에서 받아 둔 것을 쓴다.
   window.JuryRunLobby.onNetStart = (info, net, selfId, model) => {
     const players = info.players.map((p) => { const seat = p.bot ? null : model.find(p.id); return Object.assign({}, p, { character: seat ? seat.character : null }); });
-    start({ seed: info.seed, map: info.map, mode: info.mode, self: selfId, players }, { net, host: selfId === 'host' });
+    start({ seed: info.seed, map: info.map, mode: info.mode, self: selfId, players, advance: info.advance === true }, { net, host: selfId === 'host' });
   };
-  window.JuryRunLobby.onGo = () => { if (game) { game.waitGo = false; game.last = performance.now(); } };
-  window.JuryRunLobby.onState = receive;
-  window.JuryRunLobby.onInput = (id, i) => { if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {};
+  const kart = () => (window.JuryRunAdvance && window.JuryRunAdvance.active() ? window.JuryRunAdvance : null);   // 카트 모드가 돌고 있으면 방의 신호를 그쪽으로 넘긴다
+  window.JuryRunLobby.onGo = () => { if (kart()) { kart().onGo(); return; } if (game) { game.waitGo = false; game.last = performance.now(); } };
+  window.JuryRunLobby.onState = (s) => { if (kart()) kart().onState(s); else receive(s); };
+  window.JuryRunLobby.onInput = (id, i) => { if (kart()) { kart().onInput(id, i); return; } if (!game || !i || typeof i !== 'object') return; const r = game.remote.get(id) || {};
     // 늦은 입력 인정(계획서 4.7절): 점프 누름·뗌이 바뀌었고 참가자가 본 틱이 적혀 있으면 그 토끼만 그 틱으로 되돌려 다시 계산한다.
     // 되돌릴 수 있는 창(RULES.lateTicks, 0.2초)을 벗어난 틱은 코어가 지금 누른 것으로 처리한다. 생긴 사건·취소(retract)는 다음 틱의 사건과 함께 나간다.
     if (game.race && game.snap && game.snap.phase === 'racing' && (i.jump === true) !== !!r.jump && Number.isInteger(i.t)) game.race.applyLate(id, { tick: i.t, jump: i.jump === true }); game.remote.set(id, { jump: i.jump === true, item: r.item === true || i.item === true, x: i.x === -1 || i.x === 1 ? i.x : 0, up: i.up === true, down: i.down === true }); };
-  window.JuryRunLobby.onLeave = (id) => { if (game) game.remote.set(id, { jump: false, item: false }); };
+  window.JuryRunLobby.onLeave = (id) => { if (kart()) { kart().onLeave(id); return; } if (game) game.remote.set(id, { jump: false, item: false }); };
   window.JuryRunLobby.onNetBack = () => { stop(); el('runResult').classList.add('hidden'); };
 })();

@@ -12,7 +12,9 @@ const Line = require("../kart/line.js");
 const Base = require("../base/sim.js");
 
 const file = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, "../kart/sample.js");
-const def = require(file)[process.argv[3] || "course"];
+// 둘째 인자는 그 모듈 안에서 코스 정의가 있는 자리다(기본 "course"). 점으로 이어 적고, 함수를 만나면 다음 이름을 넘겨 부른다.
+//   예) node tools/check-kart-course.cjs dash/maps.js get.cloud-launch.advance   →  require(...).get("cloud-launch").advance
+const def = (process.argv[3] || "course").split(".").reduce((o, k) => (typeof o === "function" ? o(k) : o[k]), require(file));
 let pass = 0, fail = 0;
 const failed = [];
 function ok(name, cond, detail) {

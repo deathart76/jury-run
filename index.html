@@ -9,7 +9,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23bfe6ff'/%3E%3Cpath d='M17 22Q12 4 18 6q4 1 5 13h2q1-12 5-13 6-2 1 16 7 4 4 11-3 6-11 6t-11-6q-3-7 4-11z' fill='%23fa91ac' stroke='%232b2340' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="game/style.css?v=20270101214000" />
+    <link rel="stylesheet" href="game/style.css?v=20270101230500" />
   </head>
   <body>
     <header class="top">
@@ -204,6 +204,8 @@
         <div class="run-big" id="runBig" role="status"></div>
         <p class="run-toast hidden" id="runToast" role="status"></p>
         <button id="runItem" class="run-item" aria-disabled="true"><small>아이템</small><span id="runItemName">없음</span></button>
+        <button id="runBoost" class="run-boost hidden" aria-label="부스터. 짧게 누르면 쓰고, 굽은 길에서 조향과 함께 길게 누르면 미끄러지며 채웁니다"><small>부스터</small><span id="runBoostCount">0</span></button>
+        <button id="runAssist" class="run-assist hidden" aria-label="길잡이(조향 보조) 단계 바꾸기. G 키로도 바꿉니다">길잡이 켬</button>
         <button id="runExit" class="run-exit" aria-label="경기 나가기"><i data-icon="close"></i></button>
         <div class="run-result hidden" id="runResult" role="status">
           <div>
@@ -232,24 +234,34 @@
         <div id="dialogContent"></div>
       </div>
     </dialog>
-    <script src="vendor/three.min.js?v=20270101214000"></script>
-    <script src="base/sim.js?v=20270101214000"></script>
-    <script src="base/physics.js?v=20270101214000"></script>
-    <script src="core/dash.js?v=20270101214000"></script>
-    <script src="core/dash-bots.js?v=20270101214000"></script>
-    <script src="dash/character.js?v=20270101214000"></script>
-    <script src="dash/turntable.js?v=20270101214000"></script>
-    <script src="dash/maps.js?v=20270101214000"></script>
-    <script src="dash/track.js?v=20270101214000"></script>
-    <script src="dash/bend.js?v=20270101214000"></script>
-    <script src="dash/director.js?v=20270101214000"></script>
-    <script src="dash/predict.js?v=20270101214000"></script>
-    <script src="dash/props.js?v=20270101214000"></script>
-    <script src="vendor/peerjs.min.js?v=20270101214000"></script>
-    <script src="game/ui.js?v=20270101214000"></script>
-    <script src="game/home.js?v=20270101214000"></script>
-    <script src="game/network.js?v=20270101214000"></script>
-    <script src="game/lobby.js?v=20270101214000"></script>
-    <script src="game/race.js?v=20270101214000"></script>
+    <script src="vendor/three.min.js?v=20270101230500"></script>
+    <script src="base/sim.js?v=20270101230500"></script>
+    <script src="base/physics.js?v=20270101230500"></script>
+    <script src="core/dash.js?v=20270101230500"></script>
+    <script src="core/dash-bots.js?v=20270101230500"></script>
+    <script src="kart/course.js?v=20270101230500"></script>
+    <script src="kart/drive.js?v=20270101230500"></script>
+    <script src="kart/boost.js?v=20270101230500"></script>
+    <script src="kart/pack.js?v=20270101230500"></script>
+    <script src="kart/line.js?v=20270101230500"></script>
+    <script src="kart/netinput.js?v=20270101230500"></script>
+    <script src="kart/ribbon-mesh.js?v=20270101230500"></script>
+    <script src="core/dash-advance.js?v=20270101230500"></script>
+    <script src="core/dash-advance-bots.js?v=20270101230500"></script>
+    <script src="dash/character.js?v=20270101230500"></script>
+    <script src="dash/turntable.js?v=20270101230500"></script>
+    <script src="dash/maps.js?v=20270101230500"></script>
+    <script src="dash/track.js?v=20270101230500"></script>
+    <script src="dash/bend.js?v=20270101230500"></script>
+    <script src="dash/director.js?v=20270101230500"></script>
+    <script src="dash/predict.js?v=20270101230500"></script>
+    <script src="dash/props.js?v=20270101230500"></script>
+    <script src="vendor/peerjs.min.js?v=20270101230500"></script>
+    <script src="game/ui.js?v=20270101230500"></script>
+    <script src="game/home.js?v=20270101230500"></script>
+    <script src="game/network.js?v=20270101230500"></script>
+    <script src="game/lobby.js?v=20270101230500"></script>
+    <script src="game/race.js?v=20270101230500"></script>
+    <script src="game/advance.js?v=20270101230500"></script>
   </body>
 </html>

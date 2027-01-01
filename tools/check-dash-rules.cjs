@@ -3,6 +3,11 @@
 // 실행: node tools/check-dash-rules.cjs
 const Core = require("../core/dash.js");
 const Bots = require("../core/dash-bots.js");
+const Adv = require("../core/dash-advance.js");
+const ABots = require("../core/dash-advance-bots.js");
+const KCourse = require("../kart/course.js");
+const KLine = require("../kart/line.js");
+const Maps = require("../dash/maps.js");
 const { RULES, DT, HZ } = Core;
 
 let passed = 0;
@@ -1895,6 +1900,354 @@ function botRace(seed, options) {
     check("레인별 난이도: 늦은 입력으로 되돌려도 단계와 덜어낸 자리가 그대로다",
       at >= 0 && applied && a.stage === 1 && !events.some(e => e.type === "stumble" && e.id === "a" && e.ref === ref),
       { at, applied, stage: a.stage });
+  }
+}
+
+// ── 18단계: advance(카트 모드) ──
+// kart/ 코스를 달리는 advance 경기(core/dash-advance.js)를 확인한다. 줄·아이템·방 경기 되돌리기가 규칙대로인지,
+// 봇 여덟이 끝까지 달리는지 본다. 규칙을 확인하려고 토끼를 원하는 자리에 세우는 일은 한다(상태를 직접 적는다).
+{
+  const course = KCourse.build(Maps.get("cloud-launch").advance), line = KLine.solve(course);
+  const IDLE = { steer: 0 };
+  const advRace = options => Adv.createRace(Object.assign({ seed: 1, course, line, players: [{ id: "a", assist: 0 }] }, options));
+  // 카운트다운을 넘기고 첫 토끼를 원하는 자리에 세운다.
+  const stand = (race, edge, s, d, ri) => {
+    while (race.phase !== "racing") race.step({});
+    const car = race.runners[0].car;
+    car.edge = edge; car.s = s; car.d = d; car.v = RULES.baseSpeed; car.theta = 0;
+    car.ext.ri = ri; car.ext.bi = 0; car.ext.flow = 0; car.ext.faced = false;
+    return car;
+  };
+  // 한 토끼만 조종하며 n틱 돌린다. press(틱) 가 그 틱의 입력, each(경기) 는 틱마다.
+  const advRun = (race, n, press, each) => {
+    const events = [];
+    for (let i = 0; i < n; i++) {
+      for (const e of race.step({ a: press ? press(i) : IDLE })) events.push(e);
+      if (each) each(race, i);
+    }
+    return events;
+  };
+  // 시드 1 의 줄 배치에서 종류가 맞는 첫 줄. ri 는 그 조각의 줄 목록에서의 번호.
+  const lay = Adv.layout(course, 1);
+  const rowAt = (kind, need) => {
+    for (const eid of course.ids) {
+      for (const row of lay.rows[eid]) {
+        if (row.kind === kind && (!need || need(row))) return { eid, row, ri: lay.rows[eid].indexOf(row) };
+      }
+    }
+    return null;
+  };
+  const partOf = (row, type) => row.parts.find(p => p.type === type);
+  const midD = p => (p.d0 + p.d1) / 2;
+  const FULLHOLD = RULES.tapMaxTicks + 4;
+  const packOf = car => JSON.stringify(Adv.packCar(car, course));
+
+  // 1. 같은 시드·같은 입력이면 끝까지 같은 경기다.
+  {
+    const runBots = seed => {
+      const players = Array.from({ length: 8 }, (_, i) => ({ id: "b" + i, assist: ABots.ASSIST[i] }));
+      const race = Adv.createRace({ seed, course, line, players, history: true });
+      const ctl = ABots.createController(seed, players, race);
+      while (race.phase !== "finished") race.step(ctl.inputs());
+      return JSON.stringify(race.netState());
+    };
+    const first = runBots(3), second = runBots(3);
+    check("advance: 같은 시드·같은 입력이면 끝까지 같은 경기다(봇 여덟, 시드 3)",
+      first === second && first.length > 100, { same: first === second, length: first.length });
+  }
+
+  // 2. 줄을 놓지 않는 자리: 갈림 예고 구간·무거운 바닥·결승 앞·조각 시작.
+  {
+    const bad = [];
+    for (let seed = 1; seed <= 20; seed++) {
+      const L = Adv.layout(course, seed);
+      for (const eid of course.ids) {
+        const e = course.edges[eid], finish = e.to === null || e.to === undefined;
+        const back = e.fork ? e.warn * 1.5 + 4 : finish ? Adv.RULES.finishClear : Adv.RULES.rowEdge;
+        const floor = eid === course.start ? Adv.RULES.rowFirst : Adv.RULES.rowEdge;
+        for (const row of L.rows[eid]) {
+          if (row.s > e.length - back + 1e-9 || row.s < floor - 1e-9 || KCourse.at(course, eid, row.s).surface === "heavy") {
+            bad.push({ seed, eid, s: Math.round(row.s * 100) / 100, back: Math.round(back * 100) / 100 });
+          }
+        }
+      }
+    }
+    check("advance: 줄은 갈림 예고·무거운 바닥·결승 앞·조각 시작에 놓이지 않는다(시드 20개)", bad.length === 0, bad.slice(0, 3));
+  }
+
+  // 3. 가로대 줄에서 울타리가 가로대에 닿지 않는다(닿으면 그 자리에서는 뛰어도 안 뛰어도 걸린다).
+  {
+    let bars = 0;
+    const touch = [];
+    for (let seed = 1; seed <= 20; seed++) {
+      const L = Adv.layout(course, seed);
+      for (const eid of course.ids) {
+        for (const row of L.rows[eid]) {
+          if (row.kind !== "bar") continue;
+          bars++;
+          for (const h of row.parts) {
+            for (const a of row.parts) {
+              if (h.type === "hurdle" && a.type === "arch" && h.d1 >= a.d0 - 1e-9 && h.d0 <= a.d1 + 1e-9) touch.push({ seed, eid, row: row.id });
+            }
+          }
+        }
+      }
+    }
+    check("advance: 가로대 줄에서 울타리가 가로대에 닿지 않는다(시드 20개)", bars > 0 && touch.length === 0, { bars, touch: touch.slice(0, 3) });
+  }
+
+  // 4. 점프 높이는 기본 경기의 궤적(core 의 arc)과 같다.
+  {
+    const apexOf = hold => {
+      const race = advRace(), car = stand(race, course.start, 20, 0, 0);
+      let apex = 0;
+      advRun(race, 60, i => ({ jump: i < hold }), () => { apex = Math.max(apex, car.ext.y); });
+      return apex;
+    };
+    const tap = apexOf(TAP), full = apexOf(FULLHOLD);
+    check("advance: 짧게 누른 점프의 꼭대기는 기본 경기의 tap 궤적과 같다",
+      near(tap, Core.arc(RULES.baseSpeed, "tap").top, 1e-6), { apex: tap, arc: Core.arc(RULES.baseSpeed, "tap").top });
+    check("advance: 꾹 누른 점프의 꼭대기는 기본 경기의 full 궤적과 같다",
+      near(full, Core.arc(RULES.baseSpeed, "full").top, 1e-6), { apex: full, arc: Core.arc(RULES.baseSpeed, "full").top });
+  }
+
+  // 5. 뜬 동안의 속도는 이륙한 순간의 값으로 고정된다(부스터가 끝나도 그대로다).
+  {
+    const race = advRace(), car = stand(race, course.start, 20, 0, 0);
+    car.boostT = 0.05;
+    let takeoff = null, endedInAir = false, drift = null;
+    advRun(race, 40, i => ({ jump: i < FULLHOLD }), () => {
+      const x = car.ext;
+      if (!x.air) return;
+      if (takeoff === null) takeoff = car.v;
+      else if (car.boostT <= 0) {
+        endedInAir = true;
+        if (drift === null && !near(car.v, takeoff, 1e-9)) drift = { takeoff, now: car.v };
+      }
+    });
+    check("advance: 뜬 동안의 속도는 이륙한 순간의 값으로 고정된다(부스터가 끝나도)",
+      takeoff !== null && endedInAir && drift === null, { takeoff, endedInAir, drift });
+  }
+
+  // 6. 울타리: 뛰어넘으면 흐름·게이지·뛰어넘음이 오르고, 빈 칸으로 지나면 흐름만 오르고, 부딪히면 넘어진다.
+  {
+    const gate = rowAt("gate", row => row.parts.length === 2);
+    const over = gate && (() => {
+      const race = advRace();
+      const car = stand(race, gate.eid, gate.row.s - 1.2, midD(gate.row.parts[0]), gate.ri);
+      const events = advRun(race, 70, i => ({ jump: i < TAP }));
+      return { car, events };
+    })();
+    check("advance: 울타리를 뛰어넘으면 흐름·게이지·뛰어넘음이 오르고 걸리지 않는다",
+      !!over && over.car.ext.flow === 1 && near(over.car.gauge, Adv.RULES.cleanGauge, 1e-9) && over.car.ext.overs === 1 && !has(over.events, "stumble"),
+      over && { flow: over.car.ext.flow, gauge: over.car.gauge, overs: over.car.ext.overs, stumbles: over.car.ext.stumbles });
+
+    const gap = gate && (() => {
+      const [p0, p1] = gate.row.parts;
+      const race = advRace();
+      const car = stand(race, gate.eid, gate.row.s - 6, (p0.d1 + p1.d0) / 2, gate.ri);
+      const events = advRun(race, 70);
+      return { car, events };
+    })();
+    check("advance: 빈 칸으로 비켜 지나면 흐름만 오르고 게이지는 그대로다",
+      !!gap && gap.car.ext.flow === 1 && gap.car.gauge === 0 && !has(gap.events, "stumble"),
+      gap && { flow: gap.car.ext.flow, gauge: gap.car.gauge, stumbles: gap.car.ext.stumbles });
+
+    const hit = gate && (() => {
+      const race = advRace();
+      const car = stand(race, gate.eid, gate.row.s - 6, midD(gate.row.parts[0]), gate.ri);
+      let stumbling = 0, slow = 0;
+      const events = advRun(race, 70, null, () => {
+        if (car.ext.stumbleT > 0) stumbling++;
+        if (car.v <= RULES.stumbleSpeed + 1e-9) slow++;
+      });
+      return { car, events, stumbling, slow };
+    })();
+    check("advance: 울타리에 부딪히면 흐름이 0이 되고 넘어지며 느려진다",
+      !!hit && hit.car.ext.flow === 0 && hit.stumbling > 0 && hit.slow > 0 && has(hit.events, "stumble"),
+      hit && { flow: hit.car.ext.flow, stumbling: hit.stumbling, slow: hit.slow, v: hit.car.v });
+  }
+
+  // 7. 가로대 밑: 뛰지 않으면 지나가고, 뛰면 머리를 부딪힌다.
+  {
+    const bar = rowAt("bar", row => !!partOf(row, "arch"));
+    const arch = bar && partOf(bar.row, "arch");
+    const pass = bar && (() => {
+      const race = advRace(), car = stand(race, bar.eid, bar.row.s - 1.0, midD(arch), bar.ri);
+      return { car, events: advRun(race, 70) };
+    })();
+    const bonk = bar && (() => {
+      const race = advRace(), car = stand(race, bar.eid, bar.row.s - 1.0, midD(arch), bar.ri);
+      return { car, events: advRun(race, 70, i => ({ jump: i < FULLHOLD })) };
+    })();
+    check("advance: 가로대 밑은 뛰지 않으면 지나가고 뛰면 걸린다",
+      !!pass && !has(pass.events, "stumble") && !!bonk && bonk.car.ext.stumbles === 1 && has(bonk.events, "stumble"),
+      { pass: pass && pass.car.ext.stumbles, bonk: bonk && bonk.car.ext.stumbles });
+  }
+
+  // 8. 구덩이: 바닥으로 들어가면 빠지고, 꾹 눌러 뛰면 건넌다.
+  {
+    const pitRow = rowAt("pit", row => !!partOf(row, "pit"));
+    const pit = pitRow && partOf(pitRow.row, "pit");
+    const into = pitRow && (() => {
+      const race = advRace(), car = stand(race, pitRow.eid, pit.s - 2, midD(pit), pitRow.ri);
+      let falling = 0;
+      const events = advRun(race, 90, null, () => { if (car.fallT > 0) falling++; });
+      return { car, events, falling };
+    })();
+    const across = pitRow && (() => {
+      const race = advRace(), car = stand(race, pitRow.eid, pit.s - 1.0, midD(pit), pitRow.ri);
+      return { car, events: advRun(race, 90, i => ({ jump: i < FULLHOLD })) };
+    })();
+    check("advance: 구덩이는 바닥으로 들어가면 빠지고 꾹 눌러 뛰면 건넌다",
+      !!into && into.car.ext.pits === 1 && into.falling > 0 && !!across && across.car.ext.pits === 0 && !has(across.events, "pitFall"),
+      { pits: into && into.car.ext.pits, falling: into && into.falling, across: across && across.car.ext.pits });
+  }
+
+  // 9. 아이템: 방울은 한 번 막아 주고, 사탕은 부스터 시간을 늘리고, 로켓은 뜬 채로 지나간다.
+  {
+    const full = rowAt("full");
+    const useOne = item => {
+      const race = advRace(), car = stand(race, full.eid, full.row.s - 6, 0, full.ri);
+      car.ext.item = item;
+      const events = advRun(race, 1, i => ({ item: i === 0 }), null);
+      return { race, car, events };
+    };
+    const shield = (() => {
+      const race = advRace(), car = stand(race, full.eid, full.row.s - 6, 0, full.ri);
+      car.ext.item = 0;
+      let shielded = 0;
+      const events = advRun(race, 70, i => ({ item: i === 0 }), () => { if (car.ext.shieldT > 0) shielded++; });
+      return { car, events, shielded };
+    })();
+    check("advance: 방울을 쓰면 다음 한 번을 막는다",
+      !!full && has(shield.events, "useItem") && shield.shielded > 0 && has(shield.events, "block") && shield.car.ext.stumbles === 0,
+      { shielded: shield.shielded, stumbles: shield.car.ext.stumbles, blocked: has(shield.events, "block") });
+
+    const before = useOne(1), candy = before.car.boostT;
+    check("advance: 사탕은 부스터 시간을 candyTicks/60 만큼 늘린다",
+      near(candy, RULES.candyTicks * DT, DT + 1e-9), { boostT: candy, want: RULES.candyTicks * DT });
+
+    const rocket = (() => {
+      const race = advRace(), car = stand(race, full.eid, full.row.s - 6, 0, full.ri);
+      car.ext.item = 2;
+      let flying = 0, guarded = 0;
+      advRun(race, 200, i => ({ item: i === 0 }), () => {
+        if (car.ext.rocketT > 0) flying++;
+        if (car.ext.rocketT <= 0 && car.ext.guardT > 0) guarded++;
+      });
+      return { car, flying, guarded };
+    })();
+    check("advance: 로켓을 쓰면 뜬 채로 장애물을 지나가고 내린 뒤 잠깐 굳는다",
+      !!full && rocket.flying > 0 && rocket.guarded > 0 && rocket.car.ext.stumbles === 0,
+      { flying: rocket.flying, guarded: rocket.guarded, stumbles: rocket.car.ext.stumbles });
+  }
+
+  // 10. 상태 줄이기(packCar)와 되살리기(unpackCar): 같은 값으로 돌아오고, 형식이 틀리면 아무것도 바꾸지 않는다.
+  {
+    const race = advRace();
+    const car = stand(race, course.start, 20, 0, 0);
+    car.edge = "b"; car.s = 33.3333; car.d = -1.2345; car.v = 9.1111;
+    car.ext.flow = 3; car.ext.ri = 2; car.ext.faced = true;
+    const list = Adv.packCar(car, course), want = packOf(car);
+    const fresh = advRace().runners[0].car;
+    const restored = Adv.unpackCar(list, fresh, course) && packOf(fresh) === want;
+
+    const longer = Adv.packCar(car, course); longer.push(0);
+    const text = Adv.packCar(car, course); text[6] = "x";
+    const noEdge = Adv.packCar(car, course); noEdge[0] = 999;
+    const rejects = !Adv.unpackCar(longer, fresh, course) && !Adv.unpackCar(text, fresh, course) && !Adv.unpackCar(noEdge, fresh, course);
+    check("advance: 상태를 줄였다 되살리면 같은 값이고, 형식이 틀린 목록은 받지 않는다",
+      restored && rejects && packOf(fresh) === want, { restored, rejects, unchanged: packOf(fresh) === want });
+  }
+
+  // 11. 늦게 도착한 입력: 누른 틱으로 되돌려 다시 계산하고, 다른 토끼는 건드리지 않는다.
+  {
+    const pair = seed => Adv.createRace({
+      seed, course, line, history: true,
+      players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }]
+    });
+    const baseline = pair(7);
+    while (baseline.tick < 200) baseline.step({ a: { jump: baseline.tick >= 100 }, b: {} });
+
+    const late = pair(7);
+    let late6 = -99, bBefore = null, bAfter = null;
+    while (late.tick < 200) {
+      const t = late.tick, inputs = { b: {} };
+      if (t < 100) inputs.a = { jump: false };
+      else if (t > 100) inputs.a = { jump: true };
+      if (t === 106) {
+        bBefore = packOf(late.runners[1].car);
+        late6 = late.applyLate("a", 100, { jump: true });
+        bAfter = packOf(late.runners[1].car);
+      }
+      late.step(inputs);
+    }
+    check("advance: 늦게 도착한 입력은 누른 틱으로 되돌려 다시 계산한다",
+      late6 === 6 && packOf(late.runners[0].car) === packOf(baseline.runners[0].car),
+      { replayed: late6, same: packOf(late.runners[0].car) === packOf(baseline.runners[0].car) });
+    check("advance: 늦은 입력을 되돌려도 다른 토끼는 그대로다", bBefore !== null && bBefore === bAfter);
+
+    const old = pair(7);
+    while (old.tick < 150) old.step({});
+    const replayed = old.applyLate("a", old.tick - 40, { jump: false });
+    check("advance: 되돌릴 창을 벗어난 입력은 창의 끝에서부터 적용한다",
+      replayed >= 0 && replayed <= Adv.RULES.lateTicks, { replayed, window: Adv.RULES.lateTicks });
+  }
+
+  // 12. 방 경기 화해: 방장이 늦게 받은 내 입력과 참가자가 늦게 받은 방장 상태가 서로를 같은 자리로 데려간다.
+  {
+    const pair = seed => Adv.createRace({
+      seed, course, line, history: true,
+      players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }]
+    });
+    const CH_A = { 0: { steer: 0.4 }, 60: { jump: true }, 70: { jump: false }, 120: { steer: -0.6 }, 200: { steer: 0 } };
+    const CH_B = {
+      0: { steer: 1 }, 40: { steer: -1 }, 80: { steer: 0.5, jump: true }, 90: { jump: false }, 130: { steer: -0.8 },
+      160: { jump: true }, 170: { jump: false }, 200: { steer: 0.3 }, 240: { jump: true }, 250: { jump: false }, 280: { steer: -1 }
+    };
+    const at = (changes, t) => {
+      const out = { steer: 0, boost: false, jump: false, item: false };
+      for (const k of Object.keys(changes)) if (Number(k) <= t) Object.assign(out, changes[k]);
+      return out;
+    };
+    const host = pair(11), guest = pair(11);
+    const toHost = new Map(), toGuest = new Map();
+    let lastChange = -9999, worst = 0;
+    while (host.tick < 332) {
+      const t = host.tick;
+      for (const late of toHost.get(t) || []) host.applyLate(late.id, late.tick, late.input);
+      for (const snap of toGuest.get(t) || []) guest.adopt(snap, "b", snap.a[1] !== lastChange, k => at(CH_B, k));
+      host.step({ a: at(CH_A, t) });
+      guest.step({ b: at(CH_B, t) });
+      if (t > 0) worst = Math.max(worst, Math.abs(host.runners[1].car.s - guest.runners[1].car.s));
+      if (CH_B[t]) {
+        lastChange = t;
+        if (!toHost.has(t + 6)) toHost.set(t + 6, []);
+        toHost.get(t + 6).push({ id: "b", tick: t, input: CH_B[t] });
+      }
+      if (t % 3 === 0) {
+        if (!toGuest.has(t + 6)) toGuest.set(t + 6, []);
+        toGuest.get(t + 6).push(host.netState());
+      }
+    }
+    const mine = host.runners[1].car, theirs = guest.runners[1].car;
+    check("advance: 여섯 틱 늦은 방 경기에서 방장과 참가자의 내 토끼가 같은 자리로 돌아온다",
+      worst > 1e-9 && mine.edge === theirs.edge && near(mine.s, theirs.s, 0.5) && near(mine.d, theirs.d, 0.3),
+      { ds: Math.round(Math.abs(mine.s - theirs.s) * 1000) / 1000, dd: Math.round(Math.abs(mine.d - theirs.d) * 1000) / 1000, worst: Math.round(worst * 1000) / 1000 });
+  }
+
+  // 13. 봇 여덟이 시드 1~10 에서 모두 결승에 들어온다.
+  {
+    const unfinished = [];
+    for (let seed = 1; seed <= 10; seed++) {
+      const players = Array.from({ length: 8 }, (_, i) => ({ id: "b" + i, assist: ABots.ASSIST[i] }));
+      const race = Adv.createRace({ seed, course, line, players });
+      const ctl = ABots.createController(seed, players, race);
+      for (let i = 0; i < 20000 && race.phase !== "finished"; i++) race.step(ctl.inputs());
+      if (!race.runners.every(r => r.car.done)) unfinished.push({ seed, done: race.runners.filter(r => r.car.done).length });
+    }
+    check("advance: 봇 여덟이 시드 1~10 에서 모두 결승에 들어온다", unfinished.length === 0, unfinished.slice(0, 3));
   }
 }
 

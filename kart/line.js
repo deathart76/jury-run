@@ -68,16 +68,20 @@
   }
 
   // 자동 조종이 틱 사이에 들고 다니는 값(차마다 하나)
-  function memo() { return { q: [], noise: 0, edge: null, side: 0, tap: 0 }; }
+  //   bias(m)  기준 선에서 그만큼 옆으로 비켜 달린다 · calm  참이면 미끄러지기와 부스터 쓰기를 잠깐 참는다(둘 다 게임이 앞의 장애물을 다룰 때 적는다)
+  function memo() { return { q: [], noise: 0, edge: null, side: 0, picked: false, tap: 0, bias: 0, calm: false }; }
 
   // 한 틱의 조종: { steer: -1~+1, held: 부스터 키를 누르고 있는가 }. 돌려주는 객체는 memo 안의 것을 다시 쓴다.
   //   tune 은 drive.js 의 손잡이(주지 않으면 기본값), max 는 들 수 있는 부스터 수(기본 2)
   function control(car, line, course, skill, rnd, m, tune, max) {
     const P = tune || Drive.TUNE, e = course.edges[car.edge];
     const out = m.out || (m.out = { steer: 0, held: false });
-    // 조각에 들어설 때 그 끝의 갈림에서 고를 길을 정한다. m.force 를 0 이나 1 로 주면 그 길로 간다(코스 검사가 두 길을 따로 재려고 쓴다)
-    if (m.edge !== car.edge) { m.edge = car.edge; m.side = m.force === 0 || m.force === 1 ? m.force : pickBranch(course, car.edge, skill, car); }
+    // 조각에 들어서면 우선 긴 길로 잡아 두고, 갈림 표시가 보이는 자리(here.fork)에 닿았을 때 그때 가진 부스터로 길을 고른다.
+    // m.force 를 0 이나 1 로 주면 그 길로 간다(코스 검사가 두 길을 따로 재려고 쓴다)
+    const forced = m.force === 0 || m.force === 1;
+    if (m.edge !== car.edge) { m.edge = car.edge; m.picked = false; m.side = forced ? m.force : e.fork ? e.safe : 0; }
     const here = Course.at(course, car.edge, car.s, HERE), k = here.k;
+    if (!m.picked && here.fork >= 0) { m.picked = true; if (!forced) m.side = pickBranch(course, car.edge, skill, car); }
     // 조향: 조금 앞의 기준 선을 보고, 굽은 길의 바깥 밀림은 미리 상쇄한다. 실력에 따라 늦고 흔들린다
     // m.bias(m)를 주면 기준 선에서 그만큼 옆으로 비켜 달린다(게임이 앞의 장애물을 피하게 할 때 쓴다)
     const want = target(line, course, car.edge, Math.min(e.length, car.s + skill.look + car.v * 0.25), m.side) + (m.bias || 0);
@@ -87,7 +91,7 @@
     // 미끄러지기: 충분히 굽은 길에서, 안쪽 가장자리에 여유가 있을 때 안쪽으로 깊이 꺾고 키를 누른다(부스터가 가득이면 하지 않는다)
     const inside = k > 0 ? 1 : k < 0 ? -1 : 0;
     const room = here.w / 2 - car.d * inside;   // 안쪽 가장자리까지 남은 거리
-    const drifting = skill.drift && Math.abs(k) >= P.driftMinK && car.stored < (max || 2) && here.fork < 0 && room > 0.7;
+    const drifting = skill.drift && !m.calm && Math.abs(k) >= P.driftMinK && car.stored < (max || 2) && here.fork < 0 && room > 0.7;
     if (drifting) steer = inside * (room > 1.6 ? 1 : 0.45);   // 안쪽에 여유가 있으면 깊이, 가장자리가 가까우면 얕게 꺾는다
     m.q.push(steer);
     out.steer = m.q.length > skill.lag ? m.q.shift() : 0;
@@ -97,7 +101,7 @@
     const saving = skill.hoard && here.fork >= 0 && m.side !== e.safe && course.edges[e.fork[1 - e.safe]].segs.some(g => g.surface === "heavy");
     const wantUse = car.stored > 0 && car.boostT <= 0 && (!skill.hoard || here.surface === "heavy" || (!saving && Math.abs(k) < 1 / 200 && car.stored >= (max || 2)));
     if (m.tap > 0) { m.tap -= 1; out.held = m.tap > 0; }
-    else if (wantUse && !drifting) { m.tap = 3; out.held = true; }
+    else if (wantUse && !drifting && !m.calm) { m.tap = 3; out.held = true; }
     else out.held = drifting;
     return out;
   }

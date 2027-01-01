@@ -9,6 +9,7 @@
 //
 // 이 모듈은 게임을 모른다. 게임 고유의 것은 env 의 함수로 끼어든다(모두 선택):
 //   env.speedLimit(car)  게임 규칙에 따른 속도 상한(m/s)
+//   env.hold(car)        0 이상을 돌려주면 이번 틱의 속도를 그 값(m/s)으로 묶는다(점프가 있는 게임이 뜬 동안의 속도를 이륙 순간의 것으로 묶을 때)
 //   env.locked(car)      입력이 막힌 상태인가
 //   env.rescueTime(car)  떨어졌을 때 복귀까지 걸리는 시간(초)
 //   env.onFall(car)      떨어진 순간에 부른다
@@ -94,7 +95,9 @@
     if (assist > 0 && edge < P.assistEdge) target *= P.assistSlow;
     const cap = env && env.speedLimit ? env.speedLimit(car) : Infinity;
     if (cap < target) target = cap;
-    car.v += clamp(target - car.v, -P.brake * DT, P.accel * DT);
+    const hold = env && env.hold ? env.hold(car) : -1;
+    if (hold >= 0) car.v = hold;
+    else car.v += clamp(target - car.v, -P.brake * DT, P.accel * DT);
     if (car.v < 0) car.v = 0;
 
     // 미끄러지기: 충분히 굽은 길에서, 안쪽으로 꺾은 채 시도할 때만. 깊이 꺾으면 deep(충전이 빠르다)

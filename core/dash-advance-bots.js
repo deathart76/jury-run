@@ -1,0 +1,168 @@
+// Jury Run! advance 모드의 봇 조종기 (작업 순서 18단계, advance-plan.md 2.9·4.2절).
+// 사람과 같은 입력(조향, 부스터, 점프, 아이템)만 쓴다.
+//   조향·부스터·갈림 선택  kart/line.js 의 자동 조종(실력 8단계)
+//   점프                  기본 경기 봇(core/dash-bots.js)의 등급 수치(반응 시간·시점 오차·잘못 뛸 확률·시야)를 그대로 쓰고,
+//                         이륙 자리는 규칙 코어의 점프 궤적(DashCore.arc)으로 잡는다
+// 기본 경기 봇의 점프 판단 코드는 레인 코스에 묶여 있어 함수로 떼어 쓰지 못했다(등급 수치만 같이 쓴다).
+// 브라우저에서는 전역 DashAdvanceBots, Node 에서는 module.exports.
+(function (root, factory) {
+  const node = typeof module === "object" && module.exports;
+  const api = node
+    ? factory(require("../base/sim.js"), require("./dash.js"), require("./dash-bots.js"), require("./dash-advance.js"), require("../kart/course.js"), require("../kart/line.js"))
+    : factory(root.JuryBase, root.DashCore, root.DashBots, root.DashAdvance, root.KartCourse, root.KartLine);
+  if (node) module.exports = api;
+  if (root) root.DashAdvanceBots = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Base, Core, Bots, Adv, Course, Line) {
+  "use strict";
+
+  const { RULES, HZ } = Core;
+  const HALF = RULES.bodyLength / 2, A = Adv.RULES;
+  const SKILLS = Line.skills(8);
+  const ASSIST = Object.freeze([0, 0, 0, 1, 1, 2, 2, 2]);   // 등급별 조향 보조(0 끔 · 1 약하게 · 2 켬). 아래 단계일수록 켠다
+  const MARGIN = A.body + 0.15;                              // 장애물 가장자리에서 띄우는 옆 거리(m). 두 장애물에 걸치지 않게 한 칸 안으로 들어선다
+  const HERE = {};
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+
+  // 이 빠르기로 뛸 때 장애물 o 를 넘을 수 있는 이륙 자리의 구간 [lo, hi](그 조각 위의 s). 넘을 수 없으면 null.
+  // 궤적의 k 번째 틱 높이(ys[k])는 이륙점에서 k 걸음 나아간 자리의 높이다(규칙이 그 순서로 계산한다).
+  function takeoff(o, speed, kind) {
+    const a = Core.arc(speed, kind);
+    if (o.type === "pit") {
+      const lo = o.end - a.land + 0.1, hi = o.s - 0.05;
+      return lo <= hi ? [lo, hi] : null;
+    }
+    let up = -1, down = -1;
+    for (let k = 1; k < a.ys.length; k++) if (a.ys[k] >= o.h1) { if (up < 0) up = k; down = k; }
+    if (up < 0) return null;
+    const hi = o.s - HALF - (up - 1) * a.step - 0.02, lo = o.end + HALF - (down + 1) * a.step + 0.02;
+    return lo <= hi ? [lo, hi] : null;
+  }
+
+  // 줄을 옆으로 나눈 칸들: [{ d0, d1, part(장애물. 빈자리면 null) }] 왼쪽부터. 줄마다 한 번만 만든다
+  const spanCache = new WeakMap();
+  function spansOf(row, width) {
+    let list = spanCache.get(row);
+    if (list) return list;
+    list = [];
+    let at = -width / 2;
+    for (const p of row.parts.slice().sort((a, b) => a.d0 - b.d0)) {
+      if (p.d0 > at + 1e-6) list.push({ d0: at, d1: p.d0, part: null });
+      list.push({ d0: p.d0, d1: p.d1, part: p });
+      at = p.d1;
+    }
+    if (at < width / 2 - 1e-6) list.push({ d0: at, d1: width / 2, part: null });
+    spanCache.set(row, list);
+    return list;
+  }
+  // 그 칸 안에서 설 자리: d 에 가장 가깝되 가장자리에서 MARGIN 만큼 들어온 곳(칸이 좁으면 가운데)
+  const inside = (span, d) => (span.d1 - span.d0 < 2 * MARGIN ? (span.d0 + span.d1) / 2 : clamp(d, span.d0 + MARGIN, span.d1 - MARGIN));
+
+  // contestants: [{ id, grade(0 이 가장 숙련) }]. race 는 DashAdvance.createRace 의 결과(봇은 그 상태를 읽는다).
+  function createController(seed, contestants, race) {
+    const course = race.course, line = race.line;
+    const bots = contestants.map((c, i) => {
+      const g = Math.max(0, Math.min(7, c.grade | 0));
+      return {
+        id: c.id, grade: g, prof: Bots.profiles[g], skill: SKILLS[g], memo: Line.memo(), rnd: Base.random(Base.hash(seed >>> 0, 0xb075, i)),
+        row: -1, seen: 0, plan: null, hold: 0, itemAt: -1, startTick: null, out: { steer: 0, boost: false, jump: false, item: false }
+      };
+    });
+    const react = b => Math.round(b.prof.reactionMs / 1000 * HZ);
+
+    // 다가오는 줄 하나를 다룬다.
+    //   알아차리면(시야에 들어오고 반응 시간이 지나면) 설 자리를 한 번 정한다: 그대로 가면 닿을 칸, 벽·구덩이면 여유 있게 닿는 빈자리(가로대 밑도 된다).
+    //   그 뒤로는 틱마다 그 자리로 조향하고, 줄에 닿을 때 몸이 겹칠 장애물을 보고 뛸지·안 뛸지를 정한다(늦게 알아차려 자리에 못 닿으면 겹치는 것이 달라진다).
+    function handle(b, car, x, row, vs, t) {
+      if (b.row !== row.id) { b.row = row.id; b.seen = t; b.plan = null; }
+      const dist = row.s - car.s;
+      const reach = Math.max(0, dist / vs - 0.15) * car.v * Math.sin(Adv.DRIVE.maxAngle) * 0.6;   // 줄에 닿기 전까지 옆으로 갈 수 있는 거리
+      if (!b.plan) {
+        if (t - b.seen < react(b)) return;
+        const spans = spansOf(row, Course.at(course, row.edge, row.s, HERE).w);
+        const natural = car.d + clamp(Line.target(line, course, row.edge, row.s, b.memo.side) - car.d, -reach, reach);
+        let span = spans.find(q => natural >= q.d0 && natural <= q.d1) || spans[natural < 0 ? 0 : spans.length - 1];
+        if (span.part && (span.part.type === "wall" || span.part.type === "pit")) {
+          let best = null;
+          for (const q of spans) {
+            if (q.part && q.part.type !== "arch") continue;
+            const far = Math.abs(inside(q, car.d) - car.d);
+            if (far <= reach * 0.7 && (!best || far < best.far)) best = { q, far };
+          }
+          if (best) span = best.q;
+        }
+        // 잘못 뛸지와 이륙 시점의 오차(초. 가운데가 잦은 종 모양)는 줄마다 한 번 뽑는다
+        b.plan = { want: inside(span, natural), wrong: b.rnd() < b.prof.wrongJump, err: (b.rnd() + b.rnd() + b.rnd() - 1.5) / 1.5 * b.prof.timingErrorMs / 1000, done: false };
+      }
+      const P = b.plan, e = course.edges[car.edge];
+      // 조향: 자동 조종이 보는 자리(조금 앞)의 기준 선에서 설 자리까지의 차이를 비켜 가는 값으로 준다
+      b.memo.bias = P.want - Line.target(line, course, car.edge, Math.min(e.length, car.s + b.skill.look + car.v * 0.25), b.memo.side);
+      if (P.done || x.air) return;
+      const pred = car.d + clamp(P.want - car.d, -reach, reach), body = A.body + 0.05;
+      let arch = false, tall = null, low = null;
+      for (const o of row.parts) {
+        if (pred + body <= o.d0 || pred - body >= o.d1) continue;
+        if (o.type === "arch") arch = true; else if (o.type === "hurdle") low = o; else tall = o;
+      }
+      if (arch) {
+        // 가로대 밑: 뛰지 않는다. 잘못 뛰는 판이면 그 앞에서 뛴다
+        if (P.wrong && dist < 2.5) { P.done = true; b.hold = 2; }
+        return;
+      }
+      const o = tall || low;
+      if (!o) return;
+      const how = tall ? (P.wrong ? "tap" : "full") : "tap";
+      const range = takeoff(o, vs, how) || takeoff(o, vs, how === "tap" ? "full" : "tap");
+      const p = range ? (range[0] + range[1]) / 2 + P.err * vs : o.s - 1.5;
+      if (car.s >= p) { P.done = true; b.hold = how === "tap" ? 2 : RULES.tapMaxTicks + 3; }
+    }
+
+    function think(b, r, t) {
+      const o = b.out, car = r.car, x = car.ext;
+      o.steer = 0; o.boost = false; o.jump = false; o.item = false;
+      if (car.done) return o;
+      if (t < 0) {
+        // 출발 부스트: 신호 직전에 누른다. 등급이 낮을수록 어긋나고, 맨 아래 두 단계는 시도하지 않는다
+        if (b.startTick === null) b.startTick = b.grade >= 6 ? 1 : Math.min(-1, Math.round((b.rnd() - 0.5) * 2 * (0.06 + 0.04 * b.grade) * HZ));
+        o.boost = t >= b.startTick && t < b.startTick + 3;
+        return o;
+      }
+      const k = Course.at(course, car.edge, car.s, HERE).k;
+      const vs = Math.max(4, car.v / Math.max(0.5, 1 - k * car.d));   // 가운데 선을 따라 나아가는 빠르기(안쪽으로 돌면 더 빠르다)
+      const row = race.rows[car.edge][x.ri];
+      // 장애물 줄이 가깝거나 떠 있는 동안에는 미끄러지기와 부스터 쓰기를 참는다(옆 자리와 빠르기가 흔들리면 걸린다).
+      // 아래 세 단계는 더 조심한다: 부스터가 끝나기 전에 닿을 줄이 있으면 쓰지 않는다(빨라지면 늦게 알아차려 뛰지 못한다)
+      const lead = b.grade >= 5 ? (car.v + Adv.DRIVE.boostAdd) * 1.7 + 2 : vs * 1.3 + 2;
+      b.memo.calm = x.air || (!!row && row.s - car.s < lead);
+      const c = Line.control(car, line, course, b.skill, b.rnd, b.memo, Adv.DRIVE);
+      o.steer = c.steer; o.boost = c.held;
+      if (car.fallT > 0) return o;
+      if (row && row.s - car.s <= b.prof.sight) handle(b, car, x, row, vs, t);
+      else if (b.memo.bias) b.memo.bias *= 0.9;   // 볼 줄이 없으면 기준 선으로 돌아간다
+      if (b.hold > 0) { b.hold -= 1; o.jump = true; }
+
+      // 아이템: 받고 조금 뒤에 쓴다. 로켓은 바로, 사탕은 곧은 길에서, 방울은 장애물 줄이 가까울 때
+      if (x.item >= 0) {
+        if (b.itemAt < 0) b.itemAt = t + react(b) + 6;
+        else if (t >= b.itemAt) {
+          const name = A.itemNames[x.item];
+          const ok = name === "rocket" || (name === "candy" ? car.boostT <= 0 && Math.abs(k) < 1 / 80 && !b.memo.calm : !!row && row.s - car.s < 14);
+          if (ok) { o.item = true; b.itemAt = -1; }
+        }
+      } else b.itemAt = -1;
+      return o;
+    }
+
+    const out = {};
+    return {
+      bots,
+      // 이번 틱에 쓸 봇들의 입력 { id: 입력 }. race.step 에 그대로 넘긴다(사람의 입력은 부르는 쪽이 같은 객체에 더한다)
+      inputs() {
+        const t = race.tick;
+        for (const b of bots) out[b.id] = think(b, race.byId.get(b.id), t);
+        return out;
+      }
+    };
+  }
+
+  return Object.freeze({ ASSIST, takeoff, createController });
+});

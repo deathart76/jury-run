@@ -4,6 +4,8 @@
 // 환경 변수 AFK=단계(0~7) 를 주면 그 단계의 봇이 아무것도 누르지 않는다(무반응 참가자 측정).
 // 환경 변수 STAGES=on 이면 레인별 난이도(단계 1~5) 검증 모드로 돈다. 참가자 5명(단계 1~5, 봇 등급 7·5·4·2·0, 반응 700·500·300·140·80ms)만 돌리고 단계별 표 하나를 낸다.
 // STAGES=base 는 같은 5명이지만 단계를 주지 않은 기준선(기능을 끈 상태)이다. STAGES 모드는 합격 판정도 결과 파일도 쓰지 않고 종료 코드 0 이다.
+// 환경 변수 ADVANCE=1 이면 카트 모드(core/dash-advance.js) 검증 모드로 돈다. 봇 여덟(등급 0~7)을 시드마다 섞어 붙이고 등급별 표 하나를 낸다.
+// 판수는 인자를 쓰되 1,000판을 넘기지 않는다(넘기면 1,000). ADVANCE 모드도 합격 판정·결과 파일 없이 종료 코드 0 이다.
 const { Worker, isMainThread, parentPort, workerData } = require("node:worker_threads");
 const { availableParallelism } = require("node:os");
 const { writeFileSync } = require("node:fs");
@@ -19,6 +21,8 @@ if (MAPID && !MAP) { console.error("없는 맵: " + MAPID); process.exit(2); }
 const AFK = process.env.AFK === undefined || process.env.AFK === "" ? null : Number(process.env.AFK);
 // 레인별 난이도 검증 모드. on 이면 단계를 주고, base 는 같은 참가자로 단계만 빼서 잰다. 둘 다 아닌 값은 주지 않은 것으로 본다.
 const STAGES = process.env.STAGES === "on" || process.env.STAGES === "base" ? process.env.STAGES : "";
+// 카트 모드(advance) 검증 모드. 1 이 아니면 주지 않은 것으로 본다.
+const ADVANCE = process.env.ADVANCE === "1";
 
 // 레인별 난이도(단계 1~5) 검증용 참가자. 단계가 높을수록 코스가 어렵고, 그 레인에는 더 잘하는 봇(등급 숫자가 작다)이 붙는다.
 // 반응 시간은 등급표의 값을 쓰지 않고 여기서 직접 준다(단계와 등급은 서로 다른 축이라 섞지 않는다).
@@ -133,6 +137,7 @@ const games = Number(process.argv[2] || 1000);
 const first = Number(process.argv[3] || 1);
 const outFile = process.argv[4];
 const workers = Math.max(1, Math.min(Number(process.argv[5]) || availableParallelism() - 1, games));
+if (ADVANCE) { runAdvance(); return; }   // 카트 모드: 워커를 띄우지 않고 한 줄기로 돌려 표만 낸다
 
 function runAll() {
   return new Promise((done, reject) => {
@@ -194,6 +199,60 @@ function printStages(results) {
     ]));
   }
   console.log("17~23% 밖: " + outside + "개");
+  process.exit(0);
+}
+
+// 카트 모드(advance)의 등급별 표. 봇 여덟(등급 0~7)을 시드로 섞어 붙이고, 등급마다 승률·평균 순위·실수·아이템 사용을 모은다.
+// 판마다 드는 비용이 작아 워커를 쓰지 않고 한 줄기로 돈다. 합격 판정도 결과 파일도 없다.
+function runAdvance() {
+  const Adv = require("../core/dash-advance.js");
+  const ABots = require("../core/dash-advance-bots.js");
+  const KMap = require("../dash/maps.js");
+  const KCourse = require("../kart/course.js");
+  const KLine = require("../kart/line.js");
+  const count = Math.min(1000, Math.max(1, Number(process.argv[2]) || 1000));
+  const course = KCourse.build(KMap.get("cloud-launch").advance), line = KLine.solve(course);
+  const S = Array.from({ length: 8 }, () => ({
+    win: 0, time: 0, fin: 0, stumbles: 0, pits: 0, roads: 0, used: 0, overs: 0, clears: 0, picks: 0, short: 0, forks: 0, rank: 0
+  }));
+  const gaps = [];
+  let unfinished = 0;
+  const started = Date.now();
+  for (let seed = 1; seed <= count; seed++) {
+    // 등급 0~7 을 시드로 섞는다(출발 자리와 등급이 붙지 않게).
+    const rnd = Core.random((seed * 7919) >>> 0), grades = [0, 1, 2, 3, 4, 5, 6, 7];
+    for (let i = 7; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [grades[i], grades[j]] = [grades[j], grades[i]]; }
+    const players = grades.map((g, i) => ({ id: "b" + i, grade: g, assist: ABots.ASSIST[g] }));
+    const race = Adv.createRace({ seed, course, line, players });
+    const control = ABots.createController(seed, players, race);
+    while (race.phase !== "finished") race.step(control.inputs());
+    const fin = race.runners.filter(r => r.car.done).map(r => r.car.finishT).sort((a, b) => a - b);
+    if (fin.length < 8) unfinished++;
+    if (fin.length > 1) gaps.push((fin[fin.length - 1] - fin[0]) / HZ);
+    race.runners.forEach((r, i) => {
+      const s = S[grades[i]], car = r.car, x = car.ext;
+      if (race.winner === r.id) s.win++;
+      if (car.done) { s.time += car.finishT / HZ; s.fin++; }
+      s.rank += car.rank + 1;
+      s.stumbles += x.stumbles; s.pits += x.pits; s.roads += x.roads; s.used += x.used;
+      s.overs += x.overs; s.clears += x.clears; s.picks += x.picks;
+      // 갈림길에서 짧은 쪽을 고른 비율: route 의 자리마다 고른 쪽이 그 조각의 safe 와 다르면 센다.
+      for (let k = 0; k < x.route.length; k++) {
+        s.forks++;
+        const eid = k === 0 ? "a" : "b";
+        if ((x.route[k] === "L" ? 0 : 1) !== course.edges[eid].safe) s.short++;
+      }
+    });
+  }
+  const f = (v, n) => v.toFixed(n === undefined ? 2 : n).padStart(7);
+  console.log("advance 시뮬레이션: " + count + "판, 줄 " + Adv.layout(course, 1).rowCount + "개(시드 1), " + ((Date.now() - started) / 1000).toFixed(1) + "초");
+  console.log("등급 |  승률% | 평균순위 | 도착(초) | 넘어짐 | 구덩이 | 길밖 | 부스터 | 뛰어넘음 | 통과 | 아이템 | 짧은길%");
+  S.forEach((s, g) => console.log("  " + g + "  |" + f(s.win / count * 100, 1) + " |" + f(s.rank / count) + "  |" + f(s.fin ? s.time / s.fin : 0) + "  |" +
+    f(s.stumbles / count) + " |" + f(s.pits / count) + " |" + f(s.roads / count) + " |" + f(s.used / count) + " |" + f(s.overs / count) + "   |" +
+    f(s.clears / count) + " |" + f(s.picks / count) + " |" + f(s.forks ? s.short / s.forks * 100 : 0, 0)));
+  gaps.sort((a, b) => a - b);
+  const mid = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
+  console.log("최상위 " + (S[0].win / count * 100).toFixed(1) + "% · 최하위 " + (S[7].win / count * 100).toFixed(1) + "% · 1위와 꼴찌 간격 중앙값 " + mid.toFixed(2) + "초 · 덜 끝난 판 " + unfinished);
   process.exit(0);
 }
 
