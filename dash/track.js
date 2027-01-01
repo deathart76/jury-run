@@ -822,7 +822,7 @@
           }
         };
         if (key === "hurdle" || key === "tramp") scatter(6, [it.coconut, it.dust], 0.12, 1.6, 0.4, 1.5);                    // 울타리: 웨이퍼 부스러기가 앞으로 튄다
-        else if (key === "wall") scatter(3, [it.candy, P.light], 0.3, 0.9, 1.2, -0.6);                                     // 벽: 벽돌 몇 장이 굴러떨어진다
+        else if (key === "wall") scatter(3, [it.candy, P.light], 0.2, 1.5, 0.9, -0.6);                                     // 벽: 벽돌 몇 장이 굴러떨어진다
         else if (key === "arch" || key === "tunnel") scatter(3, [P.light], 0.14, 0.8, 1.9, 0);                              // 가로대: 머리에서 흰 불똥 셋
         else if (key === "ring" || key === "window") scatter(8, [it.candy, it.banana, it.battery, it.top], 0.08, 1.2, 1.5, 0); // 고리·도너츠: 스프링클이 떨어진다
         else if (key === "gate") scatter(5, [P.warn, P.light], 0.13, 1.4, 1.0, 0);                                         // 줄기둥: 줄무늬 조각

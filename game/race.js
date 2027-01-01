@@ -712,13 +712,15 @@
     look.set(shot.look[0], shot.look[1], shot.look[2]);
     // 결과 카드가 뜨면 그림을 옆(가로 화면)이나 위(세로 화면)로 밀어, 가운데 카드 뒤에 가려지던 내 토끼의 도착 동작이 보이게 한다(13단계). 0.5초에 걸쳐 민다.
     const slideTo = g.shown && !me.watching ? 1 : 0;
-    if ((g.viewShift || 0) !== slideTo) {
+    const vw = canvas.clientWidth || 1, vh = canvas.clientHeight || 1, vKey = vw + 'x' + vh;
+    // 다 밀린 뒤에도 창 크기가 바뀌면 다시 맞춘다(넘긴 크기의 비율이 화면 비율이 되므로, 그대로 두면 그림이 일그러진다)
+    if ((g.viewShift || 0) !== slideTo || ((g.viewShift || 0) > 0 && g.viewKey !== vKey)) {
+      g.viewKey = vKey;
       const tNow = performance.now(), dtShift = Math.min(0.1, (tNow - (g.shiftAt || tNow)) / 1000) || 1 / 60;
       g.shiftAt = tNow;
       g.viewShift = Math.max(0, Math.min(1, (g.viewShift || 0) + (slideTo ? 1 : -1) * dtShift / 0.5));
       const k = g.viewShift * g.viewShift * (3 - 2 * g.viewShift);
       // setViewOffset 은 화면 비율을 넘긴 크기의 비율로 덮어쓰므로 실제 그림 크기를 넘긴다(1:1 로 넘기면 그림이 일그러진다)
-      const vw = canvas.clientWidth || 1, vh = canvas.clientHeight || 1;
       if (k <= 0) camera.clearViewOffset();
       else if (vw >= vh * 1.1) camera.setViewOffset(vw, vh, 0.27 * k * vw, 0, vw, vh);
       else camera.setViewOffset(vw, vh, 0, 0.3 * k * vh, vw, vh);
