@@ -6,7 +6,7 @@
 //   - 입력은 { k: 'input', epoch, seq, i } 이고 i 는 게임이 정한다({ jump, item }).
 //   - 대기실 준비 { k: 'lobbyReady', on } 과 캐릭터 전달 { k: 'look', id, character } 가 생겼다.
 //     (경기 직전 화면 준비를 알리는 'ready' 는 그대로 있다. 이름이 겹치지 않게 대기실 쪽을 lobbyReady 라고 했다.)
-//   - 버전 9, 접두어 jury-run-v1-. Jury Up! 의 방과 섞이지 않는다.
+//   - 버전은 아래 version(규약이 바뀔 때마다 올린다), 접두어 jury-run-v1-. Jury Up! 의 방과 섞이지 않는다.
 // hooks
 //   공통  isHost, onProgress(stage, message), onError(message, retryable), onNotice(message),
 //         onRoom(room, selfId), onStart(info), onGo(), onState(state), onBack(room), onLook(id, character)
@@ -19,7 +19,7 @@
 (function () {
   'use strict';
   const prefix = 'jury-run-v1-',
-    version = 11;   // 11: 방장이 끝을 over 로 알린다(우승 뒤 30초 유예, 2026-12-26). 구 참가자는 우승 즉시 결과를 띄워 틀린 표를 보인다. 10: 시작 알림에 맵 아이디(map)가 실린다(12단계)
+    version = 12;   // 12: 상태를 줄여 보내고(기본값인 칸 생략, game/race.js 의 slim·fatten) 입력에 누른 틱(t)을 싣는다(2027-01-01). 구 참가자는 빠진 칸을 채우지 못한다. 11: 방장이 끝을 over 로 알린다(우승 뒤 30초 유예, 2026-12-26). 구 참가자는 우승 즉시 결과를 띄워 틀린 표를 보인다. 10: 시작 알림에 맵 아이디(map)가 실린다(12단계)
   const errors = {
     'peer-unavailable': '그 코드로 열린 방을 찾지 못했어요. 방장에게 4자리 코드를 다시 확인해 주세요.',
     'browser-incompatible': '이 브라우저에서 WebRTC를 사용할 수 없어요. 최신 브라우저로 HTTPS 주소를 열어 주세요.',

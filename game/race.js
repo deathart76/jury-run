@@ -553,10 +553,40 @@
     warn();
   }
 
+  // 상태 줄이기(15단계, 계획서 4.9절): 방장이 3틱마다 보내는 상태에서 기본값인 칸을 빼고 숫자를 소수 셋째 자리로 줄인다.
+  // 받는 쪽(fatten)이 빠진 칸을 기본값으로 다시 채운다. 참가자는 이 상태를 그리기만 하므로 자릿수를 줄여도 판정에는 영향이 없다(판정은 방장의 원본으로 한다).
+  // 토끼 한 마리의 칸 가운데 평소 0 인 것들(SLIM_ZERO)과 item·finishTime(null), broke(빈 배열), state("run")가 대상이다.
+  const SLIM_ZERO = ['u', 'y', 'vy', 'push', 'flow', 'shield', 'shieldUntil', 'candyUntil', 'balloonUntil', 'rocketUntil', 'immuneUntil', 'padGuardUntil', 'staggerUntil', 'stumbleUntil', 'rageUntil', 'slipUntil', 'stunUntil', 'confuseUntil', 'drunkUntil', 'tiredUntil', 'slowUntil', 'bigJumpUntil', 'diceRoll', 'rows'];
+  const round3 = (key, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
+  function slim(snap) {
+    const players = snap.players.map((p) => {
+      const o = {};
+      for (const k in p) {
+        const v = p[k];
+        if ((v === 0 && SLIM_ZERO.includes(k)) || (v === null && (k === 'item' || k === 'finishTime')) || (k === 'broke' && !v.length) || (k === 'state' && v === 'run')) continue;
+        o[k] = v;
+      }
+      return o;
+    });
+    return JSON.parse(JSON.stringify(Object.assign({}, snap, { players }), round3));
+  }
+  function fatten(state) {
+    for (const p of state.players) {
+      if (!p || typeof p !== 'object') continue;
+      for (const k of SLIM_ZERO) if (p[k] === undefined) p[k] = 0;
+      if (p.item === undefined) p.item = null;
+      if (p.finishTime === undefined) p.finishTime = null;
+      if (p.broke === undefined) p.broke = [];
+      if (p.state === undefined) p.state = 'run';
+    }
+    return state;
+  }
+
   // 참가·관전: 방장이 보낸 상태를 받는다.
   function receive(state) {
     const g = game;
     if (!g || !g.guest || !state || !Array.isArray(state.players) || state.players.length !== g.actors.length) return;
+    fatten(state);
     g.prev = g.snap || state;
     g.snap = state;
     g.gotAt = performance.now();
@@ -593,7 +623,7 @@
       settleOver(g);
       // 방장: 3틱마다(마지막 상태는 반드시) 모두에게 보낸다. 그 사이에 생긴 사건을 함께 싣는다.
       if (g.net && (g.snap.tick - g.sentAt >= SEND_EVERY || (g.over && !g.sentLast))) {
-        g.net.state(Object.assign({}, g.snap, { events: g.out, over: g.over }));
+        g.net.state(slim(Object.assign({}, g.snap, { events: g.out, over: g.over })));
         g.sentAt = g.snap.tick; g.out = []; g.sentLast = g.over;
       }
       k = g.acc / DT;
@@ -1041,7 +1071,7 @@
   // 결과 카드가 떠 있는 동안 문서에 표시를 단다. 오류 배너 위치 규칙이 :has() 없이 이 표시를 읽는다(R52 뿌리 5). 표시·숨김 자리가 여럿이라 한 곳에서 지켜본다.
   new MutationObserver(() => document.body.classList.toggle('run-result-open', !el('runResult').classList.contains('hidden')))
     .observe(el('runResult'), { attributes: true, attributeFilter: ['class'] });
-  window.JuryRunRace = { cam, start, stop, prepare, get game() { return game; }, get programs() { return renderer ? renderer.info.programs.length : 0; }, get prepFails() { return prepFails; }, get prepared() { return prep ? { seed: prep.seed, count: prep.count, map: prep.map.id, course: !!prep.course, plan: !!prep.plan, track: !!prep.track } : null; } };
+  window.JuryRunRace = { cam, start, stop, prepare, slim, fatten, get game() { return game; }, get programs() { return renderer ? renderer.info.programs.length : 0; }, get prepFails() { return prepFails; }, get prepared() { return prep ? { seed: prep.seed, count: prep.count, map: prep.map.id, course: !!prep.course, plan: !!prep.plan, track: !!prep.track } : null; } };
   window.JuryRunLobby.onStart = (request) => { start(request); return true; };
   window.JuryRunLobby.onPrepare = (info) => prepare(info.seed, info.count, info.map);
   // 홈에 있는 동안 첫 판의 코스를 미리 만들어 둔다. 혼자 달리기는 사람 하나에 봇 일곱이라 늘 여덟 레인이다. 대기실이 이 시드를 이어받는다.
