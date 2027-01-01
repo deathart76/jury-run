@@ -825,7 +825,8 @@
         else if (key === "wall") scatter(3, [it.candy, P.light], 0.2, 1.5, 0.9, -0.6);                                     // 벽: 벽돌 몇 장이 굴러떨어진다
         else if (key === "arch" || key === "tunnel") scatter(3, [P.light], 0.14, 0.8, 1.9, 0);                              // 가로대: 머리에서 흰 불똥 셋
         else if (key === "ring" || key === "window") scatter(8, [it.candy, it.banana, it.battery, it.top], 0.08, 1.2, 1.5, 0); // 고리·도너츠: 스프링클이 떨어진다
-        else if (key === "gate") scatter(5, [P.warn, P.light], 0.13, 1.4, 1.0, 0);                                         // 줄기둥: 줄무늬 조각
+        else if (key === "gate") scatter(5, [P.warn, P.light], 0.13, 1.4, 1.0, 0);
+        else if (key === "floss") scatter(5, [it.candy, P.light], 0.16, 0.9, 1.6, -0.8);                                     // 솜사탕: 얼굴에서 분홍 솜 조각이 뒤로 흩어진다                                         // 줄기둥: 줄무늬 조각
         else if (key === "spinner") {                                                                                      // 솟는 말뚝: 발밑에서 충격 고리가 퍼진다
           for (let i = 0; i < 8; i++) { const ang = i * Math.PI / 4, rad = 0.3 + 1.2 * u; out.push({ k: "box", s: r.s + Math.sin(ang) * rad, x: r.x + Math.cos(ang) * rad, y: r.y + 0.08, w: 0.26 * left + 0.04, h: 0.06, l: 0.26 * left + 0.04, c: P.light }); }
         } else if (key === "ram") {                                                                                        // 불량 토끼: 옆으로 먼지가 인다

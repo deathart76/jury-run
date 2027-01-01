@@ -43,31 +43,9 @@
   // 피격 예고: 나를 노린 아이템이 맞기 AIM_LEAD 초 전부터 내 토끼에 잠금 표시(LOCKED)가 뜨고 가벼운 경고음이 난다
   // (사용자 요청 2026-12-26: 맞기 직전에 피격을 알아볼 수 있게, 게임을 방해하지 않는 짧은 연출. 조여 드는 고리보다 비행기 영화의 잠금 표시와 경고음).
   const AIM_LEAD = 0.6, AIM_BEEP = 0.2;
-  // 경고음: 짧고 작은 삑 소리. 소리 장치(UI.sound)는 아직 빈 함수라 여기서 직접 낸다(소리 단계에서 그쪽으로 옮긴다). 이 기기에 'sound' 를 'off' 로 저장해 두면(대기실의 '소리' 단추) 내지 않는다.
-  let audio = null;
-  // 소리 장치는 처음 만들 때 한 번 멈칫한다(R48 P3-19: 20판 중 처음 경고음 때 212ms). 그래서 경기 시작을 누른 순간(사용자 조작 안)에 미리 만든다.
-  function audioCtx() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    audio = audio || new AC();
-    if (audio.state === 'suspended') audio.resume();
-    return audio;
-  }
-  function warmAudio() {
-    if (UI.read('sound') === 'off') return;
-    try { audioCtx(); } catch (error) { /* 소리를 못 내도 경기는 그대로 간다 */ }
-  }
-  function beep() {
-    if (UI.read('sound') === 'off') return;
-    try {
-      if (!audioCtx()) return;
-      const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime;
-      o.type = 'square'; o.frequency.value = 1320;
-      v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(0.05, t + 0.005); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
-      o.connect(v); v.connect(audio.destination);
-      o.start(t); o.stop(t + 0.08);
-    } catch (error) { /* 소리를 못 내도 경기는 그대로 간다 */ }
-  }
+  // 소리: 효과음은 UI.sound(name)가 낸다(game/ui.js 의 SOUNDS. 파일 없이 만들어 내는 짧은 음). 이 기기에 'sound' 를 'off' 로 저장해 두면 내지 않는다.
+  // 내 토끼에게 일어난 사건에만 낸다(개인의 영역). 사건 이름 → 소리 이름. 넘어짐·피격처럼 따로 가르는 것은 absorb 에서 고른다.
+  const EVENT_SOUND = { land: 'land', clear: 'clear', pitFall: 'fall', respawn: 'respawn', pickup: 'pickup', useItem: 'use', block: 'block', dash: 'dash', trampoline: 'tramp', deck: 'deck', rage: 'rage', stumble: 'trip' };
   const AIM_COLOR = { coconut: '#8a5a2b', battery: '#e0a400', floss: '#e0559c', top: '#7a4fd0', bomb: '#d43d51' };
   const fxOff = () => UI.read('fx') === 'off';
   const fxReduce = () => !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -249,7 +227,7 @@
 
   async function start(request, link) {
     mark('start');
-    warmAudio();
+    UI.sound.warm();
     const token = ++startToken;
     starting++;
     try {
@@ -451,6 +429,7 @@
   // 내게 일어난 사건의 원인을 연출 카메라가 쓰는 이름으로 바꾼다(dash/director.js 의 TRIP·STUN 표). 모르면 null.
   function causeOf(e) {
     if (e.type === 'itemHit') return e.hit ? e.item : null;
+    if (e.type === 'candyHit') return e.hit ? 'floss' : null;
     if (e.type === 'dice') return e.value === 1 ? 'dice1' : null;
     if (e.type !== 'stumble' && e.type !== 'pitFall') return null;
     const kind = String(e.ref)[0], id = Number(String(e.ref).slice(1));
@@ -464,6 +443,7 @@
     const g = game, mineId = g.mine >= 0 ? g.actors[g.mine].p.id : null;
     for (const e of events) {
       if (e.type === 'dice') {
+        if (e.id === mineId) UI.sound('dice');
         g.dice.set(e.id, { value: e.value, time: e.tick / HZ });
         if (e.id === mineId) say(DICE[e.value], e.tick, 3, 1);
       }
@@ -473,12 +453,18 @@
         view.classList.remove('fx-bump'); void view.offsetWidth; view.classList.add('fx-bump');
         if (e.by === mineId) say('어깨싸움에서 밀어냈어요', e.tick, 1.6, 1);
       }
+      if (e.type === 'shoulder' && (e.id === mineId || e.by === mineId)) UI.sound('shoulder');
       if (e.id !== mineId) continue;
       // 늦은 입력을 되돌려 계산한 결과 넘어짐·추락이 없던 일이 됐다(방 경기). 방금 띄운 실패 안내와 원인 연출을 내린다
       if (e.type === 'retract' && (e.of === 'stumble' || e.of === 'pitFall')) { g.toasts = g.toasts.filter((t) => !(t.prio === 2 && t.tick >= e.tick - RULES.lateTicks - 2)); g.cause = null; continue; }
       // 연출 카메라에 넘길 원인과 긴 체공(스키점프 비행, 푸딩 큰 도약)을 적어 둔다
       const why = causeOf(e);
       if (why) g.cause = { key: why, at: e.tick / HZ };
+      // 효과음: 점프는 스키점프와 보통 점프를 가르고, 아이템에 맞은 것은 한 소리로 낸다. 나머지는 표대로
+      if (e.type === 'jump') UI.sound(e.ski ? 'ski' : 'jump');
+      else if ((e.type === 'itemHit' || e.type === 'candyHit') && e.hit) UI.sound('hit');
+      else if (e.type === 'finish') UI.sound(game.race ? (game.race.winner === mineId ? 'win' : 'finish') : (g.snap && g.snap.winner === mineId ? 'win' : 'finish'));
+      else if (EVENT_SOUND[e.type]) UI.sound(EVENT_SOUND[e.type]);
       if (e.type === 'jump' && e.ski) { g.fly = 'ski'; g.flyAt = e.tick / HZ; }
       else if (e.type === 'trampoline') { g.fly = 'pudding'; g.flyAt = e.tick / HZ; }
       if (e.type === 'pickup') say((ITEMS[e.item] || e.item) + ' 획득', e.tick, 2, 1);
@@ -651,13 +637,18 @@
       actor.holder.rotation.x = y <= 0.05 && p.state !== 'done' && onSlide(g, s) ? 0.4 : 0;
       // 원인별 고유 동작(13단계): 당한 원인은 내 토끼에게만 준다(개인의 영역). 도착 동작은 순위로 정해져 모두에게 준다(1위 환호, 꼴찌 주저앉기, 그 사이 숨 고르기).
       let why = i === g.mine && g.cause && at - g.cause.at < 1.6 && at >= g.cause.at - 0.1 ? g.cause.key : null;
+      if (why === 'floss' && !(p.staggerUntil > at)) why = null;                       // 솜사탕은 비틀거리는 동안만
+      if (i === g.mine && g.fly && p.state === 'air') why = g.fly;                      // 긴 체공: 스키점프 비행 자세, 푸딩 큰 도약의 한 바퀴
+      // 자리와 때로 정해지는 동작은 모두에게 준다: 사다리 오르기, 출발 전 몸 풀기와 출발 자세
+      if (p.state === 'run' && g.course.terrain && (window.DashCore.terrainAt(g.course, s) || {}).type === 'ladder') why = 'ladder';
+      if (b.phase === 'countdown') why = b.countdown <= 1 ? 'set' : 'warmup';
       if (p.state === 'done') { const place = b.ranks.indexOf(p.id); why = place <= 0 ? null : place === b.players.length - 1 && b.players.length > 2 ? 'last' : 'mid'; }
       if (actor.made) actor.made.rig.apply(actor.animator.update({ state: p.state, v: p.v, vy, y, time: at, cause: why }, step));
       const rolled = g.dice.get(p.id);
       // 로켓 발동 연출: 타기 시작한 시각과 자리를 기억해 길 그리기에 넘긴다(발동 순간의 큰 불꽃과 떠난 자리의 연기).
       // 내 화면의 내 토끼에게만 낸다(개인의 영역, 사용자 지시 2026-12-26). 다른 토끼의 로켓은 발동이 끝난 모습으로 그린다.
       if (p.state !== 'rocket' || i !== g.mine) actor.rocketAt = null;
-      else if (actor.rocketAt == null) { actor.rocketAt = at; actor.rocketFrom = { s, x, y }; }
+      else if (actor.rocketAt == null) { actor.rocketAt = at; actor.rocketFrom = { s, x, y }; UI.sound('rocket'); }
       // 원인별 효과물은 본인 토끼에게만, 색종이는 우승한 토끼에게(모두의 화면에). 연출을 껐거나 움직임 줄이기면 내지 않는다
       const showFx = !fxOff() && !fxReduce();
       actor.cue.why = showFx && i === g.mine && g.cause ? { key: g.cause.key, age: at - g.cause.at } : null;
@@ -798,7 +789,7 @@
     // 잠기는 순간과 그 뒤 AIM_BEEP 초마다 한 번씩 삑(0.6초면 세 번)
     if (!g.aimOn) { g.aimOn = true; g.aimBeepAt = -1; ring.classList.add('on'); }
     const now = performance.now() / 1000;
-    if (now - g.aimBeepAt >= AIM_BEEP) { g.aimBeepAt = now; beep(); }
+    if (now - g.aimBeepAt >= AIM_BEEP) { g.aimBeepAt = now; UI.sound('lock'); }
     projected.set(me.x, Math.max(0, me.y) + 0.9, -me.s).project(camera);
     ring.style.transform = 'translate(' + ((projected.x + 1) / 2 * w).toFixed(1) + 'px,' + ((1 - projected.y) / 2 * h).toFixed(1) + 'px)';
   }
@@ -833,9 +824,12 @@
     }
     // 큰 글자: 3·2·1, GO!
     const big = el('runBig');
+    const bigWas = big.textContent;
     if (b.phase === 'countdown') { big.textContent = String(Math.max(1, Math.ceil(b.countdown))); big.className = 'run-big'; }
     else if (b.phase === 'racing' && b.tick < 0.8 * HZ) { big.textContent = 'GO!'; big.className = 'run-big'; }
     else big.textContent = '';
+    // 카운트다운 숫자가 바뀔 때와 출발할 때 한 번씩 소리를 낸다
+    if (big.textContent && big.textContent !== bigWas) UI.sound(big.textContent === 'GO!' ? 'go' : 'count');
     // 이름표: 내 토끼에는 항상, 결승한 토끼에는 등수를.
     g.actors.forEach((actor, i) => {
       const p = b.players[i], done = p.finishTime !== null, mineTag = i === g.mine;

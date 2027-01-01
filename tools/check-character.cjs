@@ -791,7 +791,7 @@ const one = cube => geo([{ name: "body", pivot: [0, 0, 0], cubes: [cube] }]);
     const CP = Character.CAUSE_POSES, names = Object.keys(CP);
     const pose = (state, cause, frames) => run(Character.createAnimator(), { state, v: 9, vy: 0, y: 0, cause }, frames || 30);
     const far = (a, b) => flat(a).reduce((m, x, i) => Math.max(m, Math.abs(x - flat(b)[i])), 0);
-    check("고유 동작: 열다섯 이름이 있다(넘어짐 9·스턴 3·추락 1·도착 2, 가로대·터널과 고리·도너츠는 같은 동작)", names.length === 15 && new Set(names.map(n => CP[n])).size === 13, names.length + "개");
+    check("고유 동작: 스물한 이름이 있다(넘어짐 9·스턴 3·추락 1·도착 2·달리기 2·공중 2·출발 전 2, 가로대·터널과 고리·도너츠는 같은 동작)", names.length === 21 && new Set(names.map(n => CP[n])).size === 19, names.length + "개");
     check("고유 동작: 이름은 모두 '상태 자세:원인'이고 그 상태 자세가 있다", names.every(n => { const [st, cause] = n.split(":"); return !!cause && Object.values(Character.STATE_MOTION).includes(st); }));
     check("고유 동작: 어느 시각에도 값이 유한하고 아홉 역할이 다 있다", names.every(n => { const [st, cause] = n.split(":"); const state = st === "cheer" ? "done" : st; let fine = true; run(Character.createAnimator(), { state, v: 9, vy: 0, y: 0, cause }, 90, p => { fine = fine && finite(p) && MOTION_ROLES.every(r => p[r].length === 3); }); return fine; }));
     for (const n of names) {

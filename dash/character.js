@@ -613,6 +613,36 @@
       leftArm: [0.6, 0, 1.3], rightArm: [0.6, 0, -1.3], leftLeg: [0.5, 0, 0.4], rightLeg: [0.5, 0, -0.4],
       body: [0, 0, 0], head: [-0.3, 0, 0], leftEar: [-1.3, 0, 0.3], rightEar: [-1.3, 0, -0.3], tail: [0, 0, 0],
       whole: { lift: 0, tilt: [0.4 * g * Math.sin(t * 7), 0, 0.5 * g * Math.sin(t * 5)], pivot: 0.5, squash: 1 } }),
+    // 솜사탕에 맞음(달리는 채로 0.25초 비틀거린다): 얼굴에 붙은 솜을 두 손으로 떼어 내며 고개를 턴다
+    "run:floss": (t, g) => ({
+      leftArm: [2.2, 0, -0.35 + 0.2 * g * Math.sin(t * 30)], rightArm: [2.2, 0, 0.35 - 0.2 * g * Math.sin(t * 30)], leftLeg: [0.5 * g * Math.sin(t * 16), 0, 0], rightLeg: [-0.5 * g * Math.sin(t * 16), 0, 0],
+      body: [0, 0, 0], head: [-0.15, 0.45 * g * Math.sin(t * 30), 0], leftEar: [-0.4, 0, 0.3], rightEar: [-0.4, 0, -0.3], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [-0.12, 0, 0.1 * g * Math.sin(t * 15)], pivot: 0, squash: 1 } }),
+    // 사다리: 몸을 세우고 팔다리를 번갈아 뻗어 오른다(구간 안의 모든 토끼)
+    "run:ladder": (t, g) => { const a = Math.sin(t * 11) * g; return {
+      leftArm: [2.5 + 0.5 * a, 0, 0.12], rightArm: [2.5 - 0.5 * a, 0, -0.12], leftLeg: [0.7 - 0.6 * a, 0, 0], rightLeg: [0.7 + 0.6 * a, 0, 0],
+      body: [0, 0, 0], head: [-0.45, 0, 0], leftEar: [-0.5, 0, 0.15], rightEar: [-0.5, 0, -0.15], tail: [0, 0.3 * a, 0],
+      whole: { lift: 0.06 * Math.abs(a), tilt: [-0.3, 0, 0.05 * a], pivot: 0, squash: 1 } }; },
+    // 푸딩 큰 도약: 팔다리를 펴고 앞으로 한 바퀴 돈다(돌기는 흔들림 쪽에 실어, 끝난 뒤 되감기지 않게 한다)
+    "air:pudding": (t, g, u) => { const turn = clamp01((u - 0.1) / 0.7), flip = turn < 1 ? 2 * Math.PI * turn * turn * (3 - 2 * turn) : 0; return {
+      leftArm: [1.4, 0, 1.1], rightArm: [1.4, 0, -1.1], leftLeg: [0.2, 0, 0.45], rightLeg: [0.2, 0, -0.45],
+      body: [0, 0, 0], head: [0.1, 0, 0], leftEar: [-0.8, 0, 0.3], rightEar: [-0.8, 0, -0.3], tail: [0, 0, 0],
+      whole: { lift: 0, tilt: [g * flip, 0, 0], pivot: 0.5, squash: 1.04 } }; },
+    // 스키점프 비행: 몸을 앞으로 눕히고 팔을 몸에 붙인 채 다리를 모아 뻗는다
+    "air:ski": (t, g) => ({
+      leftArm: [-0.7, 0, 0.18], rightArm: [-0.7, 0, -0.18], leftLeg: [-0.25, 0, 0.04], rightLeg: [-0.25, 0, -0.04],
+      body: [0, 0, 0], head: [-0.55, 0, 0], leftEar: [-1.2, 0, 0.1], rightEar: [-1.2, 0, -0.1], tail: [0.3, 0, 0],
+      whole: { lift: 0, tilt: [0.95 + 0.03 * g * Math.sin(t * 6), 0, 0.03 * g * Math.sin(t * 4)], pivot: 0.5, squash: 1 } }),
+    // 출발 전, 몸 풀기: 팔을 번갈아 위로 뻗으며 제자리에서 통통 뛴다
+    "idle:warmup": (t, g) => { const a = Math.sin(t * 5) * g, hop = Math.abs(Math.sin(t * 5)) * g; return {
+      leftArm: [1.5 + 1.3 * a, 0, 0.3], rightArm: [1.5 - 1.3 * a, 0, -0.3], leftLeg: [0.15 * hop, 0, 0.08], rightLeg: [0.15 * hop, 0, -0.08],
+      body: [0, 0, 0], head: [0, 0, 0.1 * a], leftEar: [-0.25 * hop, 0, 0.25], rightEar: [-0.25 * hop, 0, -0.25], tail: [0, 0.4 * a, 0],
+      whole: { lift: 0.1 * hop, tilt: [0, 0, 0.06 * a], pivot: 0, squash: 1 - 0.04 * (g - hop) } }; },
+    // 출발 전, 마지막 1초: 몸을 낮추고 앞으로 기울여 출발 자세를 잡는다
+    "idle:set": (t, g) => ({
+      leftArm: [0.9, 0, 0.2], rightArm: [-0.7, 0, -0.2], leftLeg: [0.55, 0, 0], rightLeg: [-0.45, 0, 0],
+      body: [0, 0, 0], head: [-0.35, 0, 0], leftEar: [-0.6, 0, 0.12], rightEar: [-0.6, 0, -0.12], tail: [0, 0.25 * g * Math.sin(t * 14), 0],
+      whole: { lift: 0, tilt: [0.5, 0, 0], pivot: 0, squash: 0.93 + 0.01 * g * Math.sin(t * 14) } }),
     // 도착, 가운데 순위: 무릎을 짚고 숨을 고른다
     "cheer:mid": (t, g) => { const breath = Math.sin(t * 5) * g; return {
       leftArm: [0.9, 0, 0.15], rightArm: [0.9, 0, -0.15], leftLeg: [-0.2, 0, 0.05], rightLeg: [-0.2, 0, -0.05],

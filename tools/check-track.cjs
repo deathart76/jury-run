@@ -489,14 +489,14 @@ ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.
   // 원인별 효과물과 1위 색종이(dash/track.js 의 hazardParts): 당한 뒤 0.8초 동안만 조각이 나오고, 원인마다 모양이 다르다
   const partsOf = (runner) => Track.hazardParts({ at: 3.21, hazards: [], runners: [Object.assign({ x: 0, y: 0, s: 90 }, runner)] }, map);
   const plain = partsOf({}).length;
-  const whys = ["hurdle", "wall", "arch", "ring", "gate", "spinner", "ram", "battery", "dice1", "bomb", "coconut", "meteor"];
+  const whys = ["hurdle", "wall", "arch", "ring", "gate", "floss", "spinner", "ram", "battery", "dice1", "bomb", "coconut", "meteor"];
   const shape = (key, age) => partsOf({ why: { key, age } }).map((q) => [q.k, q.c, q.w.toFixed(2), (q.x).toFixed(2), (q.y).toFixed(2), (q.s - 90).toFixed(2)].join(":")).join("|");
   for (const key of whys) {
     ok("효과물: " + key + " 은 당한 직후 조각이 나온다", partsOf({ why: { key, age: 0.2 } }).length > plain);
     ok("효과물: " + key + " 은 0.8초 뒤에는 없다", partsOf({ why: { key, age: 0.8 } }).length === plain && partsOf({ why: { key, age: -0.1 } }).length === plain);
     ok("효과물: " + key + " 의 조각은 값이 유한하고 바닥 위에 있다", [0, 0.1, 0.3, 0.5, 0.79].every((age) => partsOf({ why: { key, age } }).every((q) => [q.s, q.x, q.y, q.w, q.h, q.l].every(Number.isFinite) && q.y > 0 && q.w > 0 && q.h > 0)));
   }
-  ok("효과물: 원인 열두 가지의 모양이 서로 다르다", new Set(whys.map((key) => shape(key, 0.2))).size === whys.length);
+  ok("효과물: 원인 열세 가지의 모양이 서로 다르다", new Set(whys.map((key) => shape(key, 0.2))).size === whys.length);
   ok("효과물: 모르는 원인과 원인 없음은 아무것도 더하지 않는다", partsOf({ why: { key: "없는원인", age: 0.2 } }).length === plain && partsOf({ why: null }).length === plain);
   ok("효과물: 색종이는 도착 뒤 6초 동안만 떨어진다", partsOf({ confetti: 1 }).length === plain + 24 && partsOf({ confetti: 6 }).length === plain && partsOf({ confetti: undefined }).length === plain);
   ok("효과물: 색종이는 토끼 머리 위에서 발밑 사이에 있다", partsOf({ confetti: 2.3 }).slice(plain).every((q) => q.y > 0 && q.y <= 3.31 && Math.abs(q.x) <= 1.01));
@@ -516,6 +516,45 @@ ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.
   ok("예측: 톡 치면 낮게 뜬다", Math.max(...runPredict(0.12, false, 0.05).map((q) => q.shown)) < Math.max(...refused.map((q) => q.shown)) - 0.3);
   ok("예측: 공중이나 넘어진 상태에서 누르면 시작하지 않는다", ["air", "stumble", "stun", "fall", "rocket", "done"].every((state) => { const pr = Predict.create({ rules: RULES }); pr.update(false, { y: 0, state }, 1 / 60); pr.update(true, { y: 0, state }, 1 / 60); return !pr.active; }));
   ok("예측: 뜬 채로 넘어지면 바로 방장의 상태를 따른다", (() => { const pr = Predict.create({ rules: RULES }); pr.update(false, { y: 0, state: "run" }, 1 / 60); pr.update(true, { y: 0, state: "run" }, 1 / 60); pr.update(true, { y: 0, state: "run" }, 1 / 60); return pr.update(true, { y: 0, state: "stumble" }, 1 / 60) === 0 && !pr.active; })());
+
+  // 13단계 완료 기준 "복귀"·"변화": 봇 여덟이 달리는 실제 경기의 스냅숏을 틱마다 장치에 넣어 본다(시드 넷, 토끼 여덟 모두).
+  // 복귀: 입력이 먹히는 동안(달리기·공중, 긴 체공과 사다리 제외)에는 카메라가 평소 자리다. 안개·땡볕·팽이 중에도 같다.
+  // 변화: 완주한 토끼는 한 판에 클로즈업을 한 번 이상 본다(출발·도착 컷 포함).
+  {
+    const Bots = require("../core/dash-bots.js");
+    let live = 0, moved = 0, firstBad = "", runs = 0, sawClose = 0, sawMid = 0, statusTicks = 0, statusMoved = 0;
+    for (let seed = 1; seed <= 4; seed++) {
+      const players = Array.from({ length: 8 }, (_, i) => ({ id: "p" + i }));
+      const race = Core.createRace({ seed, players, shuffleLanes: false, continueAfterWin: true });
+      const ctl = Bots.createController(seed, players.map((q, i) => ({ id: q.id, grade: i })), race.course);
+      const dirs = players.map((q, i) => Director.create({ rules: RULES, hz: 60, seed: seed * 10 + i }));
+      const close = players.map(() => ({ any: false, mid: false }));
+      const next = players.map(() => 0);
+      for (let t = 0; t < 80 * 60; t++) {
+        const snap = race.snapshot();
+        snap.players.forEach((q, i) => {
+          const obs = race.course.obstacles;
+          while (next[i] < obs.length && obs[next[i]].s <= q.s) next[i]++;
+          const me = Object.assign({}, q, { rank: Math.max(0, snap.ranks.indexOf(q.id)), count: 8, nextIn: next[i] < obs.length ? (obs[next[i]].s - q.s) / RULES.baseSpeed : null });
+          const b = { pos: [q.x, 2.7, -(q.s - 5)], look: [q.x, 1.2, -(q.s + 9)], fov: 62 };
+          const o = dirs[i].update(b, me, snap.time, snap.phase, snap.countdown);
+          if (o.grade === "close") { close[i].any = true; if (o.kind !== "intro" && o.kind !== "finish") close[i].mid = true; }
+          if (snap.phase !== "racing" || (q.state !== "run" && q.state !== "air")) return;
+          const off = Math.abs(o.pos[0] - b.pos[0]) + Math.abs(o.pos[1] - b.pos[1]) + Math.abs(o.pos[2] - b.pos[2]) + Math.abs(o.fov - b.fov);
+          live++;
+          if (off > 1e-6) { moved++; if (!firstBad) firstBad = "시드 " + seed + " " + q.id + " 틱 " + snap.tick + " " + q.state + " 컷 " + o.kind + "/" + o.grade; }
+          if (q.drunkUntil > snap.time || q.tiredUntil > snap.time || q.confuseUntil > snap.time) { statusTicks++; if (off > 1e-6) statusMoved++; }
+        });
+        if (snap.phase === "finished" && snap.players.every((q) => q.state === "done" || q.state === "out")) break;
+        race.step(ctl.inputs(snap));
+      }
+      race.snapshot().players.forEach((q, i) => { if (q.state !== "done") return; runs++; if (close[i].any) sawClose++; if (close[i].mid) sawMid++; });
+    }
+    ok("연출(봇 경기): 입력이 먹히는 동안에는 카메라가 평소 자리다", live > 50000 && moved === 0, moved + " / " + live + " 틱" + (firstBad ? " — " + firstBad : ""));
+    ok("연출(봇 경기): 안개·땡볕·팽이 중에도 카메라가 평소 자리를 벗어나지 않는다", statusTicks > 500 && statusMoved === 0, statusMoved + " / " + statusTicks + " 틱");
+    ok("연출(봇 경기): 완주한 토끼는 모두 클로즈업을 한 번 이상 본다", runs >= 24 && sawClose === runs, sawClose + " / " + runs);
+    console.log("연출(봇 경기): 완주 " + runs + "회 가운데 출발·도착 말고도 클로즈업을 본 것 " + sawMid + "회, 입력이 먹히는 틱 " + live);
+  }
 }
 
 console.log("시드 " + seeds + "개 (" + first + "~" + (first + seeds - 1) + ")");

@@ -147,8 +147,71 @@
     else forget('name');
     return { name: name || '달리는 토끼', color: selected, seat: seat() };
   }
-  // 소리는 아직 없다(11단계). 복사해 올 껍데기가 부르는 이름만 둔다.
-  function sound() {}
+  // ───────── 효과음 (작업 순서 13단계와 묶은 소리, 2027-01-01) ─────────
+  // 파일을 쓰지 않는다. 브라우저의 소리 장치(Web Audio)로 짧은 음을 만들어 낸다(외부 파일 0개, 용량 0).
+  // sound(name): 이름에 맞는 효과음 하나를 낸다. 이 기기에 'sound' 를 'off' 로 저장해 두면(대기실의 '소리' 단추) 내지 않는다.
+  // 소리 하나는 음 몇 개의 차례다. 음 하나: [파형, 시작 주파수, 끝 주파수, 길이(초), 세기, 시작 시각(초)]. 파형 'noise' 는 잡음이다.
+  // 세기는 모두 작게 잡았다(가장 큰 것이 0.07). 크기와 음색은 사람이 들어 보고 정한다.
+  const SOUNDS = {
+    jump: [['sine', 420, 720, 0.09, 0.05, 0]],
+    land: [['triangle', 180, 110, 0.07, 0.04, 0]],
+    clear: [['sine', 990, 1320, 0.05, 0.025, 0]],
+    trip: [['sawtooth', 220, 90, 0.18, 0.05, 0], ['noise', 0, 0, 0.08, 0.03, 0]],
+    fall: [['sine', 520, 120, 0.45, 0.06, 0]],
+    respawn: [['sine', 300, 600, 0.15, 0.04, 0]],
+    pickup: [['sine', 660, 660, 0.06, 0.05, 0], ['sine', 990, 990, 0.08, 0.05, 0.06]],
+    use: [['square', 520, 780, 0.1, 0.035, 0]],
+    hit: [['noise', 0, 0, 0.14, 0.06, 0], ['square', 180, 120, 0.14, 0.04, 0]],
+    block: [['sine', 1200, 800, 0.12, 0.04, 0]],
+    dash: [['sawtooth', 200, 620, 0.2, 0.03, 0]],
+    tramp: [['sine', 300, 900, 0.18, 0.05, 0]],
+    ski: [['sine', 400, 1000, 0.35, 0.045, 0]],
+    deck: [['triangle', 500, 700, 0.08, 0.04, 0]],
+    shoulder: [['triangle', 150, 110, 0.09, 0.06, 0]],
+    rage: [['sawtooth', 300, 450, 0.12, 0.04, 0], ['sawtooth', 450, 680, 0.14, 0.04, 0.1]],
+    rocket: [['sawtooth', 120, 700, 0.6, 0.04, 0], ['noise', 0, 0, 0.5, 0.025, 0]],
+    dice: [['square', 700, 700, 0.03, 0.03, 0], ['square', 900, 900, 0.03, 0.03, 0.05], ['square', 800, 800, 0.03, 0.03, 0.1]],
+    lock: [['square', 1320, 1320, 0.07, 0.05, 0]],
+    count: [['sine', 660, 660, 0.09, 0.06, 0]],
+    go: [['sine', 990, 990, 0.28, 0.07, 0]],
+    finish: [['sine', 660, 660, 0.1, 0.05, 0], ['sine', 880, 880, 0.1, 0.05, 0.1], ['sine', 1320, 1320, 0.22, 0.05, 0.2]],
+    win: [['sine', 784, 784, 0.1, 0.06, 0], ['sine', 988, 988, 0.1, 0.06, 0.1], ['sine', 1175, 1175, 0.1, 0.06, 0.2], ['sine', 1568, 1568, 0.32, 0.06, 0.3]]
+  };
+  let audio = null, noiseBuffer = null;
+  function audioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audio = audio || new AC();
+    if (audio.state === 'suspended') audio.resume();
+    return audio;
+  }
+  function sound(name) {
+    const notes = SOUNDS[name];
+    if (!notes || read('sound') === 'off') return false;
+    try {
+      if (!audioCtx()) return false;
+      const t0 = audio.currentTime;
+      for (const [wave, f0, f1, dur, gain, at] of notes) {
+        const t = t0 + at, v = audio.createGain();
+        v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(gain, t + 0.005); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        v.connect(audio.destination);
+        let src;
+        if (wave === 'noise') {
+          if (!noiseBuffer) { noiseBuffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate); const d = noiseBuffer.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+          src = audio.createBufferSource(); src.buffer = noiseBuffer;
+        } else {
+          src = audio.createOscillator(); src.type = wave;
+          src.frequency.setValueAtTime(f0, t); if (f1 !== f0) src.frequency.exponentialRampToValueAtTime(f1, t + dur);
+        }
+        src.connect(v); src.start(t); src.stop(t + dur + 0.02);
+      }
+      return true;
+    } catch (error) { return false; }   // 소리를 못 내도 게임은 그대로 간다
+  }
+  // 소리 장치는 처음 만들 때 한 번 멈칫한다(R48 P3-19: 20판 중 처음 경고음 때 212ms). 사용자 조작 안(경기 시작을 누른 순간)에서 미리 만든다.
+  sound.warm = () => { if (read('sound') === 'off') return; try { audioCtx(); } catch (error) { /* 소리를 못 내도 게임은 그대로 간다 */ } };
+  sound.names = Object.keys(SOUNDS);
+  // 배경음은 없다. 복사해 온 껍데기가 부르는 이름만 둔다.
   function music() {}
   function showHelp() {
     dialog(
