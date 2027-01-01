@@ -61,15 +61,17 @@
   }
 
   // 갈림에서 고를 길(0 왼쪽 · 1 오른쪽): 짧은 길을 고를 수 있는 단계이고 부스터를 충분히 가졌으면 짧은 길, 아니면 긴 길
-  function pickBranch(course, edge, skill, car) {
+  //   extra 는 저장분 말고도 그 길에서 쓸 수 있는 부스터 수(게임이 쿨타임 부스터 같은 것을 알려 줄 때. 기본 0)
+  function pickBranch(course, edge, skill, car, extra) {
     const e = course.edges[edge];
     if (!e || !e.fork) return 0;
-    return skill.brave && car.stored >= skill.need ? 1 - e.safe : e.safe;
+    return skill.brave && car.stored + (extra || 0) >= skill.need ? 1 - e.safe : e.safe;
   }
 
   // 자동 조종이 틱 사이에 들고 다니는 값(차마다 하나)
   //   bias(m)  기준 선에서 그만큼 옆으로 비켜 달린다 · calm  참이면 미끄러지기와 부스터 쓰기를 잠깐 참는다(둘 다 게임이 앞의 장애물을 다룰 때 적는다)
-  function memo() { return { q: [], noise: 0, edge: null, side: 0, picked: false, tap: 0, bias: 0, calm: false }; }
+  //   ready  참이면 저장분이 없어도 지금 쓸 수 있는 부스터가 있다 · extra  갈림을 고를 때 저장분에 더해 셀 부스터 수(둘 다 쿨타임 부스터가 있는 게임이 적는다)
+  function memo() { return { q: [], noise: 0, edge: null, side: 0, picked: false, tap: 0, bias: 0, calm: false, ready: false, extra: 0 }; }
 
   // 한 틱의 조종: { steer: -1~+1, held: 부스터 키를 누르고 있는가 }. 돌려주는 객체는 memo 안의 것을 다시 쓴다.
   //   tune 은 drive.js 의 손잡이(주지 않으면 기본값), max 는 들 수 있는 부스터 수(기본 2)
@@ -81,7 +83,7 @@
     const forced = m.force === 0 || m.force === 1;
     if (m.edge !== car.edge) { m.edge = car.edge; m.picked = false; m.side = forced ? m.force : e.fork ? e.safe : 0; }
     const here = Course.at(course, car.edge, car.s, HERE), k = here.k;
-    if (!m.picked && here.fork >= 0) { m.picked = true; if (!forced) m.side = pickBranch(course, car.edge, skill, car); }
+    if (!m.picked && here.fork >= 0) { m.picked = true; if (!forced) m.side = pickBranch(course, car.edge, skill, car, m.extra); }
     // 조향: 조금 앞의 기준 선을 보고, 굽은 길의 바깥 밀림은 미리 상쇄한다. 실력에 따라 늦고 흔들린다
     // m.bias(m)를 주면 기준 선에서 그만큼 옆으로 비켜 달린다(게임이 앞의 장애물을 피하게 할 때 쓴다)
     const want = target(line, course, car.edge, Math.min(e.length, car.s + skill.look + car.v * 0.25), m.side) + (m.bias || 0);
@@ -99,7 +101,9 @@
     // 짧은 길로 가기로 했으면 갈림 전에는 쓰지 않고 아껴 둔다(짧은 길의 무거운 바닥에서 쓴다)
     // (아끼는 것은 갈림이 다가왔고 그 짧은 길에 무거운 바닥이 있을 때뿐이다. 그 밖에는 평소대로 쓴다)
     const saving = skill.hoard && here.fork >= 0 && m.side !== e.safe && course.edges[e.fork[1 - e.safe]].segs.some(g => g.surface === "heavy");
-    const wantUse = car.stored > 0 && car.boostT <= 0 && (!skill.hoard || here.surface === "heavy" || (!saving && Math.abs(k) < 1 / 200 && car.stored >= (max || 2)));
+    // m.ready 가 참이면 저장분이 없어도 지금 쓸 수 있는 부스터가 있다(쿨타임 부스터). 그런 부스터는 아껴도 쌓이지 않으므로 아끼는 단계도 곧은 길에서 바로 쓴다
+    const free = m.ready === true;
+    const wantUse = (car.stored > 0 || free) && car.boostT <= 0 && (!skill.hoard || here.surface === "heavy" || (!saving && Math.abs(k) < 1 / 200 && (free || car.stored >= (max || 2))));
     if (m.tap > 0) { m.tap -= 1; out.held = m.tap > 0; }
     else if (wantUse && !drifting && !m.calm) { m.tap = 3; out.held = true; }
     else out.held = drifting;

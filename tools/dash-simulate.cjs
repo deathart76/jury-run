@@ -211,7 +211,9 @@ function runAdvance() {
   const KCourse = require("../kart/course.js");
   const KLine = require("../kart/line.js");
   const count = Math.min(1000, Math.max(1, Number(process.argv[2]) || 1000));
-  const course = KCourse.build(KMap.get("cloud-launch").advance), line = KLine.solve(course);
+  const def = KMap.get("cloud-launch").advance, course = KCourse.build(def), line = KLine.solve(course);
+  // 장애물 줄: 맵이 정한 대로(def.rows). ROWS=on 또는 ROWS=off 를 주면 그쪽으로 돌려 본다
+  const rows = process.env.ROWS === "on" ? true : process.env.ROWS === "off" ? false : def.rows !== false;
   const S = Array.from({ length: 8 }, () => ({
     win: 0, time: 0, fin: 0, stumbles: 0, pits: 0, roads: 0, used: 0, overs: 0, clears: 0, picks: 0, short: 0, forks: 0, rank: 0
   }));
@@ -223,7 +225,7 @@ function runAdvance() {
     const rnd = Core.random((seed * 7919) >>> 0), grades = [0, 1, 2, 3, 4, 5, 6, 7];
     for (let i = 7; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [grades[i], grades[j]] = [grades[j], grades[i]]; }
     const players = grades.map((g, i) => ({ id: "b" + i, grade: g, assist: ABots.ASSIST[g] }));
-    const race = Adv.createRace({ seed, course, line, players });
+    const race = Adv.createRace({ seed, course, line, players, rows });
     const control = ABots.createController(seed, players, race);
     while (race.phase !== "finished") race.step(control.inputs());
     const fin = race.runners.filter(r => r.car.done).map(r => r.car.finishT).sort((a, b) => a - b);

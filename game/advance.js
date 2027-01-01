@@ -6,6 +6,8 @@
 //                방장이 내 마지막 입력까지 반영한 상태를 보내오면 그것으로 맞춘다(adopt).
 // 조작: 조향 ← → / A D, 점프 스페이스, 부스터 Shift / ↑ / W(짧게 누르면 쓰기, 굽은 길에서 길게 누르면 미끄러지기), 아이템 E / Enter / X, 길잡이 단계 G.
 //       폰: 화면 왼쪽을 좌우로 끌어 조향, 오른쪽을 눌러 점프, 부스터·아이템 단추.
+//       장애물 줄이 없는 맵(맵 정의의 advance.rows 가 false)에서는 뛸 일이 없으므로 스페이스와 화면 오른쪽 누르기도 부스터다.
+// 부스터는 쿨타임이 끝날 때마다 쓸 수 있다(단추에 남은 시간이 보인다). 모아 둔 부스터가 있으면 쿨타임 중에도 쓴다.
 // 첫 구현의 한계: 장애물 그림은 맵의 색을 쓴 단순한 상자다(기본 경기의 과자 모양 조각이 아니다). 연출 카메라·피격 예고·레인별 난이도는 이 모드에 없다.
 (function () {
   'use strict';
@@ -23,6 +25,16 @@
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
   const W = {}, HERE = {}, look = new THREE.Vector3(), projected = new THREE.Vector3();
   let g = null, raf = 0, assist = 2, baseLabel = null;
+  // 화면 효과(속도선·흔들림)는 이 기기의 '연출 카메라' 설정과 움직임 줄이기 설정을 따른다
+  const fxOn = () => UI.read('fx') !== 'off' && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function bump() { if (!fxOn()) return; const v = el('runView'); v.classList.remove('fx-bump'); void v.offsetWidth; v.classList.add('fx-bump'); }
+  // 기본 경기 화면이 남겼을 수 있는 효과(번쩍임·속도선·잠금 표시)를 지운다. 이 화면이 켠 것도 끝날 때 같은 함수로 지운다
+  function clearFx() {
+    el('runView').classList.remove('fx-bump', 'fx-hit', 'fx-fade');
+    el('runSpeed').style.opacity = '0';
+    el('runAim').classList.remove('on');
+    canvas.style.filter = '';
+  }
 
   // 카트 모드로 달릴 맵: 고른 맵에 advance 코스가 있으면 그 맵, 없으면 코스가 있는 첫 맵(지금은 한 종뿐이다)
   const mapOf = (id) => window.DashMaps.list.find((m) => m.id === id && m.advance) || window.DashMaps.list.find((m) => m.advance) || null;
@@ -40,31 +52,114 @@
     return m;
   }
 
+  // 효과만 그리는 빈 트랙(기본 경기의 그리기 코드를 그대로 쓴다: DashTrack.build 가 만드는 효과 묶음에 토끼 하나의 상태를 넘긴다)
+  const fxPlan = (balloons) => ({ parts: [], start: 0, end: 0, chunk: 40, ghostable: [], spinners: [], rings: [], balloons: balloons || [] });
+
+  // 경기 장면을 만든다. 길은 kart/ribbon-mesh.js, 배경 소품·문·하늘·조명과 아이템 풍선은 기본 경기의 것(dash/track.js)을 맵 정의대로 가져다 쓴다.
+  // dash/track.js 는 곧은 길(옆 x, 앞 s)을 전제로 조각을 만든다. 여기서는 조각마다 길 위의 자리와 방향으로 옮겨 넘긴다(toPart).
   function build(course, race, map) {
-    const T = window.DashTrack, tone = map.tone, B = tone.body, L = tone.light;
+    const T = window.DashTrack, tone = map.tone, B = tone.body, P = T.paint(tone);
     const scene = new THREE.Scene();
-    const sky = new THREE.Color(T.mix(L, B.blue, 0.22));
-    scene.background = sky;
-    scene.fog = new THREE.Fog(sky, 40, 150);
-    scene.add(new THREE.HemisphereLight(map.light.sky, map.light.ground, 1.05));
-    const sun = new THREE.DirectionalLight(map.light.sun, 0.65);
-    sun.position.set(30, 60, 20);
-    scene.add(sun);
+    const zoneEnd = map.zones[map.zones.length - 1].to;
+    // 코스 위의 자리 → 맵의 구역 거리(기본 코스의 0~500m 로 환산). 구역마다 길·하늘 색과 소품이 다르다
+    const zoneS = (edge, s) => clamp(Course.progress(course, { edge, s, d: 0 }) / course.total, 0, 1) * zoneEnd;
+    const zoneOf = (edge, s) => T.zoneAt(map, zoneS(edge, s));
     const ribbon = window.KartRibbonMesh.build(THREE, course, {
-      road: [T.mix(L, B.pink, 0.16), T.mix(L, B.pink, 0.3)], heavy: [T.mix(B.orange, tone.ink, 0.2), T.mix(B.orange, tone.ink, 0.36)],
-      rail: tone.shade, edge: tone.warn, wedge: B.yellow
+      road: (id, s) => zoneOf(id, s).road, heavy: [T.mix(B.orange, tone.ink, 0.2), T.mix(B.orange, tone.ink, 0.36)],
+      rail: (id, s) => zoneOf(id, s).curb, edge: tone.warn, wedge: B.yellow
     });
     ribbon.group.scale.z = -1;   // 코스의 z(출발 방향)는 화면의 -z 다
     scene.add(ribbon.group);
 
+    // 배경 소품·문·앞뒤 길: 조각 목록을 만들어 DashTrack.build 에 넘긴다
+    const parts = [], rng = window.JuryBase.random(((race.seed || 0) ^ 0x1f83d9ab) >>> 0);
+    const span = (lo, hi) => lo + rng() * (hi - lo);
+    const road = [];   // 길의 자리들(2m 간격). 다른 갈래 위에 놓이는 소품을 걸러 낸다
+    for (const id of course.ids) {
+      const e = course.edges[id];
+      for (let s = 0; s <= e.length; s += 2) {
+        const w = Course.toWorld(course, { edge: id, s, d: 0 }, {});
+        road.push({ x: w.x, z: w.z, half: Course.at(course, id, Math.min(s, e.length - 0.01), HERE).w / 2 });
+      }
+    }
+    const onRoad = (x, z, r) => { for (const q of road) { const dx = q.x - x, dz = q.z - z, lim = q.half + r + 0.3; if (dx * dx + dz * dz < lim * lim) return true; } return false; };
+    const turn = new THREE.Quaternion(), quat = new THREE.Quaternion(), euler = new THREE.Euler(), up = new THREE.Vector3(0, 1, 0);
+    // 곧은 트랙 좌표의 조각 v(옆 x, 앞 s, 높이 y)를 길 위의 기준 자리(anchor: x·y·z 와 진행 방향 psi)로 옮긴다
+    const toPart = (anchor, k, g, v) => {
+      const vx = v.x || 0, vs = v.s || 0, c = Math.cos(anchor.psi), n = Math.sin(anchor.psi);
+      turn.setFromAxisAngle(up, -anchor.psi);
+      quat.setFromEuler(euler.set(v.rx || 0, v.ry || 0, v.rz || 0));
+      euler.setFromQuaternion(turn.multiply(quat));
+      return Object.assign({}, v, { k, g, x: anchor.x + vx * c + vs * n, s: anchor.z - vx * n + vs * c, y: anchor.y + (v.y || 0), rx: euler.x, ry: euler.y, rz: euler.z });
+    };
+    const anchorAt = (edge, s, d, ahead) => {
+      const w = Course.toWorld(course, { edge, s, d }, {});
+      return { x: w.x + (ahead || 0) * Math.sin(w.psi), y: w.y, z: w.z + (ahead || 0) * Math.cos(w.psi), psi: w.psi };
+    };
+    // 배경 소품: 맵의 구역 규칙대로 길 양옆에 놓는다(기본 경기의 배치와 같은 식). 길 위(다른 갈래 포함)에 걸치면 통째로 뺀다
+    for (const id of course.ids) {
+      const e = course.edges[id];
+      for (const zone of map.zones) {
+        for (const rule of zone.scenery) {
+          for (const side of rule.side === 'left' ? [-1] : rule.side === 'right' ? [1] : [-1, 1]) {
+            for (let s = rng() * rule.every; s < e.length; s += rule.every * span(0.7, 1.3)) {
+              if (zoneOf(id, s) !== zone) continue;
+              const half = Course.at(course, id, Math.min(s, e.length - 0.01), HERE).w / 2;
+              const anchor = anchorAt(id, s, side * (half + 0.3 + span(rule.off[0], rule.off[1])));
+              if (rule.y) anchor.y += span(rule.y[0], rule.y[1]);
+              const made = [];
+              T.PREFABS[rule.prefab]((k, v) => made.push(toPart(anchor, k, 'scenery', v)), rng, side);
+              if (!made.some((p) => p.y - (p.h || 0) / 2 < 3 && p.y + (p.h || 0) / 2 > -0.5 && onRoad(p.x, p.s, Math.max(p.w || 0, p.l || 0) / 2))) for (const p of made) parts.push(p);
+            }
+          }
+        }
+      }
+    }
+    // 출발·결승 문과 바닥의 바둑판 띠(기본 경기의 문과 같은 치수·색)
+    const last = course.ids.find((id) => !course.edges[id].fork && (course.edges[id].to === null || course.edges[id].to === undefined)) || course.start;
+    const gate = (edge, s, banner) => {
+      const anchor = anchorAt(edge, s, 0), hw = Course.at(course, edge, Math.min(s, course.edges[edge].length - 0.01), HERE).w / 2, cells = 12;
+      const slab = (g, s0, s1, x, w, y0, y1, c) => parts.push(toPart(anchor, 'box', g, { s: (s0 + s1) / 2, x, y: (y0 + y1) / 2, w, h: y1 - y0, l: s1 - s0, c }));
+      for (const side of [-1, 1]) slab('gate', -0.25, 0.25, side * (hw + 0.9), 0.5, -0.12, T.GATE_CLEAR + 1.2, P.gate.post);
+      const cw = (hw * 2 + 2.3) / cells, tw = hw * 2 / cells;
+      for (let i = 0; i < cells; i++) {
+        for (let r = 0; r < 2; r++) {
+          slab('gate', -0.2, 0.2, -hw - 1.15 + (i + 0.5) * cw, cw, T.GATE_CLEAR + r * 0.6, T.GATE_CLEAR + (r + 1) * 0.6, (i + r) & 1 ? banner : P.gate.light);
+          slab('mark', -0.4 + r * 0.4, r * 0.4, -hw + (i + 0.5) * tw, tw, 0, T.MARK + 0.002, (i + r) & 1 ? P.gate.dark : P.gate.light);
+        }
+      }
+    };
+    gate(course.start, 0, P.gate.start);
+    gate(last, course.edges[last].length, P.gate.goal);
+    // 출발선 앞과 결승선 뒤의 길, 결승 뒤의 장식(맵의 finish)
+    const lead = map.lead || 10, tail = map.tail || 36, startW = Course.at(course, course.start, 0, HERE).w, endW = Course.at(course, last, course.edges[last].length - 0.01, HERE).w;
+    parts.push(toPart(anchorAt(course.start, 0, 0), 'box', 'scenery', { s: -lead / 2, x: 0, y: -0.41, w: startW, h: 0.8, l: lead, c: zoneOf(course.start, 0).road[0] }));
+    parts.push(toPart(anchorAt(last, course.edges[last].length, 0), 'box', 'scenery', { s: tail / 2, x: 0, y: -0.41, w: endW, h: 0.8, l: tail, c: zoneOf(last, course.edges[last].length).road[0] }));
+    if (map.finish && T.PREFABS[map.finish.prefab]) {
+      const anchor = anchorAt(last, course.edges[last].length, 0, map.finish.behind);
+      anchor.y -= 0.6;
+      T.PREFABS[map.finish.prefab]((k, v) => parts.push(toPart(anchor, k, 'scenery', v)), rng, 0);
+    }
+    const scenery = T.build(THREE, { parts, start: -1e5, end: 1e5, chunk: 1e6, ghostable: [], spinners: [], rings: [], balloons: [] }, map);
+    scene.add(scenery.group);
+    scene.add(scenery.lights);
+    scene.background = scenery.background;
+    scene.fog = new THREE.Fog(0xffffff, 46, 170);   // 기본 경기(34~92m)보다 멀리 본다: 빠르고 굽은 길이라 앞이 보여야 한다
+
+    // 아이템 상자: 기본 경기의 풍선(선물 상자와 줄)으로 그린다. lane 은 길 조각의 번호, row 는 그 조각 안의 순번(내가 지난 것을 숨기는 데 쓴다)
+    const balloons = [];
+    course.ids.forEach((id, ei) => race.boxes[id].forEach((b, i) => {
+      const w = Course.toWorld(course, { edge: id, s: b.s, d: b.d }, {});
+      balloons.push({ row: i, lane: ei, x: w.x, s: w.z, y: w.y + 1.45, d: 0.6, tied: w.y === 0, c: P.pickup });
+    }));
+    const picks = T.build(THREE, fxPlan(balloons), Object.assign({}, map, { fog: { near: 1, far: 1e9 } }));   // 먼 것을 숨기는 거리 검사는 곧은 길 전용이라 끈다
+    scene.add(picks.group);
+
+    // 장애물 줄(줄이 있는 맵에서만): 맵의 색을 쓴 상자다
     const group = new THREE.Group(), unit = new THREE.BoxGeometry(1, 1, 1);
     const ink = { geo: new THREE.EdgesGeometry(unit), mat: new THREE.LineBasicMaterial({ color: tone.ink }) };
-    const mats = {
-      hurdle: new THREE.MeshLambertMaterial({ color: B.yellow }), pit: new THREE.MeshBasicMaterial({ color: tone.ink }),
-      post: new THREE.MeshLambertMaterial({ color: L }), box: new THREE.MeshLambertMaterial({ color: B.purple })
-    };
-    const own = [];     // 시야를 가릴 수 있는 큰 것(벽·가로대)은 저마다 재질을 갖는다(가까이 오면 비친다)
-    const tall = [];
+    const mats = { hurdle: new THREE.MeshLambertMaterial({ color: B.yellow }), pit: new THREE.MeshBasicMaterial({ color: tone.ink }), post: new THREE.MeshLambertMaterial({ color: tone.light }) };
+    const own = [], tall = [];   // 시야를 가릴 수 있는 큰 것(벽·가로대)은 저마다 재질을 갖는다(가까이 오면 비친다)
     for (const id of course.ids) {
       for (const row of race.rows[id]) {
         for (const o of row.parts) {
@@ -81,21 +176,11 @@
           }
         }
       }
-      for (const b of race.boxes[id]) {
-        const m = box(group, unit, mats.box, ink, 0.5, 0.5, 0.5, Course.toWorld(course, { edge: id, s: b.s, d: b.d }, {}), 0.45);
-        m.userData.spin = true;
-      }
-    }
-    // 결승선: 길을 가로지르는 띠
-    const last = course.ids.find((id) => !course.edges[id].fork && (course.edges[id].to === null || course.edges[id].to === undefined));
-    if (last) {
-      const e = course.edges[last], at = Course.toWorld(course, { edge: last, s: e.length - 0.3, d: 0 }, {});
-      box(group, unit, mats.post, null, Course.at(course, last, e.length - 0.3, HERE).w, 0.03, 0.6, at, 0.015);
     }
     scene.add(group);
     return {
-      scene, group, tall,
-      dispose() { ribbon.dispose(); unit.dispose(); ink.geo.dispose(); ink.mat.dispose(); for (const m of Object.values(mats)) m.dispose(); for (const m of own) m.dispose(); }
+      scene, group, tall, scenery, picks, zoneS,
+      dispose() { ribbon.dispose(); scenery.dispose(); picks.dispose(); unit.dispose(); ink.geo.dispose(); ink.mat.dispose(); for (const m of Object.values(mats)) m.dispose(); for (const m of own) m.dispose(); }
     };
   }
 
@@ -122,7 +207,7 @@
 
     const players = request.players, mine = players.findIndex((p) => p.id === request.self);   // 관전이면 -1
     const course = Course.build(map.advance), line = Line.solve(course);
-    const race = Adv.createRace({ seed: request.seed, course, line, players: players.map((p) => ({ id: p.id, assist: p.bot ? Bots.ASSIST[gradeOf(p)] : 2 })), history: !!net && !guest });
+    const race = Adv.createRace({ seed: request.seed, course, line, rows: map.advance.rows !== false, players: players.map((p) => ({ id: p.id, assist: p.bot ? Bots.ASSIST[gradeOf(p)] : 2 })), history: !!net && !guest });
     const bots = players.filter((p) => p.bot);
     const control = !guest && bots.length ? Bots.createController(request.seed, bots.map((p) => ({ id: p.id, grade: gradeOf(p) })), race) : null;
     const view = build(course, race, map);
@@ -136,6 +221,10 @@
       if (made) holder.add(made.rig.object);
       else { body = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: p.color })); holder.add(body); }
       view.scene.add(holder);
+      // 이 토끼의 효과(부스터 먼지·로켓과 불꽃·방울·든 아이템·우승 색종이): 기본 경기의 그리기 코드에 토끼 하나의 상태를 넘겨 holder 밑에 그린다
+      const fx = window.DashTrack.build(THREE, fxPlan(), map);
+      fx.group.visible = false;
+      holder.add(fx.group);
       const tag = document.createElement('div');
       tag.className = 'run-tag';
       tag.textContent = p.name;
@@ -145,18 +234,24 @@
       dot.style.borderColor = made ? made.look.mark : '#2b2340';
       dot.textContent = String(p.seat + 1);
       el('runProgress').append(dot);
-      return { p, holder, made, body, tag, dot, animator: C.createAnimator(), a: { x: 0, y: 0, z: 0, yaw: 0 }, b: { x: 0, y: 0, z: 0, yaw: 0 }, psi: 0, off: 0, fallAt: 0 };
+      return { p, holder, made, body, tag, dot, animator: C.createAnimator(), a: { x: 0, y: 0, z: 0, yaw: 0 }, b: { x: 0, y: 0, z: 0, yaw: 0 }, psi: 0, off: 0, fallAt: 0,
+        fx, cue: { s: 0, x: 0, y: 0 }, rocketAt: -1, doneAt: -1, roll: 0 };
     });
-    if (mine >= 0) actors[mine].dot.classList.add('is-me');
+    if (mine >= 0) { actors[mine].dot.classList.add('is-me'); actors[mine].tag.textContent = '▲ 나'; actors[mine].tag.classList.add('is-me'); }   // 내 토끼는 발밑에 표시한다(기본 경기와 같다)
 
     g = {
       request, map, course, line, race, control, view, camera, renderer, actors, players, mine, boxGeo, net, guest,
       waitGo: !!net, acc: 0, last: performance.now(), psi: 0, over: false, shown: false, winAt: 0, out: [], sentAt: -99,
       held: false, boost: false, steer: 0, useItem: false, tapJump: false, tapBoost: false, sent: -1, sentTick: -9999, log: new Array(128).fill(null), lastInput: Adv.cleanInput(null),
-      toast: null, count: 99, zone: '', exitArmed: 0, inputs: {}, spread: new Array(players.length).fill(0)
+      toast: null, count: 99, zone: '', exitArmed: 0, inputs: {}, spread: new Array(players.length).fill(0),
+      bare: map.advance.rows === false, cdMax: 0,
+      one: [null], seen: new Set(), pickRows: new Array(course.ids.length).fill(0), sky: [0, 0, 0], speedOn: false, scrapeOn: false
     };
+    clearFx();
     if (baseLabel === null) baseLabel = canvas.getAttribute('aria-label');
-    canvas.setAttribute('aria-label', '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터, E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프합니다.');
+    canvas.setAttribute('aria-label', g.bare
+      ? '카트 모드 경기 화면. 좌우 방향키로 조향합니다. Shift 또는 스페이스는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 누르면 부스터입니다.'
+      : '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프합니다.');
     el('runBoost').classList.remove('hidden');
     el('runAssist').classList.toggle('hidden', mine < 0);
     el('runAssist').textContent = ASSIST[assist];
@@ -167,7 +262,7 @@
     if (net) { el('runBig').textContent = '모두 준비되면 출발해요'; net.ready(); }
     renderer.compile(view.scene, camera);
     canvas.focus({ preventScroll: true });
-    toast('카트 모드 — ← → 조향 · 스페이스 점프 · Shift 부스터 · E 아이템', 5);
+    toast(g.bare ? '카트 모드 — ← → 조향 · Shift(스페이스) 부스터: 쿨타임마다 · E 아이템' : '카트 모드 — ← → 조향 · 스페이스 점프 · Shift 부스터: 쿨타임마다 · E 아이템', 5);
     raf = requestAnimationFrame(frame);
     return true;
   }
@@ -179,6 +274,7 @@
     resetInput();
     for (const a of g.actors) {
       g.view.scene.remove(a.holder);
+      a.fx.dispose();
       if (a.made) a.made.dispose();
       if (a.body) a.body.material.dispose();
       a.tag.remove();
@@ -186,6 +282,7 @@
     }
     g.view.dispose();
     g.boxGeo.dispose();
+    clearFx();
     el('runBoost').classList.add('hidden');
     el('runAssist').classList.add('hidden');
     el('runToast').classList.add('hidden');
@@ -216,12 +313,18 @@
     const me = G.mine >= 0 ? G.players[G.mine].id : null;
     for (const e of events) {
       if (e.type === 'go') { UI.sound('go'); continue; }
-      if (e.type === 'win') { if (!G.winAt) G.winAt = performance.now(); if (e.id === me) UI.sound('win'); continue; }
+      if (e.type === 'win') {
+        if (!G.winAt) G.winAt = performance.now();
+        if (e.id === me) UI.sound('win');
+        else { const w = G.players.find((p) => p.id === e.id); toast((w ? w.name : '다른 토끼') + ' 우승! 결승선까지 달려요', 3); }
+        continue;
+      }
       if (e.type === 'over') { G.over = true; continue; }
       if (e.id !== me) continue;
       if (SOUND[e.type]) UI.sound(SOUND[e.type]);
       if (e.type === 'clear' && e.over) UI.sound('clear');
       if (e.type === 'useItem') UI.sound(e.item === 'rocket' ? 'rocket' : 'use');
+      if (e.type === 'stumble' || e.type === 'pitFall' || e.type === 'fall') bump();
       if (e.type === 'stumble') toast(e.kind === 'arch' ? '가로대에 머리를 찧었어요 — 가로대 밑에서는 뛰지 않아요' : e.kind === 'wall' ? '벽에 걸렸어요 — 꾹 눌러 높이 뛰거나 옆으로 비켜요' : '울타리에 걸렸어요 — 뛰어넘거나 빈 칸으로 비켜요');
       else if (e.type === 'pitFall') toast('구덩이에 빠졌어요 — 꾹 눌러 건너거나 옆으로 비켜요');
       else if (e.type === 'fall') toast('길 밖으로 떨어졌어요 — 좁은 길에는 난간이 없어요');
@@ -287,8 +390,26 @@
       actor.off += (want[i] - actor.off) * Math.min(1, dt * 8);
       actor.holder.position.set(a.x + (b.x - a.x) * k + Math.cos(actor.psi) * actor.off, y, a.z + (b.z - a.z) * k + Math.sin(actor.psi) * actor.off);
       actor.holder.rotation.y = a.yaw + (b.yaw - a.yaw) * k;
+      // 조향한 쪽으로 몸이 기운다(미끄러지는 동안은 더)
+      actor.roll += (-(car.theta * 0.6 + (car.drifting ? Math.sign(car.theta) * 0.14 : 0)) - actor.roll) * Math.min(1, dt * 8);
+      actor.holder.rotation.z = car.fallT > 0 || car.done ? 0 : actor.roll;
       const state = car.done ? 'done' : car.fallT > 0 ? 'fall' : x.rocketT > 0 || x.glide ? 'rocket' : x.stumbleT > 0 ? 'stumble' : x.air ? 'air' : race.tick < 0 ? 'idle' : 'run';
       if (actor.made) actor.made.rig.apply(actor.animator.update({ state, v: car.v, vy: x.vy, y: x.y, time: now / 1000, cause: null }, dt));
+      // 효과: 부스터·미끄러지기의 먼지, 로켓과 불꽃, 방울, 남이 든 아이템(머리 위), 우승한 토끼의 색종이. 모든 토끼에게 같은 규칙으로 그린다
+      const time = now / 1000, cue = actor.cue, rocket = x.rocketT > 0;
+      if (!rocket) actor.rocketAt = -1; else if (actor.rocketAt < 0) actor.rocketAt = time;
+      if (car.done && actor.doneAt < 0) actor.doneAt = time;
+      cue.shield = x.shieldT > 0;
+      cue.candy = !rocket && car.fallT <= 0 && !car.done && (car.boostT > 0 || car.drifting);
+      cue.rocket = rocket;
+      cue.rocketAge = rocket ? time - actor.rocketAt : undefined;
+      cue.held = i === G.mine || x.item < 0 || car.done ? null : A.itemNames[x.item];
+      cue.confetti = race.winner === actor.p.id && actor.doneAt >= 0 && time - actor.doneAt < 8 ? time - actor.doneAt : undefined;
+      if (cue.shield || cue.candy || cue.rocket || cue.held || cue.confetti !== undefined) {
+        actor.fx.group.visible = true;
+        G.one[0] = cue;
+        actor.fx.update({ s: 0, tick: race.tick, time, at: time, runners: G.one });
+      } else if (actor.fx.group.visible) actor.fx.group.visible = false;
     }
     // 카메라: 보는 토끼의 뒤·위에서 길의 방향을 따라간다(토끼가 꺾는 각은 따라가지 않는다: 화면이 흔들리지 않게)
     const car = race.runners[focus].car, at = G.actors[focus].holder.position;
@@ -308,7 +429,14 @@
       const near = o.edge === car.edge && o.s < car.s + 1.5 && o.s > car.s - cam.back - 2;
       o.mat.opacity = near ? 0.28 : 1;
     }
-    for (const m of G.view.group.children) if (m.userData.spin) m.rotation.y += dt * 2;
+    // 하늘색은 보는 토끼가 있는 구역을 따른다. 아이템 풍선은 흔들리고, 보는 토끼가 이미 지난 것은 숨는다
+    window.DashTrack.skyAt(G.map, G.view.zoneS(car.edge, car.s), G.sky);
+    G.view.scenery.background.setRGB(G.sky[0], G.sky[1], G.sky[2], THREE.SRGBColorSpace);
+    G.view.scene.fog.color.copy(G.view.scenery.background);
+    const here = G.course.ids.indexOf(car.edge);
+    G.seen.add(here);
+    for (let e = 0; e < G.pickRows.length; e++) G.pickRows[e] = e === here ? car.ext.bi : G.seen.has(e) ? 1e9 : 0;
+    G.view.picks.update({ s: -1e6, tick: 0, time: now / 1000, rows: G.pickRows });
     G.renderer.render(G.view.scene, G.camera);
 
     // HUD
@@ -318,11 +446,26 @@
     for (let i = 0; i < n; i++) G.actors[i].dot.style.left = (clamp((race.runners[i].car.prog || 0) / G.course.total, 0, 1) * 100).toFixed(2) + '%';
     if (mineCar) {
       const x = mineCar.ext, name = x.item >= 0 ? A.itemNames[x.item] : null;
-      put('runStatus', '부스터 ' + '●'.repeat(mineCar.stored) + '○'.repeat(Math.max(0, 2 - mineCar.stored)) + ' · 게이지 ' + Math.round(clamp(mineCar.gauge, 0, 1) * 100) + '%'
-        + (mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? ' · 부스터!' : x.shieldT > 0 ? ' · 방울' : '') + ' · 흐름 ' + x.flow);
+      const cd = mineCar.cool > 0 ? mineCar.cool : 0;
+      put('runStatus', (cd > 0 ? '부스터 ' + cd.toFixed(1) + '초' : '부스터 준비') + (mineCar.stored > 0 ? ' · 모은 것 ' + '●'.repeat(mineCar.stored) : '') + ' · 게이지 ' + Math.round(clamp(mineCar.gauge, 0, 1) * 100) + '%'
+        + (mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? ' · 부스터!' : x.shieldT > 0 ? ' · 방울' : '') + (mineCar.draftT >= 1.5 ? ' · 바람 타는 중' : '') + (G.bare ? '' : ' · 흐름 ' + x.flow));
+      const fast = fxOn() && (mineCar.boostT > 0 || x.rocketT > 0);
+      if (G.speedOn !== fast) { G.speedOn = fast; el('runSpeed').style.opacity = fast ? '0.6' : '0'; }
+      if (mineCar.scraping && !G.scrapeOn) { bump(); toast('난간에 긁히면 느려져요 — 길 안쪽으로 꺾어요', 1.5); }
+      G.scrapeOn = mineCar.scraping;
       put('runItemName', name ? ITEM[name] : '없음');
       if (shown.itemOff !== !name) { shown.itemOff = !name; el('runItem').setAttribute('aria-disabled', name ? 'false' : 'true'); }
-      put('runBoostCount', String(mineCar.stored));
+      // 부스터 단추: 쿨타임이 도는 동안은 남은 초와 줄어드는 테두리, 끝나면 '준비'. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있으므로 그 수를 함께 적는다
+      if (cd > G.cdMax || cd === 0) G.cdMax = cd;
+      put('runBoostCount', cd > 0 ? cd.toFixed(1) : '준비');
+      put('runBoostLabel', mineCar.stored > 0 ? '부스터 +' + mineCar.stored : '부스터');
+      const fill = G.cdMax > 0 ? Math.round(cd / G.cdMax * 40) / 40 : 0, canUse = cd === 0 || mineCar.stored > 0;
+      if (shown.cd !== fill) { shown.cd = fill; el('runBoost').style.setProperty('--cd', String(fill)); }
+      if (shown.canUse !== canUse) {
+        if (canUse && shown.canUse === false && cd === 0 && t > 0) UI.sound('deck');   // 쿨타임이 끝났다
+        shown.canUse = canUse;
+        el('runBoost').classList.toggle('is-ready', canUse);
+      }
       // 갈림이 다가오면 한 번 알린다
       const here = Course.at(G.course, mineCar.edge, mineCar.s, HERE);
       if (here.fork >= 0 && G.zone !== mineCar.edge) {
@@ -338,8 +481,8 @@
     // 이름표: 화면 안에 있는 토끼의 머리 위
     for (let i = 0; i < n; i++) {
       const actor = G.actors[i], p = actor.holder.position;
-      projected.set(p.x, p.y + 2.15, p.z).project(G.camera);
-      const on = projected.z < 1 && Math.abs(projected.x) < 1.05 && Math.abs(projected.y) < 1.05 && i !== G.mine;
+      projected.set(p.x, i === G.mine ? p.y - race.runners[i].car.ext.y - 0.05 : p.y + 2.15, p.z).project(G.camera);
+      const on = projected.z < 1 && Math.abs(projected.x) < 1.05 && Math.abs(projected.y) < 1.05;
       actor.tag.style.display = on ? 'block' : 'none';
       if (on) { actor.tag.style.left = ((projected.x + 1) / 2 * w).toFixed(1) + 'px'; actor.tag.style.top = ((1 - projected.y) / 2 * h).toFixed(1) + 'px'; }
     }
@@ -426,6 +569,10 @@
   const JUMP = new Set(['Space']), BOOST = new Set(['ShiftLeft', 'ShiftRight', 'ArrowUp', 'KeyW']), USE = new Set(['KeyE', 'Enter', 'KeyX']);
   const down = new Set();
   let drag = null, press = null;
+  // 장애물 줄이 없는 맵에서는 뛸 일이 없다: 점프 키(스페이스)와 화면 오른쪽 누르기를 부스터로 쓴다
+  const isBoost = (code) => BOOST.has(code) || (!!g && g.bare && JUMP.has(code));
+  const isJump = (code) => JUMP.has(code) && !(g && g.bare);
+  const anyDown = (test) => [...down].some(test);
   const keySteer = () => (sideDown.length ? SIDE[sideDown[sideDown.length - 1]] : 0);
   function resetInput() {
     sideDown.length = 0; down.clear(); drag = null; press = null;
@@ -442,8 +589,8 @@
     if (!active() || e.repeat) return;
     const onButton = e.target && e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter');
     if (e.code in SIDE) { sideDown.push(e.code); if (!drag) g.steer = keySteer(); e.preventDefault(); }
-    else if (JUMP.has(e.code) && !onButton) { down.add(e.code); g.held = true; g.tapJump = true; e.preventDefault(); }
-    else if (BOOST.has(e.code)) { down.add(e.code); g.boost = true; g.tapBoost = true; e.preventDefault(); }
+    else if (isJump(e.code) && !onButton) { down.add(e.code); g.held = true; g.tapJump = true; e.preventDefault(); }
+    else if (isBoost(e.code) && !onButton) { down.add(e.code); g.boost = true; g.tapBoost = true; e.preventDefault(); }
     else if (USE.has(e.code) && !onButton) { item(); e.preventDefault(); }
     else if (e.code === 'KeyG') cycleAssist();
   });
@@ -451,8 +598,8 @@
     const i = sideDown.indexOf(e.code);
     if (i >= 0) { sideDown.splice(i, 1); if (g && !drag) g.steer = keySteer(); return; }
     if (!down.delete(e.code) || !g) return;
-    if (JUMP.has(e.code)) g.held = press !== null || [...down].some((c) => JUMP.has(c));
-    if (BOOST.has(e.code)) g.boost = [...down].some((c) => BOOST.has(c)) || el('runBoost').classList.contains('is-down');
+    if (isJump(e.code)) g.held = (press !== null && !g.bare) || anyDown(isJump);
+    if (isBoost(e.code)) g.boost = anyDown(isBoost) || el('runBoost').classList.contains('is-down');
   });
   window.addEventListener('blur', resetInput);
   // 화면 왼쪽(45%)을 누르고 좌우로 끌면 조향, 그 밖을 누르면 점프(누르고 있는 동안 꾹)
@@ -466,7 +613,7 @@
       stick.style.top = (e.clientY - rect.top) + 'px';
       el('runStickKnob').style.transform = 'translateX(0)';
       stick.classList.add('on');
-    } else if (!press) { press = e.pointerId; g.held = true; g.tapJump = true; }
+    } else if (!press) { press = e.pointerId; if (g.bare) boostSet(true); else { g.held = true; g.tapJump = true; } }
   });
   window.addEventListener('pointermove', (e) => {
     if (!g || !drag || e.pointerId !== drag.id) return;
@@ -476,12 +623,12 @@
   });
   const release = (e) => {
     if (drag && e.pointerId === drag.id) { drag = null; if (g) g.steer = keySteer(); el('runStick').classList.remove('on'); }
-    if (press === e.pointerId) { press = null; if (g) g.held = [...down].some((c) => JUMP.has(c)); }
+    if (press === e.pointerId) { press = null; if (g && g.bare) boostSet(false); else if (g) g.held = anyDown(isJump); }
   };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);
   const boostBtn = el('runBoost');
-  const boostSet = (on) => { boostBtn.classList.toggle('is-down', on); if (g) { g.boost = on || [...down].some((c) => BOOST.has(c)); if (on) g.tapBoost = true; } };
+  function boostSet(on) { boostBtn.classList.toggle('is-down', on); if (g) { g.boost = on || anyDown(isBoost); if (on) g.tapBoost = true; } }
   boostBtn.addEventListener('pointerdown', (e) => { if (active()) { boostSet(true); e.preventDefault(); } });
   for (const type of ['pointerup', 'pointercancel', 'pointerleave']) boostBtn.addEventListener(type, () => boostSet(false));
   boostBtn.addEventListener('keydown', (e) => { if (active() && (e.code === 'Space' || e.code === 'Enter') && !e.repeat) boostSet(true); });

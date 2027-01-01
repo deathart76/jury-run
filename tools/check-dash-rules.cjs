@@ -2059,7 +2059,7 @@ function botRace(seed, options) {
       let stumbling = 0, slow = 0;
       const events = advRun(race, 70, null, () => {
         if (car.ext.stumbleT > 0) stumbling++;
-        if (car.v <= RULES.stumbleSpeed + 1e-9) slow++;
+        if (car.v <= Adv.RULES.stumbleSpeed + 1e-9) slow++;   // 이 모드의 넘어짐 속도(기본 경기의 값과 다르다)
       });
       return { car, events, stumbling, slow };
     })();
@@ -2224,7 +2224,7 @@ function botRace(seed, options) {
       if (CH_B[t]) {
         lastChange = t;
         if (!toHost.has(t + 6)) toHost.set(t + 6, []);
-        toHost.get(t + 6).push({ id: "b", tick: t, input: CH_B[t] });
+        toHost.get(t + 6).push({ id: "b", tick: t, input: at(CH_B, t) });   // 입력은 바뀐 칸만이 아니라 그 틱의 전체 상태로 보낸다(화면도 그렇게 보낸다)
       }
       if (t % 3 === 0) {
         if (!toGuest.has(t + 6)) toGuest.set(t + 6, []);
@@ -2235,6 +2235,107 @@ function botRace(seed, options) {
     check("advance: 여섯 틱 늦은 방 경기에서 방장과 참가자의 내 토끼가 같은 자리로 돌아온다",
       worst > 1e-9 && mine.edge === theirs.edge && near(mine.s, theirs.s, 0.5) && near(mine.d, theirs.d, 0.3),
       { ds: Math.round(Math.abs(mine.s - theirs.s) * 1000) / 1000, dd: Math.round(Math.abs(mine.d - theirs.d) * 1000) / 1000, worst: Math.round(worst * 1000) / 1000 });
+
+    // 위 검사는 참가자가 상태를 받지 않아도 통과한다(같은 입력이면 참가자 쪽 계산만으로도 같은 자리가 나온다. 2027-01-01 규칙을 일부러 깨뜨려 보고 알았다).
+    // 그래서 받는 쪽을 따로 본다: 참가자 쪽 상태를 일부러 어긋나게 해 놓고 방장의 상태를 받는다.
+    const h2 = pair(12), g2 = pair(12);
+    for (let i = 0; i < 400; i++) { h2.step({ a: at(CH_A, h2.tick), b: at(CH_B, h2.tick) }); g2.step({ a: at(CH_A, g2.tick), b: at(CH_B, g2.tick) }); }
+    g2.runners[0].car.d += 1.5; g2.runners[0].car.s -= 3;       // 남의 토끼
+    g2.runners[1].car.s -= 4; g2.runners[1].car.ext.flow = 5;    // 내 토끼
+    const took = g2.adopt(h2.netState(), "b", false, k => at(CH_B, k));
+    // 자리·속도·흐름으로 견준다. 순위와 순위 몫(rank·prog)은 받은 쪽이 그 자리에서 다시 셈하므로(방장의 값은 한 틱 전 자리로 센 것이다) 견주지 않는다
+    const same = i => { const p = h2.runners[i].car, q = g2.runners[i].car; return p.edge === q.edge && near(p.s, q.s, 1e-3) && near(p.d, q.d, 1e-3) && near(p.v, q.v, 1e-3) && near(p.theta, q.theta, 1e-3) && p.ext.flow === q.ext.flow && p.ext.item === q.ext.item; };
+    check("advance: 참가자 쪽 상태가 어긋나 있어도 방장의 상태를 받으면 두 토끼 모두 같아진다", took === true && same(0) && same(1), { took, a: same(0), b: same(1) });
+    // 방장이 아직 모르는 내 입력이 있으면(keepSelf) 내 토끼는 내 쪽 계산을 지키고 남의 토끼만 받는다
+    g2.runners[1].car.s -= 2;
+    g2.runners[0].car.d -= 1;
+    const kept = g2.runners[1].car.s;
+    g2.adopt(h2.netState(), "b", true, k => at(CH_B, k));
+    // 남의 토끼는 자리로 견준다(순위는 내 토끼의 자리에 따라 달라지므로 같지 않아도 된다)
+    const placed = i => { const p = h2.runners[i].car, q = g2.runners[i].car; return p.edge === q.edge && near(p.s, q.s, 1e-3) && near(p.d, q.d, 1e-3) && near(p.v, q.v, 1e-3); };
+    check("advance: 방장이 아직 모르는 내 입력이 있으면 내 토끼는 받지 않고 남의 토끼만 받는다", g2.runners[1].car.s === kept && placed(0), { kept, now: g2.runners[1].car.s, a: placed(0) });
+    check("advance: 형식이 틀린 상태는 받지 않는다", g2.adopt({ t: 1, ph: 9, c: [] }, "b", false) === false && g2.adopt(null, "b", false) === false && placed(0) && g2.runners[1].car.s === kept, null);
+  }
+
+  // 14. 쿨타임 부스터(2027-01-01 사용자 요청): 모아 둔 것이 없어도 쓸 수 있고, 쓴 뒤에는 쿨타임이 돈다. 모아 둔 부스터는 쿨타임 중에도 쓴다.
+  {
+    const TAP = i => ({ steer: 0, boost: i < 2 });   // 두 틱 눌렀다 뗀다(짧게 누르기 = 쓰기)
+    const race = advRace({});
+    const car = stand(race, course.start, 10, 0, 0);
+    advRun(race, 8, TAP);
+    const first = { boostT: car.boostT, cool: car.cool, used: car.ext.used, stored: car.stored };
+    check("advance: 쿨타임 부스터는 모아 둔 것이 없어도 쓸 수 있고 쓴 뒤 쿨타임이 돈다", first.boostT > 1 && first.cool > 1 && first.used === 1 && first.stored === 0, first);
+    advRun(race, 8, TAP);
+    check("advance: 쿨타임 중에는 모아 둔 부스터가 없으면 쓰지 못한다", car.ext.used === 1 && car.boostT < first.boostT, { used: car.ext.used, cool: car.cool, boostT: car.boostT });
+    car.stored = 1;
+    const coolBefore = car.cool;
+    advRun(race, 8, TAP);
+    check("advance: 모아 둔 부스터는 쿨타임 중에도 쓴다(쿨타임은 그대로 줄어든다)", car.ext.used === 2 && car.stored === 0 && car.cool < coolBefore, { used: car.ext.used, stored: car.stored, cool: car.cool, coolBefore });
+    car.cool = 0.02;
+    advRun(race, 4, () => IDLE);
+    advRun(race, 8, TAP);
+    check("advance: 쿨타임이 끝나면 다시 쓸 수 있다", car.ext.used === 3 && car.cool > 1, { used: car.ext.used, cool: car.cool });
+  }
+
+  // 15. 쿨타임은 순위로 달라진다: 앞선 토끼가 길고 뒤처진 토끼가 짧다(순위를 뒤집을 기회).
+  {
+    const race = Adv.createRace({ seed: 1, course, line, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
+    while (race.phase !== "racing") race.step({});
+    race.runners[0].car.s = 30; race.runners[1].car.s = 10;   // a 가 앞
+    for (let i = 0; i < 8; i++) race.step({ a: { steer: 0, boost: i < 2 }, b: { steer: 0, boost: i < 2 } });
+    const lead = race.runners[0].car.cool, tail = race.runners[1].car.cool, C = Adv.RULES.cooldown;
+    check("advance: 쿨타임은 순위로 달라진다(1위가 길고 꼴찌가 짧다)", near(lead, C[0], 0.2) && near(tail, C[1], 0.2) && lead > tail, { lead, tail, C });
+  }
+
+  // 16. 속도: 흐름이 없으면 baseSpeed, 부스터 중에는 boostAdd 만큼 더 빠르다.
+  {
+    const race = advRace({});
+    const car = stand(race, course.start, 10, 0, 0);
+    car.cool = 99;
+    advRun(race, 90, () => IDLE);
+    const cruise = car.v;
+    car.cool = 0;
+    advRun(race, 50, i => ({ steer: 0, boost: i < 2 }));
+    check("advance: 흐름이 없으면 baseSpeed 로 달리고 부스터 중에는 boostAdd 만큼 빠르다",
+      near(cruise, Adv.RULES.baseSpeed, 0.05) && near(car.v, Adv.RULES.baseSpeed + Adv.RULES.boostAdd, 0.1), { cruise, boosted: car.v });
+  }
+
+  // 17. 장애물 줄이 없는 맵(rows: false): 줄 없이 상자만 놓이고, 흐름을 벌 곳이 없으니 가득으로 치며, 막을 것이 없는 방울은 나오지 않는다.
+  {
+    const race = advRace({ rows: false });
+    const rowsN = course.ids.reduce((n, id) => n + race.rows[id].length, 0), boxesN = course.ids.reduce((n, id) => n + race.boxes[id].length, 0);
+    const car = stand(race, course.start, 10, 0, 0);
+    car.cool = 99;
+    advRun(race, 120, () => IDLE);
+    const top = Adv.RULES.baseSpeed + RULES.flowMax * Adv.RULES.flowStep;
+    const names = new Set();
+    for (const id of course.ids) for (const box of race.boxes[id]) names.add(Adv.RULES.itemNames[race.pickItem(race.runners[0], box)]);
+    check("advance: 장애물 줄이 없는 맵은 줄 없이 상자만 놓이고, 가장 빠른 속도로 달리며, 방울이 나오지 않는다",
+      rowsN === 0 && boxesN > 0 && near(car.v, top, 0.05) && !names.has("shield") && names.size > 0, { rowsN, boxesN, v: car.v, top, names: [...names] });
+    check("advance: 카트 맵(구름섬 발사장)은 장애물 줄 없이 달리게 적혀 있다", Maps.get("cloud-launch").advance.rows === false, Maps.get("cloud-launch").advance.rows);
+  }
+
+  // 18. 재활용 모듈의 기본값은 그대로다: kart/boost.js 는 쿨타임 없이(cooldown 0) 모아 둔 부스터만 쓴다.
+  {
+    const KBoost = require("../kart/boost.js"), KDrive = require("../kart/drive.js");
+    const car = KDrive.create({ edge: course.start });
+    const none = KBoost.use(car);
+    car.stored = 1;
+    const one = KBoost.use(car);
+    const free = KDrive.create({ edge: course.start });
+    const cooled = KBoost.use(free, Object.assign({}, KBoost.TUNE, { cooldown: 5 }));
+    check("kart/boost: 기본값은 쿨타임 없이 모아 둔 부스터만 쓰고, cooldown 을 주면 모은 것 없이도 쓴다",
+      KBoost.TUNE.cooldown === 0 && none === false && one === true && car.cool === 0 && cooled === true && free.cool === 5, { none, one, cooled, cool: free.cool });
+  }
+
+  // 19. 보내는 상태에 쿨타임이 들어 있다(참가자 화면의 단추가 같은 시간을 보인다).
+  {
+    const race = advRace({});
+    const car = stand(race, course.start, 10, 0, 0);
+    car.cool = 3.25;
+    const other = advRace({}).runners[0].car;
+    const ok = Adv.unpackCar(Adv.packCar(car, course), other, course);
+    check("advance: 보내는 상태에 쿨타임이 들어 있다", ok === true && near(other.cool, 3.25, 1e-4), { ok, cool: other.cool });
   }
 
   // 13. 봇 여덟이 시드 1~10 에서 모두 결승에 들어온다.

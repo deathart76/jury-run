@@ -2,7 +2,7 @@
 //
 // kart/ 에서 화면(three.js)을 쓰는 것은 이 파일 하나다. 색은 넘겨받는다(style). 게임을 모른다. 의존: kart/course.js.
 // 좌표는 코스의 실제 공간 그대로다(x 오른쪽, y 위, z 출발 방향). 보는 쪽이 필요하면 묶음(group)을 돌리거나 뒤집는다.
-//   style = { road: [두 색], heavy: [두 색], rail: 난간 색, edge: 난간 없는 가장자리의 경고 색, wedge: 갈림 쐐기 색,
+//   style = { road: [두 색] 또는 (조각 id, 거리) => [두 색], heavy: [두 색], rail: 난간 색 또는 (조각 id, 거리) => 색, edge: 난간 없는 가장자리의 경고 색, wedge: 갈림 쐐기 색,
 //             step: 잘게 나누는 간격(m, 기본 2), tile: 색을 번갈아 칠하는 간격(m, 기본 4), railHeight: 난간 높이(m, 기본 0.35) }
 (function (root, factory) {
   const node = typeof module === "object" && module.exports;
@@ -27,13 +27,14 @@
         const q0 = Course.at(course, id, s0, here), w0 = q0.w, z0 = q0.wedge;
         const q1 = Course.at(course, id, Math.min(e.length - 1e-6, s1), here), w1 = q1.w, z1 = q1.wedge;
         const qm = Course.at(course, id, mid, here);
-        const colors = qm.surface === "heavy" ? S.heavy : S.road;
+        const colors = qm.surface === "heavy" ? S.heavy : typeof S.road === "function" ? S.road(id, mid) : S.road;
+        const rail = typeof S.rail === "function" ? S.rail(id, mid) : S.rail;
         // 길 면
         quads.push({ p: [pt(id, s0, -w0 / 2, 0, a), pt(id, s0, w0 / 2, 0, b), pt(id, s1, w1 / 2, 0, a), pt(id, s1, -w1 / 2, 0, b)], c: colors[Math.floor(mid / S.tile) & 1] });
         // 가장자리: 난간이 있으면 낮은 벽, 없으면 길 위의 경고 띠(떨어질 수 있다)
         for (const side of [-1, 1]) {
           const d0 = side * w0 / 2, d1 = side * w1 / 2;
-          if (qm.rail) quads.push({ p: [pt(id, s0, d0, 0, a), pt(id, s0, d0, S.railHeight, b), pt(id, s1, d1, S.railHeight, a), pt(id, s1, d1, 0, b)], c: S.rail });
+          if (qm.rail) quads.push({ p: [pt(id, s0, d0, 0, a), pt(id, s0, d0, S.railHeight, b), pt(id, s1, d1, S.railHeight, a), pt(id, s1, d1, 0, b)], c: rail });
           else quads.push({ p: [pt(id, s0, d0 - side * 0.3, 0.02, a), pt(id, s0, d0, 0.02, b), pt(id, s1, d1, 0.02, a), pt(id, s1, d1 - side * 0.3, 0.02, b)], c: S.edge });
         }
         // 갈림 쐐기: 예고 구간의 가운데 띠(들어갈 수 없는 자리). 끝으로 갈수록 넓어진다

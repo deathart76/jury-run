@@ -13,24 +13,26 @@
   // scenery 한 줄: prefab(소품 이름), every(평균 간격 m), off([길 가장자리에서 떨어진 거리 최소, 최대]),
   //                side("both" | "left" | "right"), y([높이 최소, 최대], 생략하면 0)
   // advance 모드(작업 순서 18단계)의 코스: kart/course.js 의 길 그래프 정의다. 톤과 소품은 그 맵 것을 그대로 쓴다.
-  // 폭 9.6m(1.6m 여섯 칸), 갈림 두 곳. 긴 길로만 가면 약 610m 다(기준 속도 10m/s 로 약 61초).
-  //   갈림 1(부스터형)  오른쪽 짧은 길의 앞 26m 가 무거운 바닥이다. 부스터를 쓰면 느려지지 않는다. 긴 길은 왼쪽으로 부풀었다 돌아온다
-  //   갈림 2(위험형)    왼쪽 짧은 길이 좁고(2.4m) 난간이 없다. 긴 길은 오른쪽으로 부풀었다 돌아온다
+  // 폭 9.6m(1.6m 여섯 칸), 갈림 두 곳. 긴 길로만 가면 약 790m 다(기준 속도 13m/s 로 약 60초. 2027-01-01 속도를 올리면서 같은 비율로 늘렸다).
+  //   갈림 1(부스터형)  오른쪽 짧은 길의 앞 34m 가 무거운 바닥이다. 부스터를 쓰면 느려지지 않는다. 긴 길은 왼쪽으로 부풀었다 돌아온다
+  //   갈림 2(위험형)    왼쪽 짧은 길이 좁고(2.8m) 난간이 없다. 긴 길은 오른쪽으로 부풀었다 돌아온다
+  //   rows: false 를 적으면 장애물 줄을 놓지 않는다(순수 주행. 아이템 상자는 그대로). 적지 않으면 놓는다
   const AW = 9.6;
   const bump = (R, th, side, w, extra) => [{ len: R * th, k: side / R, w }, { len: 2 * R * th, k: -side / R, w }, { len: R * th, k: side / R, w }].map(g => Object.assign(g, extra));
   const across = (R, th) => 4 * R * Math.sin(th);   // 부푼 길이 앞으로 나아가는 거리 = 곧은 길의 길이
   const cloudAdvance = {
-    start: "a", ref: 10,
+    start: "a", ref: 13,
+    rows: false,   // 장애물 줄 없이 달린다(2027-01-01 사용자: 카트 맵에는 장애물이 없다. 속도와 부스터로 겨룬다)
     edges: {
-      a: { segs: [{ len: 50, w: AW }, { len: 36, k: 1 / 32, w: AW }, { len: 40, w: AW }, { len: 30, k: -1 / 34, w: AW }, { len: 34, w: AW }],
-        to: { fork: ["l1", "s1"], warn: 18, safe: "left" } },
-      l1: { segs: bump(34, 0.5, -1, AW / 2), to: "b", join: -AW / 4 },
-      s1: { segs: [{ len: 26, w: AW / 2, surface: "heavy" }, { len: across(34, 0.5) - 26, w: AW / 2 }], to: "b", join: AW / 4 },
-      b: { segs: [{ len: 36, w: AW }, { len: 40, k: -1 / 30, w: AW }, { len: 36, w: AW }, { len: 28, k: 1 / 36, w: AW }, { len: 30, w: AW }],
-        to: { fork: ["s2", "l2"], warn: 18, safe: "right" } },
-      s2: { segs: bump(across(22, 0.72) / (4 * Math.sin(0.3)), 0.3, -1, 2.4, { rail: false }), to: "c", join: -AW / 4 },
-      l2: { segs: bump(22, 0.72, 1, AW / 2), to: "c", join: AW / 4 },
-      c: { segs: [{ len: 30, w: AW }, { len: 30, k: 1 / 34, w: AW }, { len: 60, w: AW }] }
+      a: { segs: [{ len: 64, w: AW }, { len: 44, k: 1 / 34, w: AW }, { len: 52, w: AW }, { len: 38, k: -1 / 36, w: AW }, { len: 44, w: AW }],
+        to: { fork: ["l1", "s1"], warn: 24, safe: "left" } },
+      l1: { segs: bump(42, 0.5, -1, AW / 2), to: "b", join: -AW / 4 },
+      s1: { segs: [{ len: 34, w: AW / 2, surface: "heavy" }, { len: across(42, 0.5) - 34, w: AW / 2 }], to: "b", join: AW / 4 },
+      b: { segs: [{ len: 46, w: AW }, { len: 50, k: -1 / 32, w: AW }, { len: 46, w: AW }, { len: 36, k: 1 / 36, w: AW }, { len: 40, w: AW }],
+        to: { fork: ["s2", "l2"], warn: 24, safe: "right" } },
+      s2: { segs: bump(across(28, 0.72) / (4 * Math.sin(0.3)), 0.3, -1, 2.8, { rail: false }), to: "c", join: -AW / 4 },
+      l2: { segs: bump(28, 0.72, 1, AW / 2), to: "c", join: AW / 4 },
+      c: { segs: [{ len: 40, w: AW }, { len: 38, k: 1 / 36, w: AW }, { len: 84, w: AW }] }
     }
   };
 

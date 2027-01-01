@@ -21,6 +21,7 @@
     max: 2,               // 들 수 있는 부스터 수
     time: 1.5,            // 부스터 하나의 시간(초)
     tap: 0.15,            // 이 시간 안에 떼면 "쓰기", 더 누르면 "미끄러지기"
+    cooldown: 0,          // 쿨타임 부스터: 0 보다 크면 저장분이 없어도 부스터를 쓸 수 있고, 그렇게 쓴 뒤 이 시간(초)이 지나야 다시 그렇게 쓸 수 있다. 0 이면 저장분만 쓴다
     driftDeep: 0.5,       // 깊이 꺾은 미끄러지기의 충전(개/초)
     driftShallow: 0.2,    // 얕은 미끄러지기의 충전(개/초)
     draft: 0.25,          // 뒤따라가기의 충전(개/초)
@@ -45,9 +46,13 @@
     return car.stored;
   }
 
-  // 부스터 하나를 쓴다. 쓰는 중이면 시간만 더해진다. 없으면 거짓
+  // 쿨타임 부스터가 준비돼 있는가(저장분과 무관하게 지금 쓸 수 있는가)
+  const ready = (car, tune) => (tune || TUNE).cooldown > 0 && !(car.cool > 0);
+
+  // 부스터 하나를 쓴다. 쓰는 중이면 시간만 더해진다. 쿨타임 부스터가 준비돼 있으면 그것부터 쓰고(저장분은 남는다. car.cool 에 쿨타임이 적힌다), 아니면 저장분을 쓴다. 쓸 것이 없으면 거짓
   function use(car, tune) {
     const P = tune || TUNE;
+    if (ready(car, P)) { car.cool = P.cooldown; car.boostT += P.time; return true; }
     if (car.stored <= 0) return false;
     car.stored -= 1;
     car.boostT += P.time;
@@ -59,6 +64,7 @@
   function step(car, held, tune) {
     const P = tune || TUNE, DT = P.dt;
     let used = false;
+    if (car.cool > 0) car.cool = Math.max(0, car.cool - DT);
     if (held) car.keyT = car.keyT < 0 ? 0 : car.keyT + DT;
     else {
       if (car.keyT >= 0 && car.keyT <= P.tap) used = use(car, P);
@@ -80,5 +86,5 @@
     return null;
   }
 
-  return { TUNE, charge, use, step, start };
+  return { TUNE, charge, ready, use, step, start };
 });

@@ -28,19 +28,28 @@
     limit: 110,                   // 이 시간(초)이 지나면 남은 토끼는 그 자리의 순위로 끝난다
     band: RULES.laneWidth,        // 장애물·아이템 상자 한 칸의 폭(m). 기본 경기의 레인 폭과 같다
     body: 0.3,                    // 토끼 몸의 옆 반폭(m)
+    // 속도(2027-01-01 사용자 요청으로 올렸다: 좌우로 비킬 수 있어 장애물이 덜 막는 길이라 기본 경기의 8~11m/s 는 느리다)
+    baseSpeed: 11,                // 흐름 0 의 속도(m/s)
+    flowStep: 0.5,                // 흐름 한 단계의 속도(m/s). 가득(6단계)이면 14m/s
+    boostAdd: 4,                  // 부스터를 쓰는 동안 더해지는 속도(m/s)
+    stumbleSpeed: 6,              // 넘어진 동안의 속도 상한(m/s)
+    rocketSpeed: 18,              // 로켓으로 나는 속도(m/s)
+    // 쿨타임 부스터(같은 요청): 부스터 키를 짧게 누르면 모아 둔 것이 없어도 쓴다. 그렇게 쓴 뒤 다시 쓰기까지의 시간(초)은 순위에 따라
+    // 1위 cooldown[0] ~ 꼴찌 cooldown[1] 사이다. 뒤처질수록 빨리 돌아와 순위를 뒤집을 기회가 는다. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있다
+    cooldown: Object.freeze([7, 0.8]),     // 2027-01-02 1,000판으로 정했다: 꼴찌는 거의 이어서 쓸 수 있다(부스터 하나가 1.5초다)
     cleanGauge: 0.5,              // 장애물을 뛰어넘으면(깨끗한 통과) 채워지는 부스터 게이지(개). 옆으로 비키거나 가로대 밑으로 지나면 흐름만 오른다. 계획의 0.25 에서 올렸다(2027-01-01 실측: 최하위 승률)
-    rowFirst: 36,                 // 출발선에서 첫 장애물 줄까지(m)
-    rowGap: Object.freeze([15, 23]),   // 줄 사이 간격(m)
-    rowEdge: 12,                  // 길 조각의 처음과 끝에서 이만큼은 비운다(m)
-    finishClear: 46,              // 결승선 앞 이만큼은 비운다(m). 남은 부스터를 쏟는 자리다
+    rowFirst: 46,                 // 출발선에서 첫 장애물 줄까지(m)
+    rowGap: Object.freeze([20, 30]),   // 줄 사이 간격(m). 속도를 올리면서 같은 비율로 벌렸다(알아차릴 시간은 그대로)
+    rowEdge: 14,                  // 길 조각의 처음과 끝에서 이만큼은 비운다(m)
+    finishClear: 60,              // 결승선 앞 이만큼은 비운다(m). 남은 부스터를 쏟는 자리다
     rowMaxK: 1 / 29,              // 이보다 굽은 자리에는 놓지 않는다(1/m)
-    easeUntil: 90,                // 출발 조각의 이 거리(m)까지는 낮은 울타리 줄만 나온다
+    easeUntil: 110,               // 출발 조각의 이 거리(m)까지는 낮은 울타리 줄만 나온다
     boxEvery: 2,                  // 장애물 줄 몇 개마다 아이템 상자 줄을 하나 둔다
     boxHalf: 0.8,                 // 아이템 상자에 닿는 옆 거리(m)
     itemNames: Object.freeze(["shield", "candy", "rocket"]),
     // 아이템 확률(%): 선두와의 거리(초)가 상한 이하인 첫 줄을 쓴다. 순서는 itemNames 와 같다(방울·사탕·로켓)
     itemTable: Object.freeze([Object.freeze([0.6, Object.freeze([60, 40, 0])]), Object.freeze([2.0, Object.freeze([30, 50, 20])]), Object.freeze([Infinity, Object.freeze([10, 35, 55])])]),
-    headwind: Object.freeze([2, 1, 1, 1, 1]),   // 순위별로 흐름 상한을 깎는 단계 수(1위부터). 기본 경기의 맞바람과 같은 장치다. 앞쪽 다섯을 약하게 오래 누른다(2027-01-01 실측)
+    headwind: Object.freeze([6, 4.5, 3, 2, 1, 0.5, 0, 0]),   // 순위별로 속도 단계를 깎는 수(1위부터. 한 단계 flowStep). 기본 경기의 맞바람과 같은 장치다. 장애물 없는 길에서는 실력 차가 그대로 순위로 굳어서 앞쪽을 세게 누른다(2027-01-02 1,000판)
     headwindFrom: ticks(6.5),
     // 따라잡기(바람막이): 선두에게서 뒤처진 거리(m)에 비례해 속도 상한이 오른다. 기본 경기의 값(slipPerMeter, 상한 slipMax)에 이 값을 곱해 쓴다
     slipScale: 1,
@@ -56,10 +65,11 @@
     adoptMax: 30                  // 참가자 쪽: 받은 상태가 내 틱보다 이만큼 넘게 뒤처져 있으면 이어 계산하지 않고 그 틱으로 맞춘다
   });
 
-  // 주행 손잡이: 자동 가속이 향하는 속도는 흐름이 가득일 때의 속도(11m/s)이고, 실제 상한은 speedOf 가 흐름에 맞춰 낸다. 부스터를 쓰면 +3 = 기본 경기의 최고 속도(14m/s).
-  const DRIVE = Object.freeze(Object.assign({}, Drive.TUNE, { cruise: RULES.baseSpeed + RULES.flowMax * RULES.flowStep, accel: RULES.accel, rescueSpeed: RULES.fallSpeed }));
-  const FLY = Object.freeze(Object.assign({}, DRIVE, { cruise: RULES.rocketSpeed }));   // 로켓으로 나는 동안
-  const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter }));
+  // 주행 손잡이: 자동 가속이 향하는 속도는 흐름이 가득일 때의 속도(14m/s)이고, 실제 상한은 speedOf 가 흐름에 맞춰 낸다. 부스터를 쓰면 +4.
+  const DRIVE = Object.freeze(Object.assign({}, Drive.TUNE, { cruise: ADV.baseSpeed + RULES.flowMax * ADV.flowStep, accel: RULES.accel, boostAdd: ADV.boostAdd, rescueSpeed: RULES.fallSpeed }));
+  const FLY = Object.freeze(Object.assign({}, DRIVE, { cruise: ADV.rocketSpeed }));   // 로켓으로 나는 동안
+  // 부스터 손잡이: 쿨타임은 가장 긴 값(1위의 것)으로 두고, 쓴 순간에 순위에 맞는 값으로 다시 적는다(advance 의 coolFor)
+  const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: ADV.cooldown[0] }));
   const PACK = Object.freeze(Object.assign({}, Pack.TUNE, { draftLen: ADV.draftLen, draftWide: ADV.draftWide }));
   const PHASES = ["countdown", "racing", "finished"];
 
@@ -93,8 +103,9 @@
   //   rows[조각 id]  = [{ id, edge, s, end, kind, parts: [장애물...] }]  장애물 = core 의 모양(type·s·end·h0·h1·u0·u1) + { id, edge, row, d0, d1 }
   //   boxes[조각 id] = [{ id, edge, s, d }]
   // 놓지 않는 자리: 조각의 처음과 끝, 갈림이 다가오는 구간(길을 고르는 데 집중한다), 많이 굽은 자리, 무거운 바닥, 두 칸이 안 되는 좁은 길.
-  function layout(course, seed) {
-    const rows = {}, boxes = {};
+  //   opts.rows 가 false 면 장애물 줄을 놓지 않는다(아이템 상자는 같은 자리에 그대로 놓는다).
+  function layout(course, seed, opts) {
+    const rows = {}, boxes = {}, bare = !!opts && opts.rows === false;
     let oid = 0, rid = 0, bid = 0;
     course.ids.forEach((eid, ei) => {
       const e = course.edges[eid], rnd = Base.random(Base.hash(seed >>> 0, ei, 0xad7a));
@@ -131,10 +142,10 @@
         }
         s += gap;
       }
-      Object.freeze(list);
+      rows[eid] = Object.freeze(bare ? [] : list);
       Object.freeze(blist);
     });
-    return { rows, boxes, rowCount: rid, boxCount: bid };
+    return { rows, boxes, rowCount: bare ? 0 : rid, boxCount: bid };
   }
 
   // ───────────────────────── 토끼와 입력 ─────────────────────────
@@ -163,7 +174,7 @@
   }
 
   // 방 경기: 토끼 한 마리의 상태를 숫자 목록으로 줄여 보내고(packCar) 받는 쪽이 되살린다(unpackCar). 조각 id 는 번호로, 참·거짓은 비트로 적는다.
-  const CAR_KEYS = ["s", "d", "theta", "v", "gauge", "stored", "boostT", "keyT", "draftT", "fallT", "stall", "falls", "assist", "t", "rank", "prog"];
+  const CAR_KEYS = ["s", "d", "theta", "v", "gauge", "stored", "boostT", "keyT", "draftT", "cool", "fallT", "stall", "falls", "assist", "t", "rank", "prog"];
   const CAR_FLAGS = ["drifting", "deep", "scraping", "done"];
   const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
   const EXT_FLAGS = ["air", "cut", "rel", "glide", "jHeld", "iHeld", "bHeld", "dirty", "faced"];
@@ -201,13 +212,14 @@
   // ───────────────────────── 경기 ─────────────────────────
 
   class Race {
-    // options: { seed, course(KartCourse.build 의 결과), players: [{ id, assist(0 끔 · 1 약하게 · 2 켬) }], line, layout, history(늦은 입력을 되돌려 인정할 것인가) }
+    // options: { seed, course(KartCourse.build 의 결과), players: [{ id, assist(0 끔 · 1 약하게 · 2 켬) }], line, layout, rows(false 면 장애물 줄 없이), history(늦은 입력을 되돌려 인정할 것인가) }
     constructor(options) {
       const o = options || {};
       this.seed = o.seed >>> 0;
       this.course = o.course;
       this.line = o.line || Line.solve(this.course);
-      this.layout = o.layout || layout(this.course, this.seed);
+      this.bare = o.rows === false;   // 장애물 줄이 없는 맵(순수 주행): 흐름을 벌 곳이 없으므로 늘 가득인 것으로 치고, 막을 것이 없는 방울은 사탕으로 바꿔 준다
+      this.layout = o.layout || layout(this.course, this.seed, { rows: o.rows });
       this.rows = this.layout.rows;
       this.boxes = this.layout.boxes;
       const players = o.players || [], grid = Course.grid(this.course, players.length);
@@ -243,12 +255,18 @@
     // 그 토끼의 속도 상한(m/s): 흐름 단계, 순위별 맞바람, 부스터, 넘어짐, 로켓
     speedOf(car) {
       const x = car.ext;
-      if (x.rocketT > 0) return RULES.rocketSpeed;
+      if (x.rocketT > 0) return ADV.rocketSpeed;
       const wind = this.runners.length >= ADV.headwindMinPlayers && this.tick >= ADV.headwindFrom ? (ADV.headwind[car.rank] || 0) : 0;
-      let v = RULES.baseSpeed + Math.max(0, Math.min(x.flow, RULES.flowMax - wind)) * RULES.flowStep + Math.min(RULES.slipMax, RULES.slipPerMeter * Pack.gapToLeader(car, this.order) * this.course.ref) * ADV.slipScale;
+      let v = ADV.baseSpeed + Math.max(0, Math.min(this.bare ? RULES.flowMax : x.flow, RULES.flowMax - wind)) * ADV.flowStep + Math.min(RULES.slipMax, RULES.slipPerMeter * Pack.gapToLeader(car, this.order) * this.course.ref) * ADV.slipScale;
       if (car.boostT > 0) v += DRIVE.boostAdd;
-      if (x.stumbleT > 0) v = Math.min(v, RULES.stumbleSpeed);
+      if (x.stumbleT > 0) v = Math.min(v, ADV.stumbleSpeed);
       return v;
+    }
+
+    // 쿨타임 부스터가 돌아오기까지의 시간(초): 1위가 가장 길고 꼴찌가 가장 짧다
+    coolFor(car) {
+      const n = this.runners.length;
+      return ADV.cooldown[0] + (ADV.cooldown[1] - ADV.cooldown[0]) * (n > 1 ? (car.rank || 0) / (n - 1) : 0);
     }
 
     // 넘어짐·추락의 시간(틱): 뒤 순위일수록 짧다(기본 경기와 같은 식)
@@ -362,8 +380,15 @@
 
       // 뒤따라가기·부스터·이동(kart 모듈)
       Pack.draft(car, this.cars, PACK);
+      const coolWas = car.cool;
       const b = Boost.step(car, held && !wasFalling, BOOST);
-      if (b === 1) { x.used += 1; this.emit(ev, "boost", r, t, {}); }
+      if (b === 1) {
+        // 쿨타임 부스터를 쓴 것이면(쿨타임이 새로 적혔다) 다시 쓰기까지의 시간을 순위에 맞춘다: 뒤처질수록 짧다
+        const free = car.cool > coolWas;
+        if (free) car.cool = this.coolFor(car);
+        x.used += 1;
+        this.emit(ev, "boost", r, t, { free });
+      }
       const before = car.edge;
       const what = Drive.step(car, { steer, drift: b === 2 && !x.air }, this.course, this.env, tune);
       if (what === "fall") { this.emit(ev, "fall", r, t, {}); return; }
@@ -436,7 +461,7 @@
       if (x.shieldT > 0) { x.shieldT = 0; this.emit(ev, "block", r, t, { ref: o.id }); return; }
       x.flow = 0;
       x.stumbles += 1;
-      car.v = Math.min(car.v, RULES.stumbleSpeed);
+      car.v = Math.min(car.v, ADV.stumbleSpeed);
       x.stumbleT = this.relief(car, RULES.stumbleTicks, RULES.stumbleRankRelief);
       if (x.air) { x.vy = Math.min(x.vy, 0); x.airV = Math.min(x.airV, car.v); }
       this.emit(ev, "stumble", r, t, { ref: o.id, kind: o.type, how: o.type === "arch" ? "bonk" : o.type === "wall" ? "bounce" : "trip" });
@@ -446,8 +471,9 @@
     pickItem(r, box) {
       const row = Pack.tuning(ADV.itemTable, Pack.gapToLeader(r.car, this.order));
       let roll = Base.hash(this.seed, box.id, r.index, 0x17e3) % 100;
-      for (let i = 0; i < row.length; i++) { if (roll < row[i]) return i; roll -= row[i]; }
-      return 0;
+      let pick = 0;
+      for (let i = 0; i < row.length; i++) { if (roll < row[i]) { pick = i; break; } roll -= row[i]; }
+      return this.bare && ADV.itemNames[pick] === "shield" ? ADV.itemNames.indexOf("candy") : pick;
     }
 
     useItem(r, t, ev) {
@@ -518,5 +544,5 @@
 
   function createRace(options) { return new Race(options); }
 
-  return Object.freeze({ RULES: ADV, DRIVE, FLY, PHASES, layout, rowParts, createRace, cleanInput, packInput, unpackInput, packCar, unpackCar });
+  return Object.freeze({ RULES: ADV, DRIVE, FLY, BOOST, PHASES, layout, rowParts, createRace, cleanInput, packInput, unpackInput, packCar, unpackCar });
 });

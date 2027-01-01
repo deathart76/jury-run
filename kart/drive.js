@@ -55,7 +55,7 @@
     return Object.assign({
       edge: null, s: 0, d: 0, theta: 0, v: 0,
       drifting: false, deep: false, scraping: false,
-      gauge: 0, stored: 0, boostT: 0, keyT: -1, draftT: 0,   // 부스터(boost.js 가 돌린다)
+      gauge: 0, stored: 0, boostT: 0, keyT: -1, draftT: 0, cool: 0,   // 부스터(boost.js 가 돌린다). cool 은 쿨타임 부스터가 돌아오기까지 남은 시간(초)
       fallT: 0, stall: 0, falls: 0,
       assist: 2, done: false, t: 0, ext: {}
     }, opts || {});

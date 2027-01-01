@@ -20,6 +20,8 @@
   const SKILLS = Line.skills(8);
   const ASSIST = Object.freeze([0, 0, 0, 1, 1, 2, 2, 2]);   // 등급별 조향 보조(0 끔 · 1 약하게 · 2 켬). 아래 단계일수록 켠다
   const MARGIN = A.body + 0.15;                              // 장애물 가장자리에서 띄우는 옆 거리(m). 두 장애물에 걸치지 않게 한 칸 안으로 들어선다
+  // 빨라진 만큼 멀리 본다: 기본 경기 봇의 시야(m)는 그 경기의 속도(가득일 때 11m/s)에 맞춘 값이라, 이 모드의 속도 비율만큼 늘린다(알아차리는 시간은 그대로)
+  const SIGHT = Adv.DRIVE.cruise / (RULES.baseSpeed + RULES.flowMax * RULES.flowStep);
   const HERE = {};
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -116,6 +118,15 @@
       if (car.s >= p) { P.done = true; b.hold = how === "tap" ? 2 : RULES.tapMaxTicks + 3; }
     }
 
+    // 앞에 있는 가장 가까운 장애물 줄까지의 거리(m). 이 조각에 더 없으면 다음 조각의 첫 줄까지 잰다(갈림이면 고른 길). 없으면 Infinity
+    function rowAhead(car, x, side) {
+      const here = race.rows[car.edge][x.ri];
+      if (here) return here.s - car.s;
+      const e = course.edges[car.edge], next = e.fork ? e.fork[side ? 1 : 0] : e.to;
+      const first = next !== null && next !== undefined ? race.rows[next][0] : null;
+      return first ? e.length - car.s + first.s : Infinity;
+    }
+
     function think(b, r, t) {
       const o = b.out, car = r.car, x = car.ext;
       o.steer = 0; o.boost = false; o.jump = false; o.item = false;
@@ -132,11 +143,14 @@
       // 장애물 줄이 가깝거나 떠 있는 동안에는 미끄러지기와 부스터 쓰기를 참는다(옆 자리와 빠르기가 흔들리면 걸린다).
       // 아래 세 단계는 더 조심한다: 부스터가 끝나기 전에 닿을 줄이 있으면 쓰지 않는다(빨라지면 늦게 알아차려 뛰지 못한다)
       const lead = b.grade >= 5 ? (car.v + Adv.DRIVE.boostAdd) * 1.7 + 2 : vs * 1.3 + 2;
-      b.memo.calm = x.air || (!!row && row.s - car.s < lead);
+      b.memo.calm = x.air || rowAhead(car, x, b.memo.side) < lead;
+      // 쿨타임 부스터: 준비됐으면 자동 조종이 쓸 수 있게 알리고, 갈림에 닿을 즈음 돌아와 있을 것이면 짧은 길을 고를 때 하나로 센다
+      b.memo.ready = Adv.BOOST.cooldown > 0 && !(car.cool > 0);
+      b.memo.extra = Adv.BOOST.cooldown > 0 && !(car.cool > 3.5) ? 1 : 0;
       const c = Line.control(car, line, course, b.skill, b.rnd, b.memo, Adv.DRIVE);
       o.steer = c.steer; o.boost = c.held;
       if (car.fallT > 0) return o;
-      if (row && row.s - car.s <= b.prof.sight) handle(b, car, x, row, vs, t);
+      if (row && row.s - car.s <= b.prof.sight * SIGHT) handle(b, car, x, row, vs, t);
       else if (b.memo.bias) b.memo.bias *= 0.9;   // 볼 줄이 없으면 기준 선으로 돌아간다
       if (b.hold > 0) { b.hold -= 1; o.jump = true; }
 

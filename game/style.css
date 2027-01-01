@@ -2762,16 +2762,18 @@ h2[tabindex="-1"]:focus {
   width: 84px;
   height: 84px;
   border-radius: 50%;
-  background: #fff3c4;
+  /* 쿨타임이 도는 동안은 남은 만큼(--cd: 1 → 0)이 어두운 부채꼴로 보이고, 끝나면 밝은 노랑이 된다 */
+  background: conic-gradient(#c9bc97 calc(var(--cd, 0) * 1turn), #fff3c4 0);
   border: 3px solid var(--run-ink);
   box-shadow: 0 4px 0 var(--run-ink);
   color: var(--run-ink);
   font-weight: 800;
   touch-action: none;
 }
+.run-boost.is-ready { background: #ffe066; }
 .run-boost.is-down { transform: translateY(3px); box-shadow: 0 1px 0 var(--run-ink); }
 .run-boost small { font-size: 11px; font-weight: 750; }
-.run-boost span { font-size: 22px; line-height: 1; }
+.run-boost span { font-size: 20px; line-height: 1.1; }
 .run-assist {
   position: absolute;
   left: max(12px, env(safe-area-inset-left));
