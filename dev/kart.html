@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>kart 시험 주행</title>
+<!-- kart/ 모듈만으로 도는 시험 주행 화면(advance-plan.md 3부). 회색 상자 차와 색 없는 길로 손맛(조향 속도, 바깥 밀림, 미끄러지기)을 본다.
+     게임의 캐릭터·아이템·맵을 쓰지 않는다. 내 차 하나와 자동 조종 일곱 대가 시험용 코스(kart/sample.js)를 달린다. -->
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe6f0; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #hud { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(10px, env(safe-area-inset-top)); font-size: 14px; line-height: 1.5; color: #1d2433; background: rgba(255, 255, 255, 0.82); padding: 8px 12px; border-radius: 10px; white-space: pre; pointer-events: none; }
+  #help { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); max-width: 46vw; font-size: 12px; line-height: 1.5; color: #1d2433; background: rgba(255, 255, 255, 0.82); padding: 8px 12px; border-radius: 10px; word-break: keep-all; pointer-events: none; }
+  #big { position: fixed; left: 0; right: 0; top: 30%; text-align: center; font-size: 64px; font-weight: 800; color: #1d2433; pointer-events: none; }
+  #boost { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); width: 88px; height: 88px; border-radius: 50%; border: 2px solid #1d2433; background: #ffd65a; font: inherit; font-weight: 700; touch-action: none; }
+  #boost:focus-visible { outline: 3px solid #2b6cff; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="시험 주행 화면. 왼쪽·오른쪽 화살표로 조향하고 Shift 로 부스터를 쓴다"></canvas>
+<div id="hud" role="status"></div>
+<div id="help">← → (A D) 조향 · Shift 또는 스페이스: 부스터(짧게 누르면 쓰기, 길게 누르면 굽은 길에서 미끄러지기) · 1 · 2 · 3: 조향 보조 끔 · 약하게 · 켬 · R: 다시 · 폰: 화면을 좌우로 끌어 조향, 오른쪽 아래 단추가 부스터</div>
+<div id="big"></div>
+<button id="boost" type="button" aria-label="부스터">부스터</button>
+<script src="../vendor/three.min.js"></script>
+<script src="../base/sim.js"></script>
+<script src="../kart/course.js"></script>
+<script src="../kart/drive.js"></script>
+<script src="../kart/boost.js"></script>
+<script src="../kart/pack.js"></script>
+<script src="../kart/line.js"></script>
+<script src="../kart/ribbon-mesh.js"></script>
+<script src="../kart/sample.js"></script>
+<script>
+(function () {
+  "use strict";
+  const Base = window.JuryBase, Course = window.KartCourse, Drive = window.KartDrive, Boost = window.KartBoost, Pack = window.KartPack, Line = window.KartLine;
+  const DT = 1 / 60, N = 8, COUNT = 3;
+  const course = Course.build(window.KartSample.course), line = Line.solve(course), skills = Line.skills(N);
+  const canvas = document.getElementById("view"), hud = document.getElementById("hud"), big = document.getElementById("big");
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#dfe6f0");
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a93a6, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+  sun.position.set(30, 60, 20);
+  scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600);
+  // 코스의 공간은 z 가 앞(출발 방향)이다. three.js 는 -z 가 앞이므로 z 를 뒤집어 놓는다.
+  const ribbon = window.KartRibbonMesh.build(THREE, course);
+  ribbon.group.scale.z = -1;
+  scene.add(ribbon.group);
+  const TINT = ["#e2574c", "#8b8fa3", "#7f889c", "#737c90", "#677084", "#5b6478", "#4f586c", "#434c60"];   // 내 차만 색이 있다
+  const boxes = TINT.map(c => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 1.5), new THREE.MeshLambertMaterial({ color: c })); scene.add(m); return m; });
+
+  let cars, memos, rnds, ranked, tick, startAt, acc, last, finished, order, lastFork;
+  const input = { left: false, right: false, boost: false, drag: 0, dragging: false, pressedAt: -1 };
+  function resetInput() { input.left = input.right = input.boost = false; input.drag = 0; input.dragging = false; }
+  function restart() {
+    const grid = Course.grid(course, N);
+    cars = grid.map((g, i) => Drive.create(Object.assign({ assist: i === 0 ? 2 : [0, 0, 0, 1, 1, 2, 2, 2][i] }, g)));
+    memos = cars.map(() => Line.memo());
+    rnds = cars.map((_, i) => Base.random((Date.now() + i * 7919) >>> 0));
+    ranked = []; tick = 0; acc = 0; last = performance.now(); finished = 0; order = []; lastFork = "";
+    startAt = performance.now() + COUNT * 1000;
+    input.pressedAt = -1;
+  }
+
+  function stepOnce() {
+    Pack.rank(cars, course, ranked);
+    for (let i = 0; i < N; i++) {
+      const car = cars[i];
+      if (car.done) continue;
+      Pack.draft(car, cars);
+      let steer, held;
+      if (i === 0) { steer = input.dragging ? input.drag : (input.right ? 1 : 0) - (input.left ? 1 : 0); held = input.boost; }
+      else { const c = Line.control(car, line, course, skills[i], rnds[i], memos[i]); steer = c.steer; held = c.held; }
+      const b = Boost.step(car, held);
+      const ev = Drive.step(car, { steer, drift: b === 2 }, course, null);
+      if (i === 0 && (ev === "left" || ev === "right")) lastFork = ev === "left" ? "왼쪽 길" : "오른쪽 길";
+      if (car.done) { car.finishT = tick + 1; order.push(i); finished++; }
+    }
+    tick++;
+  }
+
+  const P = {}, F = new THREE.Vector3(), look = new THREE.Vector3();
+  function draw() {
+    cars.forEach((car, i) => {
+      const w = Course.toWorld(course, car, P), box = boxes[i];
+      box.position.set(w.x, w.y + 0.3 - (car.fallT > 0 ? (1.5 - car.fallT) * 4 : 0), -w.z);
+      box.rotation.y = -(w.psi + car.theta);
+    });
+    const me = Course.toWorld(course, cars[0], P);
+    F.set(Math.sin(me.psi), 0, -Math.cos(me.psi));
+    camera.position.set(me.x - F.x * 8, me.y + 4.2, -me.z - F.z * 8);
+    look.set(me.x + F.x * 8, me.y + 1, -me.z + F.z * 8);
+    camera.lookAt(look);
+    renderer.render(scene, camera);
+  }
+
+  function text() {
+    const me = cars[0];
+    const state = me.done ? "도착 " + (me.finishT / 60).toFixed(2) + "초 · " + (order.indexOf(0) + 1) + "위" : me.fallT > 0 ? "떨어짐 — 돌아오는 중" : me.drifting ? (me.deep ? "미끄러지는 중(깊이)" : "미끄러지는 중") : me.scraping ? "난간을 긁는 중" : me.boostT > 0 ? "부스터!" : "";
+    hud.textContent = "순위 " + ((me.rank || 0) + 1) + " / " + N + "   시간 " + (tick / 60).toFixed(1) + "초\n" +
+      "속도 " + me.v.toFixed(1) + " m/s\n" +
+      "부스터 " + "●".repeat(me.stored) + "○".repeat(Boost.TUNE.max - me.stored) + "  게이지 " + Math.round(Math.min(1, me.gauge) * 100) + "%\n" +
+      "조향 보조 " + ["끔", "약하게", "켬"][me.assist] + (lastFork ? "   갈림: " + lastFork : "") + (state ? "\n" + state : "");
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+    const left = (startAt - now) / 1000;
+    if (left > 0) { big.textContent = String(Math.ceil(left)); last = now; }
+    else {
+      if (tick === 0 && input.pressedAt >= 0) { Boost.start(cars[0], (input.pressedAt - startAt) / 1000); input.pressedAt = -1; }   // 출발 부스트: 신호 앞뒤로 누른 시각을 본다
+      big.textContent = now - startAt < 700 ? "출발!" : finished === N ? "끝 — R 로 다시" : "";
+      acc += Math.min(0.1, (now - last) / 1000);
+      last = now;
+      let guard = 0;
+      while (acc >= DT && guard++ < 8) { stepOnce(); acc -= DT; }
+    }
+    draw();
+    text();
+  }
+
+  // 입력: 키, 끌기(조향), 단추(부스터). 포커스를 잃으면 모두 놓는다(눌린 채 남지 않게)
+  const pressBoost = on => { if (on && !input.boost && performance.now() < startAt + 250) input.pressedAt = performance.now(); input.boost = on; };
+  window.addEventListener("keydown", e => {
+    if (e.code === "ArrowLeft" || e.code === "KeyA") input.left = true;
+    else if (e.code === "ArrowRight" || e.code === "KeyD") input.right = true;
+    else if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "Space") { pressBoost(true); e.preventDefault(); }
+    else if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") cars[0].assist = Number(e.code.slice(5)) - 1;
+    else if (e.code === "KeyR") restart();
+  });
+  window.addEventListener("keyup", e => {
+    if (e.code === "ArrowLeft" || e.code === "KeyA") input.left = false;
+    else if (e.code === "ArrowRight" || e.code === "KeyD") input.right = false;
+    else if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "Space") pressBoost(false);
+  });
+  window.addEventListener("blur", resetInput);
+  let dragId = null, dragX = 0;
+  canvas.addEventListener("pointerdown", e => { if (dragId === null) { dragId = e.pointerId; dragX = e.clientX; input.dragging = true; input.drag = 0; } });
+  canvas.addEventListener("pointermove", e => { if (e.pointerId === dragId) input.drag = Math.max(-1, Math.min(1, (e.clientX - dragX) / 60)); });
+  const endDrag = e => { if (e.pointerId === dragId) { dragId = null; input.dragging = false; input.drag = 0; } };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  const button = document.getElementById("boost");
+  button.addEventListener("pointerdown", e => { pressBoost(true); e.preventDefault(); });
+  button.addEventListener("pointerup", () => pressBoost(false));
+  button.addEventListener("pointercancel", () => pressBoost(false));
+  button.addEventListener("pointerleave", () => pressBoost(false));
+
+  restart();
+  requestAnimationFrame(frame);
+  window.KartDev = { get cars() { return cars; }, course, restart };   // 확인용
+})();
+</script>
+</body>
+</html>
