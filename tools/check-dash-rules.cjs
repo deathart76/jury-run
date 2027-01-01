@@ -1652,6 +1652,252 @@ function botRace(seed, options) {
   }
 }
 
+// ── 15단계: 레인별 난이도 ──
+// 단계(1~5)를 준 경기는 레인마다 다른 장애물 목록으로 달린다. 1·2단계는 덜어내고, 4·5단계는 울타리를 창틀로 바꾸고 예고를 줄인다.
+// 값은 모두 RULES.stage* 에서 읽는다(작업 순서 15단계 확정안: review/round42/_USER_REQUEST_difficulty.md).
+{
+  // 울타리 하나짜리 짧은 코스로 두 토끼를 달리게 한다(a: 그 단계, b: 3단계 대조군).
+  const stageRace = extra => Core.createRace(Object.assign({
+    seed: 7, players: [{ id: "a" }, { id: "b" }], course: courseOf([["hurdle", 60]], 200),
+    hazards: false, countdown: 0, shuffleLanes: false
+  }, extra));
+  const idle = () => ({ jump: false, item: false });
+  // 1·2단계의 덜어내기 단위: 푸딩은 그 조각(piece)의 끝까지가 한 단위다(푸딩만 빼면 뒤의 구덩이를 넘을 수 없다).
+  const unitsOf = base => {
+    const out = [];
+    for (let i = 0; i < base.length;) {
+      let j = i + 1;
+      if (base[i].type === "tramp") while (j < base.length && base[j].piece === base[i].piece) j++;
+      out.push([i, j]);
+      i = j;
+    }
+    return out;
+  };
+  // 덜어낸 첫 울타리의 자리(코스에서는 hurdle). 없으면 -1.
+  const firstOffHurdle = (course, list) => {
+    for (let i = 0; i < list.length; i++) if (list[i].off && course.obstacles[i].type === "hurdle") return i;
+    return -1;
+  };
+  // 두 토끼가 s 를 넘을 때까지 아무것도 누르지 않고 돌린다. 끝나면 발생한 사건 목록.
+  const runPast = (race, ids, s) => {
+    const events = [];
+    for (let i = 0; i < 2000 && ids.some(id => race.byId.get(id).s < s); i++) {
+      const inputs = {};
+      for (const id of ids) inputs[id] = idle();
+      for (const e of race.step(inputs)) events.push(e);
+    }
+    return events;
+  };
+
+  // 1. 단계를 주지 않은 경기와 모두 3단계로 준 경기는 같은 경기다(봇이 조종하는 여덟 명, 매 틱 스냅숏 비교).
+  {
+    const roster = Bots.roster();
+    const third = {};
+    for (const p of roster) third[p.id] = 3;
+    let diff = null;
+    for (const seed of [1, 2, 3]) {
+      const A = Core.createRace({ seed, players: roster });
+      const B = Core.createRace({ seed, players: roster, stages: third });
+      const ca = Bots.createController(seed, roster, A.course), cb = Bots.createController(seed, roster, B.course);
+      let sa = A.snapshot(), sb = B.snapshot();
+      for (let i = 0; i < 600 && diff === null; i++) {
+        A.step(ca.inputs(sa)); B.step(cb.inputs(sb));
+        sa = A.snapshot(); sb = B.snapshot();
+        if (JSON.stringify(sa) !== JSON.stringify(sb)) diff = { seed, tick: i };
+      }
+    }
+    check("레인별 난이도: 모두 3단계로 준 경기는 단계를 주지 않은 경기와 매 틱 같다", diff === null, diff);
+  }
+
+  // 2. 단계 목록은 코스와 길이·순서·id·자리가 같다(덜어낸 자리·바꾼 자리도 자리를 지킨다).
+  {
+    const bad = { length: 0, place: 0 };
+    for (let seed = 1; seed <= 50; seed++) {
+      const course = Core.generateCourse(seed);
+      for (const st of [1, 2, 4, 5]) {
+        const list = Core.stageObstacles(course, st);
+        if (list.length !== course.obstacles.length) bad.length++;
+        for (let i = 0; i < Math.min(list.length, course.obstacles.length); i++) {
+          const a = list[i], b = course.obstacles[i];
+          if (a.id !== b.id || a.s !== b.s || a.end !== b.end) bad.place++;
+        }
+      }
+    }
+    check("레인별 난이도: 단계 목록은 코스와 길이·순서·자리가 같다(시드 50개)", bad.length === 0 && bad.place === 0, bad);
+  }
+
+  // 3. 1·2단계에 남은 것은 코스의 같은 객체이고, 덜어낸 자리를 뺀 목록은 지나갈 수 있다(부분집합이라 원래 지나갈 수 있다).
+  {
+    const bad = { object: 0, notPassable: 0 };
+    for (let seed = 1; seed <= 100; seed++) {
+      const course = Core.generateCourse(seed);
+      for (const st of [1, 2]) {
+        const list = Core.stageObstacles(course, st);
+        for (let i = 0; i < list.length; i++) if (!list[i].off && list[i] !== course.obstacles[i]) bad.object++;
+        if (!Core.validateCourse({ obstacles: list.filter(o => !o.off) }).ok) bad.notPassable++;
+      }
+    }
+    check("레인별 난이도: 1·2단계에 남은 것은 코스의 같은 객체이고, 덜어낸 자리를 뺀 목록은 지나갈 수 있다(시드 100개)", bad.object === 0 && bad.notPassable === 0, bad);
+  }
+
+  // 4. 1단계에 남는 종류는 정해진 것뿐이다(짧게 뛰는 종류를 뺀다).
+  {
+    const kinds = RULES.stageKinds[1];
+    const unexpected = new Set();
+    for (let seed = 1; seed <= 100; seed++) {
+      const course = Core.generateCourse(seed);
+      for (const o of Core.stageObstacles(course, 1)) if (!o.off && !kinds[o.type]) unexpected.add(o.type);
+    }
+    check("레인별 난이도: 1단계에 남는 종류는 정해진 것뿐이다", unexpected.size === 0, [...unexpected]);
+  }
+
+  // 5. 1·2단계에서 남긴 것 사이의 간격: 단위의 시작이 앞 단위의 끝에서 stageGap 이상 떨어져 있다.
+  {
+    let bad = 0, closest = Infinity;
+    for (let seed = 1; seed <= 100; seed++) {
+      const course = Core.generateCourse(seed);
+      for (const st of [1, 2]) {
+        const list = Core.stageObstacles(course, st);
+        let lastEnd = -Infinity;
+        for (const [i, j] of unitsOf(course.obstacles)) {
+          if (list[i].off) continue;
+          if (lastEnd !== -Infinity) closest = Math.min(closest, course.obstacles[i].s - lastEnd);
+          if (!(course.obstacles[i].s - lastEnd >= RULES.stageGap[st])) bad++;
+          lastEnd = course.obstacles[j - 1].end;
+        }
+      }
+    }
+    check("레인별 난이도: 1·2단계에 남긴 것 사이는 stageGap 이상 떨어져 있다", bad === 0, { bad, closest });
+  }
+
+  // 6. 푸딩 단위는 통째로 남거나 통째로 빠진다.
+  {
+    const bad = [];
+    for (let seed = 1; seed <= 100; seed++) {
+      const course = Core.generateCourse(seed), base = course.obstacles;
+      for (const st of [1, 2]) {
+        const list = Core.stageObstacles(course, st);
+        for (const [i, j] of unitsOf(base)) {
+          if (base[i].type !== "tramp") continue;
+          for (let k = i; k < j; k++) if (!!list[k].off !== !!list[i].off) { bad.push({ seed, st, id: list[k].id }); break; }
+        }
+      }
+    }
+    check("레인별 난이도: 푸딩 단위는 통째로 남거나 통째로 빠진다", bad.length === 0, bad.slice(0, 3));
+  }
+
+  // 7. 4·5단계의 바꾼 자리: 울타리를 창틀로 바꾼 새 객체이고, 나머지는 코스의 같은 객체다. 바꾼 목록도 지나갈 수 있다.
+  {
+    const bad = { wrong: 0, object: 0 }, notPassable = { 4: 0, 5: 0 }, fewer = 0;
+    let changed = { 4: 0, 5: 0 };
+    for (let seed = 1; seed <= 100; seed++) {
+      const course = Core.generateCourse(seed);
+      for (const st of [4, 5]) {
+        const list = Core.stageObstacles(course, st);
+        const W = Core.SHAPES.window;
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i], b = course.obstacles[i];
+          if (!a.upgraded) { if (a !== b) bad.object++; continue; }
+          changed[st]++;
+          if (!(b.type === "hurdle" && a.type === "window" && a.u0 === W.u0 && a.u1 === W.u1 && a.id === b.id && a.s === b.s && a.end === b.end && a.h0 === b.h0 && a.h1 === b.h1)) bad.wrong++;
+        }
+        if (!Core.validateCourse({ obstacles: list }).ok) notPassable[st]++;
+      }
+      if (Core.stageObstacles(course, 5).filter(o => o.upgraded).length < Core.stageObstacles(course, 4).filter(o => o.upgraded).length) fewer++;
+    }
+    check("레인별 난이도: 4·5단계에 바뀐 자리는 울타리를 창틀로 바꾼 것이고 나머지는 코스의 같은 객체다(시드 100개)", bad.wrong === 0 && bad.object === 0, bad);
+    check("레인별 난이도: 바꾼 목록도 지나갈 수 있다(시드 100개)", notPassable[4] === 0 && notPassable[5] === 0, notPassable);
+    check("레인별 난이도: 5단계가 4단계보다 적게 바꾸지 않는다", fewer === 0 && changed[5] > changed[4], { changed, fewer });
+  }
+
+  // 8. 결정적: 같은 시드로 코스를 두 번 만들면 단계 목록도 같다.
+  {
+    let bad = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const first = Core.generateCourse(seed), second = Core.generateCourse(seed);
+      for (const st of [1, 2, 4, 5]) if (JSON.stringify(Core.stageObstacles(first, st)) !== JSON.stringify(Core.stageObstacles(second, st))) bad++;
+    }
+    check("레인별 난이도: 같은 시드로 만든 코스는 같은 단계 목록을 낸다", bad === 0, bad);
+  }
+
+  // 9. 덜어낸 자리에서는 걸리지 않는다. 3단계 토끼가 그 자리에서 걸리는 것이 이 검사의 대조군이다.
+  {
+    const race = stageRace({ stages: { a: 1, b: 3 } });
+    const list = race.stageList(race.byId.get("a"));
+    const at = firstOffHurdle(race.course, list);
+    const ref = "o" + (at < 0 ? -1 : list[at].id);
+    const events = at < 0 ? [] : runPast(race, ["a", "b"], race.course.obstacles[at].end + 2);
+    const tripped = id => events.some(e => e.type === "stumble" && e.id === id && e.ref === ref);
+    check("레인별 난이도: 덜어낸 자리에서는 걸리지 않는다(3단계 토끼는 그 자리에서 걸린다)", at >= 0 && tripped("b") && !tripped("a"), { at, ref, a: tripped("a"), b: tripped("b") });
+  }
+
+  // 10. 덜어낸 자리의 흐름: credit 인 자리를 지나는 틱에 흐름이 1 오르고, 그 자리의 clear 사건은 나지 않는다.
+  {
+    const race = stageRace({ players: [{ id: "a" }], stages: { a: 1 } });
+    const r = race.byId.get("a");
+    const list = race.stageList(r);
+    const at = list.findIndex(o => o.off && o.credit);
+    let crossed = null;
+    for (let i = 0; i < 2000 && crossed === null; i++) {
+      const before = r.flow, oi = r.oi;
+      const events = race.step({ a: idle() });
+      if (r.oi !== oi) crossed = { index: oi, before, after: r.flow, events: events.map(e => e.type + ":" + e.ref) };
+    }
+    const ok = !!crossed && at >= 0 && crossed.index === at && crossed.before < RULES.flowMax &&
+      crossed.after === crossed.before + 1 && !crossed.events.includes("clear:o" + list[at].id);
+    check("레인별 난이도: credit 인 덜어낸 자리를 지나면 흐름이 1 오르고 clear 사건은 없다", ok, crossed);
+  }
+
+  // 11. 예고 시간: 그 방해물이 걸치는 레인 가운데 가장 너그러운 단계 값을 쓴다.
+  {
+    const race = stageRace({ stages: { a: 1, b: 5 } });
+    const a = race.byId.get("a"), b = race.byId.get("b");
+    check("레인별 난이도: 예고 시간 배수는 그 레인의 단계를 따른다(섞이면 너그러운 쪽)",
+      race.warnScale([b.lane]) === RULES.stageWarn[5] && race.warnScale([a.lane, b.lane]) === 1,
+      { only5: race.warnScale([b.lane]), both: race.warnScale([a.lane, b.lane]) });
+    const staged = race.spawn("meteor", { lanes: [b.lane], s: 100, sEnd: 103, target: b.id }, race.tick, RULES.meteorWarn, RULES.meteorTicks);
+    const plain = Core.createRace({ seed: 7, players: [{ id: "a" }], course: courseOf([["hurdle", 60]], 200), hazards: false, countdown: 0, shuffleLanes: false });
+    const plainWarn = plain.spawn("meteor", { lanes: [plain.runners[0].lane], s: 100, sEnd: 103, target: "a" }, 0, RULES.meteorWarn, RULES.meteorTicks);
+    check("레인별 난이도: 5단계 레인의 유성은 예고가 짧고, 단계를 주지 않은 경기는 그대로다",
+      staged.start - staged.warnFrom === Math.round(RULES.meteorWarn * RULES.stageWarn[5]) && plainWarn.start - plainWarn.warnFrom === RULES.meteorWarn,
+      { staged: staged.start - staged.warnFrom, plain: plainWarn.start - plainWarn.warnFrom });
+  }
+
+  // 12. 스냅숏은 단계를 준 경기에만 stage 를 싣는다(3단계인 토끼도 값은 실린다).
+  {
+    const mixed = stageRace({ stages: { a: 4, b: 3 } }).snapshot();
+    const plain = stageRace({}).snapshot();
+    check("레인별 난이도: 스냅숏은 단계를 준 경기에만 stage 를 싣는다",
+      mixed.players[0].stage === 4 && mixed.players[1].stage === 3 && !("stage" in plain.players[0]) && !("stage" in plain.players[1]),
+      { mixed: mixed.players.map(p => p.stage), plain: plain.players.map(p => p.stage) });
+  }
+
+  // 13. 틀린 단계 값은 3단계로 달린다.
+  {
+    const bad = [];
+    for (const v of [0, 6, "2", 2.5, null]) {
+      const race = stageRace({ stages: { a: v, b: 3 } });
+      if (race.runners.some(r => r.stage !== 3)) bad.push({ v, stages: race.runners.map(r => r.stage) });
+    }
+    check("레인별 난이도: 틀린 단계 값은 3단계로 달린다", bad.length === 0, bad);
+  }
+
+  // 14. 늦은 입력으로 되돌려도 단계는 그대로이고, 덜어낸 자리에서 걸리지 않는다.
+  {
+    const race = stageRace({ stages: { a: 1, b: 3 }, history: true });
+    const a = race.byId.get("a");
+    const list = race.stageList(a);
+    const at = firstOffHurdle(race.course, list);
+    const ref = "o" + (at < 0 ? -1 : list[at].id);
+    for (let i = 0; i < 2000 && a.s < 55; i++) race.step({ a: idle(), b: idle() });
+    const applied = race.applyLate("a", { tick: race.tick - 3, jump: false });
+    const events = at < 0 ? [] : runPast(race, ["a", "b"], race.course.obstacles[at].end + 2);
+    check("레인별 난이도: 늦은 입력으로 되돌려도 단계와 덜어낸 자리가 그대로다",
+      at >= 0 && applied && a.stage === 1 && !events.some(e => e.type === "stumble" && e.id === "a" && e.ref === ref),
+      { at, applied, stage: a.stage });
+  }
+}
+
 console.log("규칙 검사: 통과 " + passed + "건, 실패 " + failures.length + "건");
 for (const f of failures) console.log("  실패: " + f);
 process.exit(failures.length ? 1 : 0);

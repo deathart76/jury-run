@@ -2,6 +2,8 @@
 // 화면 없는 대전 시뮬레이션. 실력이 다른 봇 8명을 매번 함께 출발시킨다.
 // 실행: node tools/dash-simulate.cjs [판수=1000] [시작시드=1] [결과파일] [워커수]
 // 환경 변수 AFK=단계(0~7) 를 주면 그 단계의 봇이 아무것도 누르지 않는다(무반응 참가자 측정).
+// 환경 변수 STAGES=on 이면 레인별 난이도(단계 1~5) 검증 모드로 돈다. 참가자 5명(단계 1~5, 봇 등급 7·5·4·2·0, 반응 700·500·300·140·80ms)만 돌리고 단계별 표 하나를 낸다.
+// STAGES=base 는 같은 5명이지만 단계를 주지 않은 기준선(기능을 끈 상태)이다. STAGES 모드는 합격 판정도 결과 파일도 쓰지 않고 종료 코드 0 이다.
 const { Worker, isMainThread, parentPort, workerData } = require("node:worker_threads");
 const { availableParallelism } = require("node:os");
 const { writeFileSync } = require("node:fs");
@@ -15,10 +17,22 @@ const MAPID = process.env.MAP || "";
 const MAP = MAPID ? require("../dash/maps.js").get(MAPID) : null;
 if (MAPID && !MAP) { console.error("없는 맵: " + MAPID); process.exit(2); }
 const AFK = process.env.AFK === undefined || process.env.AFK === "" ? null : Number(process.env.AFK);
+// 레인별 난이도 검증 모드. on 이면 단계를 주고, base 는 같은 참가자로 단계만 빼서 잰다. 둘 다 아닌 값은 주지 않은 것으로 본다.
+const STAGES = process.env.STAGES === "on" || process.env.STAGES === "base" ? process.env.STAGES : "";
+
+// 레인별 난이도(단계 1~5) 검증용 참가자. 단계가 높을수록 코스가 어렵고, 그 레인에는 더 잘하는 봇(등급 숫자가 작다)이 붙는다.
+// 반응 시간은 등급표의 값을 쓰지 않고 여기서 직접 준다(단계와 등급은 서로 다른 축이라 섞지 않는다).
+const STAGE_PLAYERS = Object.freeze([
+  Object.freeze({ id: "stage-1", stage: 1, grade: 7, reactionMs: 700 }),
+  Object.freeze({ id: "stage-2", stage: 2, grade: 5, reactionMs: 500 }),
+  Object.freeze({ id: "stage-3", stage: 3, grade: 4, reactionMs: 300 }),
+  Object.freeze({ id: "stage-4", stage: 4, grade: 2, reactionMs: 140 }),
+  Object.freeze({ id: "stage-5", stage: 5, grade: 0, reactionMs: 80 })
+]);
 
 // 참가 순서(동점 판정에 쓰인다)를 시드로 섞는다. 출발 레인은 코어가 시드로 섞는다.
 function shuffledRoster(seed) {
-  const roster = Bots.roster();
+  const roster = STAGES ? STAGE_PLAYERS.map(p => Object.assign({}, p)) : Bots.roster();
   const random = Core.random((seed ^ 0x925acdd3) >>> 0);
   for (let i = roster.length - 1; i >= 1; i--) {
     const j = Math.floor(random() * (i + 1));
@@ -31,9 +45,15 @@ function simulate(seed) {
   const roster = shuffledRoster(seed);
   const grade = new Map(roster.map(p => [p.id, p.grade]));
   // 우승자가 정해진 뒤에도 나머지가 들어올 때까지 달리게 해서 도착 간격을 잰다.
-  const race = Core.createRace(Object.assign({ seed, players: roster, continueAfterWin: true }, MAP ? { course: Core.generateCourse(seed, MAP.course) } : {}));
+  // STAGES=on 이면 참가자마다 그 레인의 단계를 경기에 넘긴다. base 는 넘기지 않아 예전과 같은 경기다.
+  const stages = STAGES === "on" ? Object.fromEntries(roster.map(p => [p.id, p.stage])) : null;
+  const race = Core.createRace(Object.assign({ seed, players: roster, continueAfterWin: true }, MAP ? { course: Core.generateCourse(seed, MAP.course) } : {}, stages ? { stages } : {}));
   const valid = Core.validateCourse(race.course).ok;
-  const control = Bots.createController(seed, roster, race.course);
+  // 기준선(base)은 단계를 주지 않은 경기와 같아야 하므로 조종기 참가자에도 단계를 넣지 않는다(등급·반응 시간만 준다).
+  const contestants = STAGES ? roster.map(p => STAGES === "on"
+    ? { id: p.id, grade: p.grade, stage: p.stage, reactionMs: p.reactionMs }
+    : { id: p.id, grade: p.grade, reactionMs: p.reactionMs }) : roster;
+  const control = Bots.createController(seed, contestants, race.course);
   const leaders = [];                 // 초마다의 선두
   const items = {};
   const rocket = new Map();           // 로켓을 쓴 순간의 순위
@@ -41,6 +61,7 @@ function simulate(seed) {
   const hazards = {};
   const statuses = {};                // 상태이상 종류별 횟수
   const hitBy = new Map(roster.map(p => [p.id, 0]));   // 토끼별로 당한 상태이상
+  const tripEvents = new Map(roster.map(p => [p.id, { pitFall: 0, stumble: 0 }]));   // 토끼별 사건 수(추락·넘어짐). 단계 모드 표에 쓴다
   const afkId = AFK === null ? null : roster.find(p => p.grade === AFK).id;
   let snap = race.snapshot();
   let winner = null, reason = null, winTime = null, climaxAt = null;
@@ -64,6 +85,7 @@ function simulate(seed) {
         hitBy.set(e.id, hitBy.get(e.id) + 1);
       } else if (e.type === "hazardWarn" && winner === null) hazards[e.hazard] = (hazards[e.hazard] || 0) + 1;
       else if (e.type === "climax") climaxAt = e.tick * DT;
+      else if (e.type === "pitFall" || e.type === "stumble") { const trip = tripEvents.get(e.id); if (trip) trip[e.type] += 1; }
     }
     for (const p of snap.players) {
       if (rocket.has(p.id) && p.state !== "rocket") {
@@ -96,6 +118,7 @@ function simulate(seed) {
     hazards,
     statuses,
     places,
+    tripEvents: Object.fromEntries(tripEvents),
     rocketGain,
     signature: JSON.stringify(race.runners.map(r => [r.id, r.s, r.finishTime, r.stumbles, r.falls]))
   };
@@ -133,8 +156,50 @@ const quant = (a, q) => { const s = sortNum(a); return s.length ? s[Math.min(s.l
 const round = (x, n) => x === null || x === undefined ? null : Math.round(x * 10 ** (n === undefined ? 2 : n)) / 10 ** (n === undefined ? 2 : n);
 const pct = (a, b) => b ? round(a / b * 100, 1) : null;
 
+// 레인별 난이도(STAGES) 모드의 표. 단계마다 승률이 20%(5명이면 무작위 기준)에서 얼마나 벗어나는지만 본다.
+// 8명용 합격 기준도, 결과 파일도 쓰지 않는다.
+function printStages(results) {
+  const n = results.length;
+  const rows = STAGE_PLAYERS.map(p => ({ id: p.id, stage: p.stage, grade: p.grade, reactionMs: p.reactionMs, wins: 0, pitFalls: 0, stumbles: 0, finishSum: 0, finishCount: 0 }));
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const byGrade = new Map(rows.map(r => [r.grade, r]));
+  for (const r of results) {
+    if (r.winner !== null && byId.has(r.winner)) byId.get(r.winner).wins += 1;
+    for (const [id, trip] of Object.entries(r.tripEvents)) {
+      const row = byId.get(id);
+      if (!row) continue;
+      row.pitFalls += trip.pitFall;
+      row.stumbles += trip.stumble;
+    }
+    for (const [g, t] of r.finishTimes) { const row = byGrade.get(g); if (row && t !== null) { row.finishSum += t; row.finishCount += 1; } }
+  }
+  const head = ["단계", "봇(반응ms·등급)", "승률(%)", "20%와 차이(%p)", "추락/판", "넘어짐/판", "평균 도착(초)"];
+  const width = [4, 16, 8, 14, 7, 9, 12];
+  const line = cells => cells.map((c, i) => (i < 2 ? String(c).padEnd(width[i]) : String(c).padStart(width[i]))).join(" | ");
+  console.log("레인별 난이도 5단계 검증(" + STAGES + "): 대전 " + n + "판 (시드 " + results[0].seed + "~" + results[results.length - 1].seed + ", 워커 " + workers + "개)");
+  console.log(line(head));
+  let outside = 0;
+  for (const row of rows) {
+    const win = round(row.wins / n * 100, 1);
+    const diff = round(win - 20, 1);
+    if (win < 17 || win > 23) outside += 1;
+    console.log(line([
+      row.stage,
+      row.reactionMs + "ms·등급 " + row.grade,
+      win + "%",
+      (diff >= 0 ? "+" : "") + diff.toFixed(1),
+      round(row.pitFalls / n, 2),
+      round(row.stumbles / n, 2),
+      row.finishCount ? round(row.finishSum / row.finishCount, 1) : "-"
+    ]));
+  }
+  console.log("17~23% 밖: " + outside + "개");
+  process.exit(0);
+}
+
 runAll().then(results => {
   results.sort((a, b) => a.seed - b.seed);
+  if (STAGES) { printStages(results); return; }   // 단계 모드는 표만 내고 끝난다(합격 판정·결과 파일 없음, 종료 코드 0)
   const n = results.length;
   const durations = results.map(r => r.duration).filter(x => x !== null);
   const wins = Array(8).fill(0);

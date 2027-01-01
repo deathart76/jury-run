@@ -47,7 +47,9 @@
       return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random());
     };
     const bots = new Map(contestants.map((c, ci) => [c.id, {
-      profile: profiles[c.grade === undefined ? 0 : c.grade],
+      // 반응 시간은 참가자 목록에서 따로 줄 수 있다(레인별 난이도의 단계 검증용. 등급표의 값과 섞지 않는다: 단계는 1~5, 등급은 0~7 로 서로 다른 것이다)
+      profile: Number.isFinite(c.reactionMs) ? Object.freeze(Object.assign({}, profiles[c.grade === undefined ? 0 : c.grade], { reactionMs: c.reactionMs })) : profiles[c.grade === undefined ? 0 : c.grade],
+      list: Core.stageObstacles(course, c.stage || 3),   // 이 봇의 레인이 보는 장애물 목록(레인별 난이도. 단계를 주지 않으면 코스의 목록 그대로다)
       hold: 0,
       plan: null,
       memo: new Map(),      // 장애물별로 한 번만 뽑는 값(오차, 실수 여부)
@@ -69,10 +71,11 @@
     // 지금 눈에 보이는 장애물: 코스에 고정된 것과, 알아차린 뒤의 방해물.
     function visible(bot, p, snap) {
       const list = [];
-      const obstacles = course.obstacles;
+      const obstacles = bot.list;
       while (bot.next < obstacles.length && obstacles[bot.next].end < p.s - 2) bot.next++;
       for (let i = bot.next; i < obstacles.length && obstacles[i].s < p.s + bot.profile.sight; i++) {
         const o = obstacles[i];
+        if (o.off) continue;   // 이 레인에서 덜어낸 자리
         // 시야에 들어온 틱부터 방해물과 같은 지연(reactionMs + 0.15초)이 지나야 알아차린다. bot.next 전진 조건은 그대로 둔다.
         let at = bot.seenObs.get(o.id);
         if (at === undefined) { at = snap.tick + Math.ceil((bot.profile.reactionMs / 1000 + 0.15) * HZ); bot.seenObs.set(o.id, at); }
@@ -186,7 +189,9 @@
             }
           } else if (!z && snap.tick >= bot.dashAt) {
             // 평지: 다음 장애물이 멀 때만 가속을 쓴다
-            const o = course.obstacles[bot.next];
+            let ni = bot.next;
+            while (ni < bot.list.length && bot.list[ni].off) ni++;   // 덜어낸 자리는 건너뛴다
+            const o = bot.list[ni];
             if (!o || o.s - p.s > 20) { out.up = true; bot.dashAt = snap.tick + Core.RULES.dashWait + Math.ceil(random() * 2 * HZ); }
           }
         }
@@ -241,8 +246,8 @@
           // 주사위는 스턴이 나올 수 있어 앞 10m 안에 장애물이 없을 때만 쓴다(실력 단계와 무관하게 같은 기준이다).
           let blocked = false;
           if (p.item === "dice") {
-            for (const o of course.obstacles) {
-              if (o.end < p.s) continue;
+            for (const o of bot.list) {
+              if (o.off || o.end < p.s) continue;
               if (o.s > p.s + 10) break;
               blocked = true; break;
             }

@@ -324,6 +324,8 @@
   let model = null, selfId = null, seed = 0, timer = 0;
   // 방장이 고른 맵. 'random' 이면 판마다 시드로 하나를 고른다(DashMaps.pick). 페이지가 열려 있는 동안 기억한다.
   let mapChoice = 'random';
+  // 레인별 난이도(15단계)의 배정: ok 는 확정된 배정({ stages: { 자리 번호: 단계 }, sig }), ask 는 투표 중인 제안({ stages, by, name, yes: [찬성한 id], sig }). 없으면 null.
+  let plan = { ok: null, ask: null };
   let roomMap = 'random';   // 참가·관전: 방장이 고른 맵(방 정보로 받는다)
   const mapLabel = (id) => { const m = window.DashMaps.list.find((x) => x.id === id); return m ? m.name : '무작위'; };
   // 고른 맵의 한 줄 설명(dash/maps.js 의 trait). 무작위면 시작할 때 정해진다고 알린다.
@@ -386,7 +388,7 @@
   // 다음 판 코스를 미리 만들어 달라고 경기 화면에 알린다. 같은 시드·레인 수면 경기 화면이 알아서 넘어간다.
   function prepareNext() {
     if (!model || !isHost() || typeof api.onPrepare !== 'function') return;
-    api.onPrepare({ seed, count: model.runners().length, map: mapFor(seed) });
+    api.onPrepare({ seed, count: model.runners().length, map: mapFor(seed), stages: model.runners().map((x) => stageOf(x.seat)) });
   }
   function render() {
     if (!model) return;
@@ -394,7 +396,10 @@
     el('roster').replaceChildren(...model.seats.map(seatRow));
     // 방장은 맵 고르기 상자로 보고, 참가·관전은 이 줄에서 방장이 고른 맵을 본다.
     el('capacity').textContent = '달리는 토끼 ' + runners + ' · 사람 ' + people + ' · 레인 ' + runners + '개' + (host ? '' : ' · 맵 ' + mapLabel(roomMap));
-    el('mapTrait').textContent = mapTrait(host ? mapChoice : roomMap);
+    if (host) checkPlan();   // 달리는 자리가 바뀌었으면 난이도 배정을 푼다
+    el('mapTrait').textContent = mapTrait(host ? mapChoice : roomMap) + planLine();
+    el('planBtn').classList.toggle('has-ask', !!plan.ask);
+    if (el('planState')) { if (el('planList').dataset.sig !== runnerSig()) fillPlanList(); paintPlan(); }   // 배정 창이 열려 있으면 함께 고친다
     el('seatTools').classList.toggle('hidden', !host);
     el('mapPickBox').classList.toggle('hidden', !host);
     el('fillBots').disabled = !model.seats.some((s) => s.kind === 'empty');
@@ -462,6 +467,7 @@
   const roomInfo = () => ({
     mode: model.mode,
     map: mapChoice,   // 참가자가 시작 전에 어느 맵인지 알게 한다('random' 이면 시작할 때 정해진다)
+    plan,             // 레인별 난이도의 배정과 제안(참가자 화면에 그대로 보인다)
     seats: model.seats.map((s) => (s.kind === 'human' ? { seat: s.seat, kind: 'human', id: s.id, name: s.name, host: s.host === true, ready: s.ready === true }
       : s.kind === 'bot' ? { seat: s.seat, kind: 'bot', id: s.id, name: s.name, level: s.level } : { seat: s.seat, kind: 'empty' })),
   });
@@ -476,6 +482,7 @@
     if (!room || !Array.isArray(room.seats) || room.seats.length !== SEATS) return;
     model.mode = 'room';
     roomMap = typeof room.map === 'string' ? room.map : 'random';
+    plan = readPlan(room.plan);
     room.seats.forEach((r, i) => {
       if (r && r.kind === 'human') model.seats[i] = { seat: i, kind: 'human', id: String(r.id), name: String(r.name || '').slice(0, 12), host: r.host === true, ready: r.ready === true, since: 0, character: (r.id === selfId ? myCharacter : characters.get(r.id)) || { kind: 'rabbit' } };
       else if (r && r.kind === 'bot' && r.level >= 1 && r.level <= SEATS) model.seats[i] = { seat: i, kind: 'bot', id: 'bot-' + (i + 1), name: BOT_NAMES[i], level: r.level };
@@ -548,6 +555,9 @@
         if (seat) { seat.character = character; if (UI.current() === 'room') stage.sync(model, selfId); }
       },
       onInput: (id, i) => { if (typeof api.onInput === 'function') api.onInput(id, i); },
+      // 레인별 난이도: 참가자의 제안과 투표를 받는다(결과는 render 가 방 정보로 나눈다). 받아들이면 참, 아니면 알릴 문구를 돌려준다
+      onPlan: (id, stages) => { const answer = proposePlan(id, stages); render(); return answer; },
+      onVote: (id, on) => { const answer = votePlan(id, on); render(); return answer; },
       onRoom: (room, id) => {
         entered = true;
         waiting('');
@@ -578,6 +588,7 @@
 
   function open(request) {
     model = createModel(() => Date.now());
+    plan = { ok: null, ask: null };   // 새 대기실은 배정 없이 시작한다
     characters.clear();
     myCharacter = request.character || { kind: 'rabbit' };
     net = null; roomCode = ''; hideCode = false;
@@ -661,6 +672,106 @@
     el(id).checked = UI.read(key) !== 'off';
     el(id).onchange = () => UI.save(key, el(id).checked ? 'on' : 'off');
   });
+  // ── 레인별 난이도(15단계): 배정안 제안과 과반 동의 (확정안: review/round42/_USER_REQUEST_difficulty.md 10절) ──
+  // 달리는 사람 누구나 배정안(자리마다 1~5단계, 3단계가 지금의 코스)을 제안하고, 달리는 사람의 과반(floor(n/2)+1)이 찬성하면 확정된다.
+  // 확정되지 않으면 모두 3단계로 달린다. 달리는 자리가 바뀌면 배정과 제안이 풀린다. 봇과 관전자는 제안·투표하지 않는다.
+  // 상태는 방장이 갖고 방 정보에 실어 나눈다(plan). 참가자는 net.plan·net.vote 로 방장에게 알린다.
+  const STAGE_WORD = ['', '1단계 · 가장 쉬움', '2단계 · 쉬움', '3단계 · 기본', '4단계 · 어려움', '5단계 · 가장 어려움'];
+  const runnerSig = () => model.runners().map((x) => x.seat + (x.kind === 'human' ? 'h' + x.id : 'b')).join('|');
+  const planNeed = () => Math.floor(model.humans().length / 2) + 1;
+  const planYes = () => (plan.ask ? plan.ask.yes.filter((id) => model.find(id)).length : 0);
+  const stageOf = (seat) => (plan.ok && plan.ok.stages[seat]) || 3;
+  function settlePlan() {
+    const ask = plan.ask;
+    if (!ask || planYes() < planNeed()) return;
+    // 모두 3단계인 배정이 확정되면 배정이 없는 것과 같다
+    plan.ok = Object.values(ask.stages).every((v) => v === 3) ? null : { stages: ask.stages, sig: ask.sig };
+    plan.ask = null;
+  }
+  function proposePlan(id, stages) {
+    const who = model && model.find(id);
+    if (!who) return '달리는 참가자만 제안할 수 있어요.';
+    const clean = {};
+    for (const x of model.runners()) { const v = stages && typeof stages === 'object' ? stages[x.seat] : 0; clean[x.seat] = Number.isInteger(v) && v >= 1 && v <= 5 ? v : 3; }
+    plan.ask = { stages: clean, by: id, name: who.name, yes: [id], sig: runnerSig() };   // 제안한 사람은 찬성한 것으로 센다
+    settlePlan();
+    return true;
+  }
+  function votePlan(id, on) {
+    if (!plan.ask) return '지금 제안된 배정이 없어요.';
+    if (!model || !model.find(id)) return '달리는 참가자만 투표할 수 있어요.';
+    plan.ask.yes = plan.ask.yes.filter((x) => x !== id);
+    if (on) plan.ask.yes.push(id);
+    settlePlan();
+    return true;
+  }
+  // 달리는 자리가 바뀌었으면 배정과 제안을 푼다(방장만 판단한다. 참가자는 방 정보로 받는다)
+  function checkPlan() {
+    const sig = runnerSig();
+    if (plan.ok && plan.ok.sig !== sig) plan.ok = null;
+    if (plan.ask && plan.ask.sig !== sig) plan.ask = null;
+    settlePlan();   // 사람이 줄어 찬성이 과반이 된 경우
+  }
+  const planLine = () => (plan.ask ? ' · 난이도 제안 중(찬성 ' + planYes() + '/' + planNeed() + ')' : plan.ok ? ' · 난이도: 레인별 배정 확정' : '');
+  // 방장이 보낸 배정을 읽는다(형식이 틀린 값은 버린다)
+  function readPlan(w) {
+    const stages = (o) => { const out = {}; if (o && typeof o === 'object') for (const k of Object.keys(o)) { const seat = Number(k), v = o[k]; if (Number.isInteger(seat) && seat >= 0 && seat < SEATS && Number.isInteger(v) && v >= 1 && v <= 5) out[seat] = v; } return out; };
+    const ok = w && w.ok && typeof w.ok === 'object' ? { stages: stages(w.ok.stages), sig: String(w.ok.sig || '') } : null;
+    const ask = w && w.ask && typeof w.ask === 'object' ? { stages: stages(w.ask.stages), by: String(w.ask.by || ''), name: String(w.ask.name || '').slice(0, 12), yes: Array.isArray(w.ask.yes) ? w.ask.yes.map(String).slice(0, SEATS) : [], sig: String(w.ask.sig || '') } : null;
+    return { ok, ask };
+  }
+  // 배정 창의 목록: 달리는 자리마다 이름과 단계 고르기. 관전자는 보기만 한다
+  function fillPlanList() {
+    const box = el('planList'), me = model.find(selfId);
+    box.dataset.sig = runnerSig();
+    box.replaceChildren(...model.runners().map((x) => {
+      const li = document.createElement('li'), name = document.createElement('span'), pick = document.createElement('select');
+      name.textContent = (x.seat + 1) + '번 ' + x.name;
+      pick.dataset.seat = String(x.seat);
+      pick.setAttribute('aria-label', x.name + '의 난이도');
+      pick.disabled = !me;
+      for (let v = 1; v <= 5; v++) { const o = document.createElement('option'); o.value = String(v); o.textContent = STAGE_WORD[v]; pick.appendChild(o); }
+      pick.value = String((plan.ask && plan.ask.stages[x.seat]) || stageOf(x.seat));
+      li.append(name, pick);
+      return li;
+    }));
+  }
+  function paintPlan() {
+    const state = el('planState');
+    if (!state || !model) return;
+    const me = model.find(selfId), mine = !!(plan.ask && plan.ask.yes.includes(selfId));
+    const names = (st) => model.runners().map((x) => x.name + ' ' + (st[x.seat] || 3) + '단계').join(', ');
+    state.textContent = plan.ask
+      ? plan.ask.name + ' 님의 제안 — ' + names(plan.ask.stages) + '. 찬성 ' + planYes() + '명, 확정에 필요한 수 ' + planNeed() + '명.'
+      : plan.ok ? '확정된 배정 — ' + names(plan.ok.stages) + '.' : '지금은 모두 기본 코스(3단계)로 달려요.';
+    el('planVote').classList.toggle('hidden', !plan.ask || !me);
+    el('planVote').setAttribute('aria-pressed', String(mine));
+    el('planVote').textContent = mine ? '찬성 취소' : '찬성';
+    el('planPropose').classList.toggle('hidden', !me);
+  }
+  function openPlan() {
+    if (!model) return;
+    UI.dialog(
+      '<h2>레인별 난이도</h2>' +
+        '<p>토끼마다 코스의 난이도를 다르게 할 수 있어요. 3단계가 기본 코스이고 1단계가 가장 쉬워요. 달리는 사람의 과반이 찬성하면 확정되고, 확정되지 않으면 모두 기본 코스로 달려요.</p>' +
+        '<ul class="plan-list" id="planList"></ul>' +
+        '<p class="plan-state" id="planState" role="status"></p>' +
+        '<div class="plan-actions"><button class="primary" id="planPropose">이 배정을 제안</button><button class="secondary" id="planVote" aria-pressed="false">찬성</button></div>',
+    );
+    fillPlanList();
+    paintPlan();
+    el('planPropose').onclick = () => {
+      const stages = {};
+      el('planList').querySelectorAll('select').forEach((x) => { stages[Number(x.dataset.seat)] = Number(x.value); });
+      // 방에 참가한 사람은 방장에게 알리고, 방장이 나눠 주는 방 정보로 화면이 바뀐다
+      if (net && !isHost()) net.plan(stages); else { proposePlan(selfId, stages); render(); }
+    };
+    el('planVote').onclick = () => {
+      const on = !(plan.ask && plan.ask.yes.includes(selfId));
+      if (net && !isHost()) net.vote(on); else { votePlan(selfId, on); render(); }
+    };
+  }
+  el('planBtn').onclick = openPlan;
   el('mapPick').onchange =() => { mapChoice = el('mapPick').value; prepareNext(); render(); };   // render 가 방 정보를 다시 나눠 준다(참가자에게 맵이 보인다)
   el('start').onclick = () => {
     if (!isHost() || !model.startState().ok) return;
@@ -668,10 +779,11 @@
     // 이 판에 쓴 뒤 곧바로 다음 판 것을 뽑는다(경기 화면이 닫히고 대기실로 돌아오면 그 시드로 다시 미리 만든다).
     const used = seed;
     seed = (crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0;
-    const request = { seed: used, map: mapFor(used), mode: model.mode, self: selfId, players: model.players() };
+    // 레인별 난이도: 확정된 배정이 있으면 참가자마다 단계를 싣는다(없으면 모두 3단계 = 지금의 코스)
+    const request = { seed: used, map: mapFor(used), mode: model.mode, self: selfId, players: model.players().map((p) => Object.assign(p, { stage: stageOf(p.seat) })) };
     api.last = request;
     // 방이면 모두에게 시작을 알린다. 캐릭터는 이미 나눠 가졌으므로 명단에는 싣지 않는다.
-    if (net) { net.start({ seed: used, map: request.map, mode: model.mode, players: request.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, color: p.color, bot: p.bot, grade: p.grade })) }); return; }
+    if (net) { net.start({ seed: used, map: request.map, mode: model.mode, players: request.players.map((p) => ({ id: p.id, name: p.name, seat: p.seat, color: p.color, bot: p.bot, grade: p.grade, stage: p.stage })) }); return; }
     if (typeof api.onStart === 'function' && api.onStart(request) === true) return;
     // 경기 화면(11단계)이 붙기 전의 안내.
     el('gameSoon').textContent = '경기 화면은 아직 만드는 중이에요. 넘길 준비는 됐어요: 달리는 토끼 ' + request.players.length + '마리(사람 ' + request.players.filter((p) => !p.bot).length + ', 봇 ' + request.players.filter((p) => p.bot).length + '), 레인 ' + request.players.length + '개.';

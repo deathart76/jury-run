@@ -234,6 +234,16 @@
     climaxFrom: 425,
     climaxGap: 6,
 
+    // ── 레인별 난이도(작업 순서 15단계. 확정안: review/round42/_USER_REQUEST_difficulty.md) ──
+    // 단계는 1~5 이고 3 이 지금의 코스 그대로다. 경기를 만들 때 참가자마다 준다(createRace 의 stages). 주지 않으면 모두 3단계다.
+    // 1·2단계는 장애물을 덜어낸다(부분집합이라 다시 검증하지 않아도 지나갈 수 있다). 4·5단계는 울타리 위에 가로대를 얹어 창틀로 바꾸고(정밀도)
+    // 방해물 예고를 줄인다(혼합). 값은 5인 경기(단계별 1명)에서 인당 승률 20±3%p 가 되도록 시뮬레이션으로 맞춘다. 칸 0 은 쓰지 않는다.
+    stageGap: [0, 12, 11.5, 0, 0, 0],          // 그 단계에 남기는 장애물 사이의 최소 간격(m). 1단계 12m = 14m/s 에서 857ms, 2단계 11.5m = 821ms
+    stageKinds: [null, { wall: true, arch: true, pit: true, tramp: true }, null, null, null, null],   // 그 단계에 남기는 종류(null 이면 모두). 1단계는 짧게 뛰는 종류(울타리·고리·창틀·말뚝)를 뺀다
+    stageCredit: [0, 100, 100, 0, 0, 0],       // 덜어낸 자리를 지날 때 깨끗한 통과로 쳐 주는 비율(%). 덜어낸 레인이 흐름(속도)에서 밀리지 않게 한다
+    stageUpgrade: [0, 0, 0, 0, 50, 100],       // 울타리를 창틀로 바꾸는 비율(%)
+    stageAim: [1, 1, 1, 1, 1.5, 4],            // 방해물이 겨냥할 토끼를 고를 때 순위 비중에 곱하는 값(4·5단계를 더 자주 노린다)
+    stageWarn: [1, 1, 1, 1, 0.8, 0.6],         // 방해물 예고 시간에 곱하는 값(그 방해물이 걸치는 레인들 가운데 가장 너그러운 값을 쓴다)
     lateTicks: 12,
 
     // 코스 검사 기준.
@@ -509,6 +519,55 @@
     return { ok: failures.length === 0, failures };
   }
 
+  // 레인별 난이도(15단계): 그 단계의 장애물 목록을 돌려준다. course.obstacles 와 길이·순서·id 가 같다.
+  //   덜어낸 자리는 { off: true, credit }(자리만 남는다), 바꾼 자리는 새 객체(upgraded: true)다. 3단계와 모르는 값은 course.obstacles 그대로다.
+  // 난수를 쓰지 않는다: 코스의 시드와 장애물 번호의 해시로만 정한다. 같은 코스·같은 단계면 언제나 같은 목록이다(한 번 만들어 코스에 붙여 둔다).
+  // 규칙(advance)·봇·그리기가 모두 이 함수 하나에서 목록을 받는다(그림과 판정이 같은 자료를 본다).
+  const STAGE_LISTS = new WeakMap();
+  function stageObstacles(course, stage) {
+    const st = stage | 0;
+    if (!(st >= 1 && st <= 5) || st === 3) return course.obstacles;
+    let made = STAGE_LISTS.get(course);
+    if (!made) { made = {}; STAGE_LISTS.set(course, made); }
+    if (made[st]) return made[st];
+    const base = course.obstacles, seed = course.seed >>> 0, n = base.length;
+    let list;
+    if (st < 3) {
+      // 덜어내기. 단위로 남기거나 뺀다: 푸딩은 그 조각의 끝까지가 한 단위다(푸딩만 빼면 뒤의 구덩이를 넘을 수 없다).
+      const kinds = RULES.stageKinds[st], gap = RULES.stageGap[st];
+      const keep = new Array(n).fill(false);
+      let lastEnd = -Infinity;
+      for (let i = 0; i < n;) {
+        let j = i + 1;
+        if (base[i].type === "tramp") while (j < n && base[j].piece === base[i].piece) j++;
+        let allowed = true;
+        for (let k = i; k < j; k++) if (kinds && !kinds[base[k].type]) allowed = false;
+        if (allowed && base[i].s - lastEnd >= gap) { for (let k = i; k < j; k++) keep[k] = true; lastEnd = base[j - 1].end; }
+        i = j;
+      }
+      list = base.map((o, i) => keep[i] ? o : Object.freeze({ id: o.id, type: "off", off: true, s: o.s, end: o.end, piece: o.piece, credit: Base.hash(seed, o.id, 0x51a9e) % 100 < RULES.stageCredit[st] }));
+    } else {
+      // 올리기: 울타리 위에 가로대를 얹어 창틀로 바꾼다(아래턱은 울타리와 같다). 바꾼 목록을 풀이기로 다시 검사하고, 못 지나가는 자리는 되돌린다.
+      const up = o => Object.freeze(Object.assign({}, o, { type: "window", u0: SHAPES.window.u0, u1: SHAPES.window.u1, upgraded: true }));
+      list = base.map(o => o.type === "hurdle" && Base.hash(seed, o.id, 0x4f7c1) % 100 < RULES.stageUpgrade[st] ? up(o) : o);
+      const at = new Map(base.map((o, i) => [o.id, i]));
+      for (let guard = 0; guard < 16; guard++) {
+        const res = validateCourse({ obstacles: list });
+        if (res.ok) break;
+        // 실패한 장애물 자신과, 그 앞 12m 안에서 바꾼 것을 되돌린다(앞 장애물의 착지가 다음 이륙 창을 깎는다)
+        let undone = 0;
+        for (const f of res.failures) {
+          const fi = at.get(f.obstacle);
+          if (fi === undefined) continue;
+          for (let i = fi; i >= 0 && base[fi].s - base[i].end < 12; i--) if (list[i].upgraded) { list[i] = base[i]; undone++; }
+        }
+        if (!undone) { list = base.slice(); break; }   // 어느 것 때문인지 못 찾으면 모두 되돌린다(3단계와 같아진다)
+      }
+    }
+    made[st] = Object.freeze(list);
+    return made[st];
+  }
+
   // 조각을 s 에서부터 놓는다. 부품 사이의 간격은 정해진 범위에서 매번 다르게 뽑는다(외운 박자가 통하지 않게).
   // widen 은 다시 뽑을 때마다 간격을 조금씩 넓히는 값(m).
   function placePiece(template, s, pieceIndex, rng, widen) {
@@ -782,6 +841,7 @@
       this.bandTaken = new Map();   // 폭이 있는 맵: 풍선 줄·공유구역마다 먼저 받은 토끼
       this.runners = opt.players.map((p, i) => createRunner(p.id, i, lanes[i]));
       this.byId = new Map(this.runners.map(r => [r.id, r]));
+      this.applyStages(opt.stages);
       if (this.byId.size !== n) throw Error("참가자 id가 겹칩니다.");
 
       this.tick = 0;
@@ -983,9 +1043,26 @@
       else this.stumble(r, t, ctx, ev, ref, how);
     }
 
+    // 레인별 난이도(15단계). stages: { 참가자 id: 1~5 }. 주지 않거나 값이 틀리면 3단계(지금의 코스)다.
+    applyStages(stages) {
+      this.staged = false;
+      for (const r of this.runners) {
+        const st = stages && Number.isInteger(stages[r.id]) && stages[r.id] >= 1 && stages[r.id] <= 5 ? stages[r.id] : 3;
+        r.stage = st;
+        if (st !== 3) this.staged = true;
+      }
+    }
+    stageList(r) { return r.stage === 3 || r.stage === undefined ? this.course.obstacles : stageObstacles(this.course, r.stage); }
+    // 방해물 예고에 곱하는 값: 걸치는 레인의 토끼들 가운데 가장 너그러운 값(쉬운 단계의 토끼가 옆 레인 때문에 손해 보지 않게)
+    warnScale(lanes) {
+      let k = 0;
+      for (const r of this.runners) if (!lanes || lanes.includes(r.lane)) k = Math.max(k, RULES.stageWarn[r.stage] || 1);
+      return k || 1;
+    }
+
     pitUnder(r, t) {
       // 넘을 차례인 구덩이뿐 아니라, 이미 지나온 구덩이도 본다(넉백으로 밀려 돌아가면 빠진다).
-      const list = this.course.obstacles;
+      const list = this.stageList(r);
       for (let i = Math.min(r.oi, list.length - 1); i >= 0; i--) {
         const o = list[i];
         if (o.end <= r.s) break;
@@ -1005,7 +1082,7 @@
       r.y = 0; r.vy = 0; r.push = 0; r.grounded = false; r.tumble = false; r.tramp = false;
       r.coyote = 0;
       // 넘을 차례였던 구덩이면 통과 점수를 주지 않는다(지나온 구덩이에 다시 빠진 것은 다음 장애물과 상관없다).
-      if (!crater && this.course.obstacles[r.oi] === pit) r.dirty = true;
+      if (!crater && this.stageList(r)[r.oi] === pit) r.dirty = true;
       r.falls += 1;
       this.emit(ev, "pitFall", r, t, { ref: (crater ? "h" : "o") + pit.id });
     }
@@ -1015,9 +1092,10 @@
       const drop = Math.sqrt(2 * RULES.rocketHeight / RULES.gravity);
       const a = r.s + RULES.rocketSpeed * drop * 0.7 - 1.2;
       const b = r.s + RULES.rocketSpeed * drop + 1.2;
-      for (const o of this.course.obstacles) {
+      for (const o of this.stageList(r)) {
         if (o.end < a) continue;
         if (o.s > b) break;
+        if (o.off) continue;   // 이 레인에서 덜어낸 자리
         if (o.type !== "tramp" && o.type !== "arch") return false;
       }
       for (const h of this.hazards) {
@@ -1212,7 +1290,7 @@
       if ((input.item || r.pendingItem) && r.item && r.rocketUntil === 0 && t >= r.stunUntil && !sliding) this.useItem(r, t, ctx, ev);
       r.pendingItem = false;
 
-      const obstacles = this.course.obstacles;
+      const obstacles = this.stageList(r);   // 이 토끼의 레인이 보는 장애물 목록(레인별 난이도. 3단계면 코스의 목록 그대로다)
 
       // 어깨싸움: 틱을 시작할 때 정해진 밀림을 받는다.
       if (ctx.bump) {
@@ -1406,6 +1484,13 @@
       const immune = stumbling || stunned || r.ghost || t < r.padGuardUntil;
       while (r.oi < obstacles.length) {
         const o = obstacles[r.oi];
+        if (o.off) {
+          // 이 레인에서는 덜어낸 자리다(레인별 난이도). 걸리지 않고 지나가기만 한다. 정해진 비율로 깨끗한 통과처럼 흐름이 붙는다(사건은 내지 않는다).
+          if (r.s - HALF < o.end) break;
+          if (o.credit && !immune) r.flow = Math.min(RULES.flowMax, r.flow + 1);
+          r.oi += 1; r.dirty = false; r.ghostObs = -1;
+          continue;
+        }
         if (o.type === "pit") {
           if (r.s >= o.end) { this.passStatic(r, t, o, ev, ctx, immune); continue; }
           break;
@@ -1703,6 +1788,8 @@
     }
 
     spawn(type, fields, t, warn, life) {
+      // 레인별 난이도: 그 방해물이 걸치는 레인의 단계에 따라 예고 시간이 줄어든다(4·5단계). 단계를 주지 않은 경기는 그대로다.
+      if (this.staged) warn = Math.max(ticks(0.3), Math.round(warn * this.warnScale(fields.lanes)));
       const h = Object.assign({ id: this.hazardSeq++, type, warnFrom: t, start: t + warn, end: t + warn + life }, fields);
       this.hazards.push(h);
       this.events.push({ type: "hazardWarn", id: null, tick: t, ref: "h" + h.id, hazard: type });
@@ -1747,7 +1834,10 @@
       const type = weights[Base.pickWeighted(weights.map(w => w[1]), rng())][0];
 
       // 겨냥할 순위. 인원이 적으면 앞쪽 확률만 쓴다.
-      const tgt = racing[Base.pickWeighted(RULES.hazardRank.slice(0, racing.length), rng())];
+      // 레인별 난이도: 4·5단계의 토끼를 더 자주 노린다(stageAim). 단계를 주지 않은 경기는 순위 비중 그대로다(난수도 같은 횟수만 쓴다).
+      const aim = RULES.hazardRank.slice(0, racing.length);
+      if (this.staged) for (let i = 0; i < aim.length; i++) aim[i] *= RULES.stageAim[racing[i].stage] || 1;
+      const tgt = racing[Base.pickWeighted(aim, rng())];
       const extra = rng();
       this.lastHazard = type;
 
@@ -1844,7 +1934,8 @@
           slowUntil: sec(r.slowUntil), bigJumpUntil: sec(r.bigJumpUntil), diceRoll: r.diceRoll,
           rows: r.ri,
           broke: r.broke.slice(),
-          finishTime: r.finishTime
+          finishTime: r.finishTime,
+          ...(this.staged ? { stage: r.stage } : null)   // 레인별 난이도를 준 경기에만 싣는다
         })),
         hazards: this.hazards.filter(h => t < h.end).map(h => ({
           id: h.id, type: h.type, band: !!h.band, lanes: h.lanes.slice(), s: h.s, length: h.sEnd - h.s,
@@ -1873,6 +1964,6 @@
     DT, HZ, RULES, SHAPES, PIECES, SECTIONS, terrainAt, deckAt, deckPadAt,
     random, ticks,
     arc, takeoffRanges, arcClear, needsJump, isBox, makeObstacle, hitPart, placePiece,
-    solve, generateCourse, validateCourse, createRace
+    solve, generateCourse, validateCourse, stageObstacles, createRace
   });
 });

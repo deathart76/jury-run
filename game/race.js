@@ -97,20 +97,37 @@
   }
   // 맵 아이디로 맵을 찾는다. 모르는 아이디(초안, 없는 값)는 기본 맵으로 달린다.
   const mapOf = (id) => window.DashMaps.list.find((m) => m.id === id) || window.DashMaps.get(window.DashMaps.DEFAULT);
-  function prepare(seed, count, mapId) {
+  // 레인별 난이도(15단계): 참가자 순서대로의 단계 목록에서, 예열·재사용을 가르는 열쇠와 레인 번호별 단계를 만든다.
+  // 모두 3단계(또는 목록 없음)면 열쇠는 빈 글자이고 레인별 단계는 null 이다(지금의 코스 그대로).
+  const cleanStage = (v) => (Number.isInteger(v) && v >= 1 && v <= 5 ? v : 3);
+  function stageKeyOf(stages, count) {
+    if (!Array.isArray(stages)) return '';
+    const list = Array.from({ length: count }, (_, i) => cleanStage(stages[i]));
+    return list.some((v) => v !== 3) ? list.join('') : '';
+  }
+  function laneStages(stages, lanes) {
+    if (!stageKeyOf(stages, lanes.count)) return null;
+    const out = [];
+    for (let i = 0; i < lanes.count; i++) out[lanes.first + i] = cleanStage(stages[i]);
+    return out;
+  }
+  function prepare(seed, count, mapId, stages) {
     if (game || starting || !Number.isInteger(seed) || !Number.isInteger(count) || count < 1 || count > RULES.lanes) return;
     const map = mapOf(mapId);
-    if (prep && prep.seed === seed && prep.count === count && prep.map === map) return;
+    const stageKey = stageKeyOf(stages, count);
+    if (prep && prep.seed === seed && prep.count === count && prep.map === map && prep.stageKey === stageKey) return;
     if (prep && prep.seed === seed && prep.map === map) {
-      // 같은 코스에 레인 수만 달라졌다. 코스는 남기고 길만 다시 만든다.
+      // 같은 코스에 레인 수나 레인별 난이도만 달라졌다. 코스는 남기고 길만 다시 만든다.
       if (prep.warm) warmEnd(prep.warm);
       if (prep.track) prep.track.dispose();
       prep.track = null; prep.plan = null; prep.warm = null; prep.count = count; prep.lanes = lanesFor(count);
+      prep.stageKey = stageKey; prep.stages = laneStages(stages, prep.lanes);
       prep.yields = 0; prep.yieldTotal = 0;   // R45 P3: 양보 예산을 되돌린다(안 하면 재예열이 한 번도 양보하지 않는다)
       clearTimeout(prep.timer);
     } else {
       dropPrep();
-      prep = { seed, count, map, lanes: lanesFor(count), course: null, plan: null, track: null, dead: false, timer: 0 };
+      prep = { seed, count, map, lanes: lanesFor(count), stageKey, stages: null, course: null, plan: null, track: null, dead: false, timer: 0 };
+      prep.stages = laneStages(stages, prep.lanes);
     }
     pump(prep, 250);
   }
@@ -128,7 +145,7 @@
       const map = p.map;
       try {
         if (!p.course) { p.course = window.DashCore.generateCourse(p.seed, map.course); mark('prep:course'); }
-        else if (!p.plan) { p.plan = window.DashTrack.layout(p.course, map, p.lanes); mark('prep:layout'); }
+        else if (!p.plan) { p.plan = window.DashTrack.layout(p.course, map, p.lanes, p.stages); mark('prep:layout'); }
         else if (!p.track) { p.track = window.DashTrack.build(THREE, p.plan, map); mark('prep:build'); }
         else if (!p.warm) { p.warm = warmPlan(p); }
         else if (!p.warm.done) { warmStep(p.warm); }
@@ -212,7 +229,7 @@
     if (plan.made) { plan.made.dispose(); plan.made = null; }
   }
   // 시작할 때 만들어 둔 것을 가져간다. 맞지 않는 것은 버린다.
-  function takePrep(seed, count, map) {
+  function takePrep(seed, count, map, stageKey) {
     const p = prep;
     prep = null;
     if (!p) return {};
@@ -221,7 +238,8 @@
     if (p.warm) warmEnd(p.warm);
     if (p.seed !== seed) { mark('prep:drop:seed'); if (p.track) p.track.dispose(); return {}; }
     if (p.map !== map) { mark('prep:drop:map'); if (p.track) p.track.dispose(); return {}; }   // 코스 성격이 맵마다 다를 수 있으므로 코스도 버린다
-    if (p.count !== count) { mark('prep:drop:count'); if (p.track) p.track.dispose(); return { course: p.course }; }
+    if (p.count !== count || p.stageKey !== stageKey) { mark('prep:drop:count');   // 레인 수나 레인별 난이도가 다르면 길을 다시 만든다(코스는 쓴다)
+ if (p.track) p.track.dispose(); return { course: p.course }; }
     return { course: p.course, plan: p.plan, track: p.track, lanes: p.lanes };
   }
 
@@ -256,7 +274,12 @@
     mark('skin');
 
     const players = request.players;
-    const ready = takePrep(request.seed, players.length, map);
+    // 레인별 난이도(15단계): 대기실에서 과반 동의로 확정한 배정이 참가자마다 실려 온다(players[].stage). 없으면 모두 3단계(지금의 코스)다.
+    const stageList = players.map((p) => cleanStage(p.stage));
+    const stageKey = stageKeyOf(stageList, players.length);
+    const stageOf = {};
+    players.forEach((p, i) => { stageOf[p.id] = stageList[i]; });
+    const ready = takePrep(request.seed, players.length, map, stageKey);
     let course = ready.course;
     if (course) mark('course:reuse');
     else {
@@ -266,7 +289,7 @@
       if (token !== startToken) return;
     }
     // 자리 번호 순으로 왼쪽 레인부터 선다. 참가·관전은 규칙을 돌리지 않는다(방장이 보내 주는 상태를 그린다).
-    const race = guest ? null : window.DashCore.createRace({ seed: request.seed, players: players.map((p) => ({ id: p.id })), course, shuffleLanes: false, continueAfterWin: true, history: !!net });   // 방 경기에서는 늦게 도착한 입력을 되돌려 계산할 기록을 켠다(계획서 4.7절)
+    const race = guest ? null : window.DashCore.createRace({ seed: request.seed, players: players.map((p) => ({ id: p.id })), course, shuffleLanes: false, continueAfterWin: true, history: !!net, stages: stageKey ? stageOf : undefined });   // 방 경기에서는 늦게 도착한 입력을 되돌려 계산할 기록을 켠다(계획서 4.7절)
     const first = race ? race.snapshot() : null;
     mark('race');
     // 길이 가진 레인 구간: 달리는 수만큼, 가운데부터(코어와 같은 식).
@@ -280,7 +303,7 @@
     if (plan) mark('layout:reuse');
     else {
       el('runBig').textContent = '길을 깔고 꾸미는 중…';
-      plan = window.DashTrack.layout(course, map, lanes);
+      plan = window.DashTrack.layout(course, map, lanes, laneStages(stageList, lanes));
       mark('layout');
       await nextPaint();
       if (token !== startToken) { return; }
@@ -296,7 +319,7 @@
     scene.fog = track.fog;
     scene.background = track.background;
     const bots = players.filter((p) => p.bot);
-    const control = race && bots.length ? window.DashBots.createController(request.seed, bots.map((p) => ({ id: p.id, grade: p.grade })), race.course) : null;
+    const control = race && bots.length ? window.DashBots.createController(request.seed, bots.map((p) => ({ id: p.id, grade: p.grade, stage: stageOf[p.id] })), race.course) : null;
 
     // 토끼들. 캐릭터를 못 세우면 판정 크기의 상자로 선다.
     const boxGeo = new THREE.BoxGeometry(RULES.laneWidth * 0.25, RULES.bodyHeight, RULES.bodyLength);
@@ -330,6 +353,10 @@
       shift: window.DashTrack.center(),   // 코어의 x 를 화면의 x 로: 길이 화면 가운데에 오게 옮긴 만큼
       winAt: null, allAt: null, over: false, shown: false, guestWinAt: null, guestAllAt: null,
       // 연출 카메라는 내 토끼가 달릴 때만 쓴다(개인의 영역: 관전 화면은 대상이 아니다). 참가자 쪽도 방장이 확정해 보낸 상태만 그리므로 그대로 켠다(예측을 넣으면 다시 본다).
+      // 레인별 난이도: 참가자별 단계(없으면 null)와, 내 레인이 보는 장애물 목록(안내문·연출이 내 레인의 모습을 본다. 관전은 코스의 목록)
+      stageOf: stageKey ? stageOf : null, obs: window.DashCore.stageObstacles(course, mine >= 0 && players[mine] ? stageOf[players[mine].id] : 3),
+      // 참가·관전: 다른 토끼는 받은 상태를 잠깐 모아 100ms 늦춰 부드럽게 그린다(dash/predict.js 의 createBuffer)
+      others: guest && window.DashPredict && window.DashPredict.createBuffer ? window.DashPredict.createBuffer({ delay: 100 }) : null,
       predict: guest && mine >= 0 && window.DashPredict ? window.DashPredict.create({ rules: RULES }) : null,
       director: mine >= 0 && window.DashDirector ? window.DashDirector.create({ rules: RULES, hz: HZ, off: fxOff(), reduce: fxReduce(), seed: request.seed }) : null,
       nextAt: 0,
@@ -344,6 +371,8 @@
     el('runAgain').classList.toggle('hidden', guest);
     if (net) { el('runBig').textContent = '모두 준비되면 출발해요'; net.ready(); }
     // 폭이 있는 맵: 좌우로 움직일 수 있다는 것을 출발 전에 한 번 알린다
+    // 레인별 난이도를 쓴 판: 내 레인의 단계를 출발 전에 한 번 알린다(폭이 있는 맵에서는 아래의 좌우 안내가 먼저 보인다)
+    if (stageKey && mine >= 0) say('내 레인은 ' + stageOf[players[mine].id] + '단계예요 — ' + UI.stageHint[stageOf[players[mine].id]], 0, 5, 1);
     if (course.side && mine >= 0) say('이 맵은 좌우로 움직여요 — ← → 키, 또는 화면 왼쪽을 좌우로 끌기', 0, 5, 1, '좌우 이동: ← → / 화면 왼쪽 끌기');
     renderer.compile(scene, camera);
     mark('compile');
@@ -390,7 +419,7 @@
     if (String(e.ref)[0] === 'g' && e.ref !== 'goal') return '기둥에 걸렸어요 — 빈 자리로 옮겨요(← → 키, 폰은 왼쪽을 좌우로 끌기)';
     const id = Number(String(e.ref).slice(1));
     const hz = String(e.ref)[0] === 'h' ? game.known.get(id) : null;
-    const o = hz ? { type: hz.shape || hz.type } : game.course.obstacles.find((x) => x.id === id);
+    const o = hz ? { type: hz.shape || hz.type } : game.obs.find((x) => x.id === id);
     const q = game.mine >= 0 && game.snap ? game.snap.players[game.mine] : null;
     const air = !q || q.y <= 0.05 ? 'ground' : q.vy > 0.2 ? 'rise' : 'fall';
     if (e.type === 'pitFall') return air === 'ground' ? CAUSE.pitLate : CAUSE.pitShort;
@@ -435,7 +464,7 @@
     const kind = String(e.ref)[0], id = Number(String(e.ref).slice(1));
     if (kind === 'g') return 'gate';
     if (kind === 'h') { const hz = game.known.get(id); return hz ? hz.shape || hz.type : null; }
-    const o = game.course.obstacles.find((x) => x.id === id);
+    const o = game.obs.find((x) => x.id === id);
     return o ? o.type : null;
   }
   // 사건 가운데 내 토끼에게 일어난 것을 안내문으로 바꾼다(주사위 눈은 누구 것이든 머리 위에 띄운다).
@@ -471,7 +500,7 @@
       else if (e.type === 'stumble' || e.type === 'pitFall') {
         // R44 T4 P2: 푸딩을 못 밟은 뒤 1~2m 앞 구덩이가 100% 따라붙어, 원인 문장이 18프레임(1.2m)만 보이고 구덩이 문장에 덮였다.
         // 푸딩 걸림 직후 1.5초 안의 구덩이 추락은 그 결과이므로 새 문장으로 덮지 않고 원인 문장을 남긴다.
-        const tramp = e.type === 'stumble' && String(e.ref)[0] === 'o' && (g.course.obstacles.find((x) => 'o' + x.id === String(e.ref)) || {}).type === 'tramp';
+        const tramp = e.type === 'stumble' && String(e.ref)[0] === 'o' && (g.obs.find((x) => 'o' + x.id === String(e.ref)) || {}).type === 'tramp';
         if (e.type === 'pitFall' && g.trampFailTick != null && e.tick - g.trampFailTick < 1.5 * HZ) continue;
         if (tramp) g.trampFailTick = e.tick;
         say(failText(e), e.tick, tramp ? 3.2 : 2.4, 2);
@@ -573,6 +602,9 @@
     const g = game;
     if (!g || !g.guest || !state || !Array.isArray(state.players) || state.players.length !== g.actors.length) return;
     fatten(state);
+    // 순서가 바뀌어 늦게 온 옛 상태: 거기 실린 사건은 받고(한 번뿐이다) 자리는 쓰지 않는다
+    if (g.snap && state.tick < g.snap.tick) { absorb(Array.isArray(state.events) ? state.events : []); return; }
+    if (g.others) g.others.push(performance.now(), state);
     g.prev = g.snap || state;
     g.snap = state;
     g.gotAt = performance.now();
@@ -616,11 +648,15 @@
     }
     const a = g.prev, b = g.snap, at = lerp(a.time, b.time, k);
     let me = null;
+    // 참가·관전 화면: 다른 토끼의 자리는 조금 늦춘 시각의 두 상태 사이에서 찾는다(도착 간격의 흔들림을 지운다). 내 토끼는 가장 새 상태로 그린다.
+    const late = g.guest && g.others ? g.others.pick(now) : null;
     b.players.forEach((p, i) => {
-      const q = a.players[i], actor = g.actors[i];
+      const actor = g.actors[i];
+      const slow = !!late && i !== g.mine && !!late.a.players[i] && !!late.b.players[i];
+      const q = slow ? late.a.players[i] : a.players[i], pp = slow ? late.b.players[i] : p, kk = slow ? late.k : k;
       // 폭이 있는 맵: 좌우 자리 u(-1~1)만큼 레인 안에서 옮겨 그린다(±1 이 레인 경계 = 공유구역 한가운데)
-      const s = lerp(q.s, p.s, k), x = lerp(q.x, p.x, k) - g.shift + (g.course.side ? lerp(q.u || 0, p.u || 0, k) * RULES.laneWidth / 2 : 0);
-      let y = lerp(q.y, p.y, k), vy = p.vy;
+      const s = lerp(q.s, pp.s, kk), x = lerp(q.x, pp.x, kk) - g.shift + (g.course.side ? lerp(q.u || 0, pp.u || 0, kk) * RULES.laneWidth / 2 : 0);
+      let y = lerp(q.y, pp.y, kk), vy = p.vy;
       // 참가자: 내 토끼는 누른 순간 먼저 뛰어오르게 그린다(dash/predict.js). 보이는 높이만 바뀌고 판정은 방장의 것이다
       if (g.guest && i === g.mine && g.predict) { const shown = g.predict.update(g.held, { y, state: p.state }, dt); if (shown > y) { y = shown; if (p.state === 'run') vy = 1; } }
       if (g.fresh) { actor.animator = C.createAnimator(); actor.dropY = null; actor.last = at; }
@@ -685,8 +721,8 @@
       const zoneNow = g.course.terrain ? window.DashCore.terrainAt(g.course, me.s) : null;
       shotMe.zone = zoneNow ? zoneNow.type : null; shotMe.zoneU = zoneNow ? (me.s - zoneNow.s) / (zoneNow.end - zoneNow.s) : 0;
       // 다음 장애물까지의 여유(초): 지금 자리에서 기본 속도로 잰 거리다. 장애물은 모든 레인에 같고 출발선부터 차례로 놓여 있다.
-      const obs = g.course.obstacles;
-      while (g.nextAt < obs.length && obs[g.nextAt].s <= me.s) g.nextAt++;
+      const obs = g.obs;   // 내 레인이 보는 목록(덜어낸 자리는 건너뛴다)
+      while (g.nextAt < obs.length && (obs[g.nextAt].off || obs[g.nextAt].s <= me.s)) g.nextAt++;
       shotMe.nextIn = g.nextAt < obs.length ? (obs[g.nextAt].s - me.s) / RULES.baseSpeed : null;
       shot = g.director.update(shotBase, shotMe, at, b.phase, b.countdown);
       fade = shot.fx.fade;
@@ -889,7 +925,8 @@
     el('runResultList').replaceChildren(...b.ranks.map((id) => {
       const p = b.players.find((x) => x.id === id), li = document.createElement('li');
       // 우승 뒤 30초까지 기다리므로 그 안에 들어온 토끼는 기록이 있고, 못 들어온 토끼만 결승 전이다. 시간이 없는 줄이 무엇인지 말로 적는다(R40 S5).
-      li.textContent = name(id) + ' · ' + (p.finishTime !== null ? p.finishTime.toFixed(2) + '초' : '결승 전 ' + Math.round(p.s) + 'm');
+      // 레인별 난이도를 쓴 판은 참가자마다 단계를 적는다(기록만 보고도 어떤 코스를 달렸는지 알 수 있게)
+      li.textContent = name(id) + (g.stageOf ? ' · ' + g.stageOf[id] + '단계' : '') + ' · ' + (p.finishTime !== null ? p.finishTime.toFixed(2) + '초' : '결승 전 ' + Math.round(p.s) + 'm');
       if (id === mineId) li.className = 'is-me';
       return li;
     }));
@@ -1067,7 +1104,7 @@
     .observe(el('runResult'), { attributes: true, attributeFilter: ['class'] });
   window.JuryRunRace = { cam, start, stop, prepare, slim, fatten, get game() { return game; }, get programs() { return renderer ? renderer.info.programs.length : 0; }, get prepFails() { return prepFails; }, get prepared() { return prep ? { seed: prep.seed, count: prep.count, map: prep.map.id, course: !!prep.course, plan: !!prep.plan, track: !!prep.track } : null; } };
   window.JuryRunLobby.onStart = (request) => { start(request); return true; };
-  window.JuryRunLobby.onPrepare = (info) => prepare(info.seed, info.count, info.map);
+  window.JuryRunLobby.onPrepare = (info) => prepare(info.seed, info.count, info.map, info.stages);
   // 홈에 있는 동안 첫 판의 코스를 미리 만들어 둔다. 혼자 달리기는 사람 하나에 봇 일곱이라 늘 여덟 레인이다. 대기실이 이 시드를 이어받는다.
   const firstSeed = (crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0;
   window.JuryRunLobby.seedHint = firstSeed;

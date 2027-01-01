@@ -275,13 +275,32 @@
     return Math.min(ha, hb) <= t && Math.max(ha, hb) >= b;
   }
 
-  function layout(course, map, lanesWindow) {
+  function layout(course, map, lanesWindow, stages) {
     if (!map || !Array.isArray(map.zones) || !map.zones.length) throw Error("맵 정의에 구역이 없습니다.");
     setLanes(lanesWindow);
     const parts = [];
     const start = -map.lead;
     const end = course.length + map.tail;
     const lanes = LANE_FIRST + LANE_COUNT;   // 아래 반복은 LANE_FIRST 부터 lanes 앞까지 돈다
+    // 레인별 난이도(작업 순서 15단계): stages 는 레인 번호 → 단계(1~5)다. 레인마다 보는 장애물 목록이 다르고, 그 목록은 판정과 같은 곳
+    // (core/dash.js 의 stageObstacles)에서 받는다. 주지 않았거나 모든 레인이 3단계면 아래의 그리기는 전과 똑같다.
+    let staged = false;
+    if (stages) for (let lane = LANE_FIRST; lane < lanes; lane++) if ((stages[lane] || 3) !== 3) staged = true;
+    const listOf = lane => Core.stageObstacles(course, (stages && stages[lane]) || 3);
+    // 한 장애물을 같은 모습으로 보는 이웃 레인끼리 묶는다: [그 모습, 묶음의 가운데 x, 레인 수, 첫 레인, 끝 레인]. 덜어낸 레인은 빠진다.
+    const groups = base => {
+      if (!staged) return [[base, 0, LANE_COUNT, LANE_FIRST, lanes - 1]];
+      const out = [];
+      for (let lane = LANE_FIRST; lane < lanes; lane++) {
+        const v = listOf(lane)[base.id];
+        if (v.off) continue;
+        const last = out[out.length - 1];
+        if (last && last[0] === v && last[4] === lane - 1) { last[4] = lane; last[2]++; }
+        else out.push([v, 0, 1, lane, lane]);
+      }
+      for (const g of out) g[1] = (laneX(g[3]) + laneX(g[4])) / 2;
+      return out;
+    };
     const W = RULES.laneWidth;
     const P = paint(map.tone);
 
@@ -327,6 +346,14 @@
         for (let lane = LANE_FIRST; lane < lanes; lane++) {
           slab("floor", a, b, laneX(lane), W, -THICK, 0, (slideAt((a + b) / 2) ? SLIDE_ROAD : zone.road)[(row + lane) & 1], { lane });
         }
+      }
+    }
+    // 레인별 난이도: 구덩이를 덜어낸 레인에는 그 자리에도 바닥을 깐다
+    if (staged) for (const p of pits) for (let lane = LANE_FIRST; lane < lanes; lane++) {
+      if (!listOf(lane)[p.o].off) continue;
+      for (const [a, b] of cut(p.s0, p.s1, TILE)) {
+        const row = Math.floor((a + 1e-6) / TILE), zone = zoneAt(map, (a + b) / 2);
+        slab("floor", a, b, laneX(lane), W, -THICK, 0, (slideAt((a + b) / 2) ? SLIDE_ROAD : zone.road)[(row + lane) & 1], { lane });
       }
     }
     // 지형 표시(바닥). 사다리는 가로대를 촘촘히 깔고, 굽잇길은 굽은 쪽 가장자리에 경고색 띠를 두른다(어느 쪽 키인지가 길에서 읽히게), 오르막은 앞쪽을 가리키는 줄을 깐다.
@@ -381,18 +408,24 @@
     // ② 앞뒤 가장자리에는 경고색·흰색을 번갈아 칠한 줄무늬 띠(공사장 안전 띠)를 두른다 ③ 끊긴 자리 밑에서 구름이 삐져나온다(길 높이보다 낮아 건널 거리는 그대로 보인다)
     const TAPE = 8, TAPE_W = HALF_TRACK * 2 / TAPE;
     for (const p of pits) {
-      slab("trim", p.s0, p.s1, 0, HALF_TRACK * 2, -THICK - 0.1, -THICK, P.ink, { o: p.o });
-      slab("trim", p.s1 - 0.05, p.s1, 0, HALF_TRACK * 2, -THICK, 0, mix(P.ink, P.light, 0.1), { o: p.o });
-      for (const [a, b] of [[p.s0 - 0.3, p.s0], [p.s1, p.s1 + 0.3]]) {
-        slab("mark", a, b, 0, HALF_TRACK * 2, 0, MARK + 0.003, P.warn, { o: p.o });
-        for (let i = 1; i < TAPE; i += 2) slab("trim", a, b, -HALF_TRACK + (i + 0.5) * TAPE_W, TAPE_W, MARK + 0.003, MARK + 0.006, P.light, { o: p.o });
+      // 레인별 난이도: 구덩이가 있는 레인의 묶음마다 그린다(단계를 주지 않으면 길 전체가 한 묶음이다)
+      const spans = staged ? groups({ id: p.o }).map(g => [g[1], g[2] * W]) : [[0, HALF_TRACK * 2]];
+      for (const [cx, cw] of spans) {
+        slab("trim", p.s0, p.s1, cx, cw, -THICK - 0.1, -THICK, P.ink, { o: p.o });
+        slab("trim", p.s1 - 0.05, p.s1, cx, cw, -THICK, 0, mix(P.ink, P.light, 0.1), { o: p.o });
+        for (const [a, b] of [[p.s0 - 0.3, p.s0], [p.s1, p.s1 + 0.3]]) {
+          slab("mark", a, b, cx, cw, 0, MARK + 0.003, P.warn, { o: p.o });
+          for (let i = 1; i < TAPE; i += 2) { const tx = -HALF_TRACK + (i + 0.5) * TAPE_W; if (tx > cx - cw / 2 - 1e-9 && tx < cx + cw / 2 + 1e-9) slab("trim", a, b, tx, TAPE_W, MARK + 0.003, MARK + 0.006, P.light, { o: p.o }); }
+        }
       }
       for (let lane = LANE_FIRST; lane < lanes; lane++) {
+        if (staged && listOf(lane)[p.o].off) continue;
         for (const s of [p.s0 + 0.12, p.s1 - 0.12]) put("ball", "trim", { s, x: laneX(lane), y: -0.86, w: W * 1.08, h: 0.7, l: 1.0, c: "#ffffff", o: p.o });
       }
       // 길 양옆 턱 위에 세운 줄무늬 말뚝(앞뒤 가장자리). 멀리서도 "여기 끊겼다"가 보이고, 구덩이는 장애물이 아니므로 가로로 잇지 않는다
       const curbTop = map.lane.curbHeight;
       for (const side of [-1, 1]) {
+        if (staged && listOf(side < 0 ? LANE_FIRST : lanes - 1)[p.o].off) continue;   // 맨 끝 레인에 구덩이가 없으면 그쪽 말뚝도 없다
         for (const ps of [p.s0 - 0.2, p.s1 + 0.2]) {
           const px = side * (HALF_TRACK + 0.15);
           put("cyl", "deco", { s: ps, x: px, y: curbTop + 0.4, w: 0.2, h: 0.8, l: 0.2, c: P.light, o: p.o });
@@ -415,10 +448,12 @@
     const fullW = (LANE_COUNT - 1) * W + W * 0.9;      // 모든 레인의 막는 조각을 한 번에 두르는 폭
     const spinners = [];
     const rings = [];
-    for (const o of course.obstacles) {
-      if (o.type === "pit") continue;
-      const mid = (o.s + o.end) / 2;
+    for (const base of course.obstacles) {
+      if (base.type === "pit") continue;
+      const mid = (base.s + base.end) / 2;
       for (let lane = LANE_FIRST; lane < lanes; lane++) {
+        const o = staged ? listOf(lane)[base.id] : base;   // 이 레인이 보는 모습(레인별 난이도)
+        if (o.off) continue;                               // 이 레인에서는 덜어낸 자리
         const x = laneX(lane);
         const tag = { o: o.id, lane };
         const solid = (a, b, px, w, y0, y1, c) => slab("solid", a, b, px, w, y0, y1, c, tag);
@@ -491,22 +526,31 @@
         }
       }
       // 레인을 가로질러 하나로 이어진 것은 윤곽선도 하나로 두른다(레인 사이의 틈은 먹색 금으로 보인다)
-      if (o.type === "hurdle") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
-      if (o.type === "window") { rim(o.s, o.end, 0, fullW, o.h0, o.h1, { o: o.id }); rim(o.s, o.end, 0, LANE_COUNT * W, o.u0, o.u1, { o: o.id }); shade(o.s, o.end, 0, fullW, { o: o.id }); }
-      if (o.type === "arch") rim(o.s, o.end, 0, LANE_COUNT * W, o.h0, o.h1, { o: o.id });
+      // 레인별 난이도: 같은 모습으로 보는 이웃 레인의 묶음마다 두른다(단계를 주지 않으면 길 전체가 한 묶음이라 전과 같다)
+      for (const [o, cx, n, l0] of groups(base)) {
+      const fw = (n - 1) * W + W * 0.9, aw = n * W;
+      if (o.type === "hurdle") { rim(o.s, o.end, cx, fw, o.h0, o.h1, { o: o.id }); shade(o.s, o.end, cx, fw, { o: o.id }); }
+      if (o.type === "window") { rim(o.s, o.end, cx, fw, o.h0, o.h1, { o: o.id }); rim(o.s, o.end, cx, aw, o.u0, o.u1, { o: o.id }); shade(o.s, o.end, cx, fw, { o: o.id }); }
+      if (o.type === "arch") rim(o.s, o.end, cx, aw, o.h0, o.h1, { o: o.id });
       if (o.type === "arch") {
         // 큰 캔디케인이 길 위로 머리를 내밀고 있다: 왼쪽 가장자리에 굵은 지팡이가 서서 위에서 꺾여 가로대(굵은 줄무늬 막대)가 되고,
         // 오른쪽 끝은 아래로 처진 끝자락이다. 레인 사이에 기둥을 세우지 않아 앞길이 트인다. 판정은 가로대(h0~h1) 그대로.
         const ends = o.end - o.s > 1 ? [o.s + 0.2, o.end - 0.2] : [mid];
-        const left = -HALF_TRACK - 0.12, right = HALF_TRACK + 0.12, thick = 0.34;
+        const left = cx - aw / 2 - 0.12, right = cx + aw / 2 + 0.12, thick = 0.34;
+        const cane = l0 === LANE_FIRST;   // 길의 왼쪽 끝에서 시작하는 묶음에만 지팡이를 세운다. 길 안쪽에서 끊긴 가로대는 왼쪽에도 처진 끝자락만 단다(레인 사이에 기둥을 세우지 않는다)
         for (const ps of ends) {
-          put("cyl", "deco", { s: ps, x: left, y: o.h1 / 2, w: thick, h: o.h1, l: thick, c: P.arch.post, o: o.id });
-          for (const k of [0.18, 0.4, 0.62, 0.84]) put("cyl", "deco", { s: ps, x: left, y: o.h1 * k, w: thick + 0.02, h: 0.2, l: thick + 0.02, c: P.arch.band, o: o.id });
-          put("cyl", "rim", { s: ps, x: left, y: o.h1 / 2, w: thick + 0.06, h: o.h1, l: thick + 0.06, c: P.ink, o: o.id });
-          put("ball", "deco", { s: ps, x: left, y: o.h1 - 0.02, w: thick + 0.1, h: thick + 0.1, l: thick + 0.1, c: P.arch.band, o: o.id });      // 꺾이는 모서리
+          if (!cane) {
+            put("cyl", "deco", { s: ps, x: left, y: (o.h0 - 0.1 + o.h1) / 2, w: thick * 0.8, h: o.h1 - o.h0 + 0.1, l: thick * 0.8, c: P.arch.post, o: o.id });
+            put("ball", "deco", { s: ps, x: left, y: o.h0 - 0.1, w: thick * 0.8, h: thick * 0.8, l: thick * 0.8, c: P.arch.band, o: o.id });
+          }
+          if (cane) put("cyl", "deco", { s: ps, x: left, y: o.h1 / 2, w: thick, h: o.h1, l: thick, c: P.arch.post, o: o.id });
+          if (cane) for (const k of [0.18, 0.4, 0.62, 0.84]) put("cyl", "deco", { s: ps, x: left, y: o.h1 * k, w: thick + 0.02, h: 0.2, l: thick + 0.02, c: P.arch.band, o: o.id });
+          if (cane) put("cyl", "rim", { s: ps, x: left, y: o.h1 / 2, w: thick + 0.06, h: o.h1, l: thick + 0.06, c: P.ink, o: o.id });
+          if (cane) put("ball", "deco", { s: ps, x: left, y: o.h1 - 0.02, w: thick + 0.1, h: thick + 0.1, l: thick + 0.1, c: P.arch.band, o: o.id });      // 꺾이는 모서리
           put("cyl", "deco", { s: ps, x: right, y: (o.h0 - 0.1 + o.h1) / 2, w: thick * 0.8, h: o.h1 - o.h0 + 0.1, l: thick * 0.8, c: P.arch.post, o: o.id });    // 처진 끝자락
           put("ball", "deco", { s: ps, x: right, y: o.h0 - 0.1, w: thick * 0.8, h: thick * 0.8, l: thick * 0.8, c: P.arch.band, o: o.id });
         }
+      }
       }
     }
 
@@ -514,14 +558,14 @@
     const balloons = [];
     course.itemRows.forEach((s, row) => {
       for (let lane = LANE_FIRST; lane < lanes; lane++) {
-        balloons.push({ row, lane, s, x: laneX(lane), y: 1.45, d: 0.6, tied: !pits.some(p => s > p.s0 && s < p.s1), c: P.pickup });
+        balloons.push({ row, lane, s, x: laneX(lane), y: 1.45, d: 0.6, tied: !pits.some(p => s > p.s0 && s < p.s1 && !(staged && listOf(lane)[p.o].off)), c: P.pickup });
       }
       // 폭이 있는 맵: 공유구역(레인 경계의 띠)마다 풍선 하나. 먼저 닿은 한 명만 받으므로 색을 달리한다(노랑). 맨 끝의 띠는 고리라 양 끝에 하나씩 그린다(같은 풍선).
       if (course.side) {
         for (let lane = LANE_FIRST; lane < lanes; lane++) {
           const other = lane < lanes - 1 ? lane + 1 : LANE_FIRST;
           const bs = s + RULES.bandBalloon[lane % 2];   // 띠 풍선은 줄 위치보다 앞에 놓여, 한 레인의 세 풍선이 나란히 서지 않는다
-          const one = x => balloons.push({ row, lane, other, band: lane, s: bs, x, y: 1.75, d: 0.68, tied: !pits.some(p => bs > p.s0 && bs < p.s1), c: P.balloon[7] });
+          const one = x => balloons.push({ row, lane, other, band: lane, s: bs, x, y: 1.75, d: 0.68, tied: !pits.some(p => bs > p.s0 && bs < p.s1 && !(staged && listOf(lane)[p.o].off)), c: P.balloon[7] });
           one(laneX(lane) + W / 2);
           if (lane === lanes - 1 && LANE_COUNT > 1) one(laneX(LANE_FIRST) - W / 2);
         }
@@ -580,7 +624,9 @@
     // 벽은 비침 대상이 아니다(2026-12-27 사용자 지시, R49): 멀리서 비치다가 7m 에서 갑자기 실물이 되면 "나타나는 것"처럼 보인다. 벽은 항상 실물로 그린다.
     // 가로대·창틀은 가림 구간이 길어 그대로 비친다. 고리는 원래 대상이 아니다. 네 종류를 달리 다룬다.
     const ordered = course.obstacles.slice().sort((a, b) => a.s - b.s);
-    const ghostable = course.obstacles.filter(o => o.type === "arch" || o.type === "window").map(o => {
+    // 레인별 난이도: 레인마다 모습이 다른 장애물은 비침 대상에서 뺀다(비침은 길 전체 폭으로 그린다. 없는 레인 위에 그리면 그림과 판정이 어긋난다)
+    const whole = o => { const g = groups(o); return g.length === 1 && g[0][0] === o && g[0][2] === LANE_COUNT; };
+    const ghostable = course.obstacles.filter(o => (o.type === "arch" || o.type === "window") && (!staged || whole(o))).map(o => {
       const next = ordered.find(q => q.s > o.s + 1e-9);
       return { id: o.id, type: o.type, s0: o.s, s1: o.end, h: o.type === "window" ? [[o.h0, o.h1], [o.u0, o.u1]] : [[o.h0, o.h1]], next: next ? { s: next.s, top: next.h1 || 0 } : null };
     });

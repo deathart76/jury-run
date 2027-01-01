@@ -517,6 +517,30 @@ ok("구역이 없는 맵은 오류를 낸다", (() => { try { Track.layout(Core.
   ok("예측: 공중이나 넘어진 상태에서 누르면 시작하지 않는다", ["air", "stumble", "stun", "fall", "rocket", "done"].every((state) => { const pr = Predict.create({ rules: RULES }); pr.update(false, { y: 0, state }, 1 / 60); pr.update(true, { y: 0, state }, 1 / 60); return !pr.active; }));
   ok("예측: 뜬 채로 넘어지면 바로 방장의 상태를 따른다", (() => { const pr = Predict.create({ rules: RULES }); pr.update(false, { y: 0, state: "run" }, 1 / 60); pr.update(true, { y: 0, state: "run" }, 1 / 60); pr.update(true, { y: 0, state: "run" }, 1 / 60); return pr.update(true, { y: 0, state: "stumble" }, 1 / 60) === 0 && !pr.active; })());
 
+  // 다른 토끼를 늦춰 그리기(dash/predict.js 의 createBuffer): 받은 상태를 모아 100ms 이른 시각의 두 상태와 비율을 고른다
+  const st = (tick) => ({ tick, players: [{ s: tick * 0.15 }] });
+  const shown = (buf, now) => { const q = buf.pick(now); return q ? q.a.players[0].s + (q.b.players[0].s - q.a.players[0].s) * q.k : null; };
+  ok("늦춰 그리기: 모은 것이 없으면 고를 것이 없다", Predict.createBuffer().pick(1000) === null);
+  ok("늦춰 그리기: 하나뿐이면 그 상태 그대로다", (() => { const b = Predict.createBuffer(); b.push(0, st(3)); const q = b.pick(500); return q.a === q.b && q.a.tick === 3 && (q.k === 0 || q.k === 1); })());
+  ok("늦춰 그리기: 100ms 이른 시각이 두 상태 사이면 그 둘과 비율을 돌려준다", (() => { const b = Predict.createBuffer({ delay: 100 }); for (let i = 0; i < 6; i++) b.push(i * 50, st(i * 3)); const q = b.pick(225); return q.a.tick === 6 && q.b.tick === 9 && near(q.k, 0.5, 1e-9); })());
+  ok("늦춰 그리기: 도착이 들쭉날쭉해도 보이는 자리가 뒤로 가지 않고 한 프레임에 크게 튀지 않는다", (() => {
+    const b = Predict.createBuffer({ delay: 100 }), arrive = [0, 90, 100, 190, 200, 290, 300, 390, 400, 490];   // 50ms 마다 보낸 것이 번갈아 40ms 씩 늦게 온다
+    let next = 0, last = -1, worst = 0, fine = true;
+    for (let now = 0; now <= 480; now += 1000 / 60) {
+      while (next < arrive.length && arrive[next] <= now) { b.push(arrive[next], st(next * 3)); next++; }
+      const v = shown(b, now);
+      if (v === null) continue;
+      if (v < last - 1e-9) fine = false;
+      if (last >= 0) worst = Math.max(worst, v - last);
+      last = v;
+    }
+    // 가장 새 상태만 따라가면 한 번에 0.45m(한 꾸러미)씩 튄다. 늦춰 그리면 한 프레임의 이동이 그 절반에 못 미친다
+    return fine && last > 1 && worst < 0.2;
+  })());
+  ok("늦춰 그리기: 새 상태가 끊기면 가장 새 상태에서 멈춘다", (() => { const b = Predict.createBuffer({ delay: 100 }); b.push(0, st(0)); b.push(50, st(3)); const q = b.pick(5000); return q.b.tick === 3 && q.k === 1; })());
+  ok("늦춰 그리기: 틱이 뒤로 가거나 같은 상태는 넣지 않는다", (() => { const b = Predict.createBuffer(); return b.push(0, st(6)) === true && b.push(10, st(3)) === false && b.push(20, st(6)) === false && b.size === 1; })());
+  ok("늦춰 그리기: 정해진 수만 모아 둔다", (() => { const b = Predict.createBuffer({ keep: 4 }); for (let i = 0; i < 10; i++) b.push(i * 50, st(i * 3)); return b.size === 4 && b.pick(0).a.tick === 18; })());
+
   // 13단계 완료 기준 "복귀"·"변화": 봇 여덟이 달리는 실제 경기의 스냅숏을 틱마다 장치에 넣어 본다(시드 넷, 토끼 여덟 모두).
   // 복귀: 입력이 먹히는 동안(달리기·공중, 긴 체공과 사다리 제외)에는 카메라가 평소 자리다. 안개·땡볕·팽이 중에도 같다.
   // 변화: 완주한 토끼는 한 판에 클로즈업을 한 번 이상 본다(출발·도착 컷 포함).

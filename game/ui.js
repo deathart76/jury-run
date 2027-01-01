@@ -211,6 +211,8 @@
   // 소리 장치는 처음 만들 때 한 번 멈칫한다(R48 P3-19: 20판 중 처음 경고음 때 212ms). 사용자 조작 안(경기 시작을 누른 순간)에서 미리 만든다.
   sound.warm = () => { if (read('sound') === 'off') return; try { audioCtx(); } catch (error) { /* 소리를 못 내도 게임은 그대로 간다 */ } };
   sound.names = Object.keys(SOUNDS);
+  // 레인별 난이도(15단계)의 단계 설명. 경기 화면의 출발 전 안내가 쓴다(칸 0 은 쓰지 않는다). 봇의 수준(1~8)과는 다른 것이다.
+  const stageHint = ['', '장애물이 가장 적어요', '장애물이 적어요', '기본 코스예요', '창틀이 늘고 방해물 예고가 짧아요', '창틀이 가장 많고 방해물 예고가 가장 짧아요'];
   // 배경음은 없다. 복사해 온 껍데기가 부르는 이름만 둔다.
   function music() {}
   function showHelp() {
@@ -222,6 +224,7 @@
         '<li><b>점프</b>는 Space, 폰에서는 화면을 톡 누르면 돼요(왼쪽 절반은 끌면 점프가 아니라 가속·감속·좌우 이동이에요). ↑·W는 짧은 가속·사다리 오르기, ↓·S는 감속이에요. 톡 치면 낮게, 꾹 누르면 높게 뛰어요.</li>' +
         '<li>울타리·벽·구덩이는 높게, 도너츠 구멍과 고리는 낮게 뛰어 지나가요. 머리 위 캔디케인 막대는 뛰지 않는 것이 정답이고, 푸딩은 위에 그려진 갈색 줄무늬 위에서 눌러 뛰어야 해요(앞 바닥에서 누르면 걸려요). 밟고 내려오면 1초 동안은 울타리·벽 같은 장애물에 걸리지 않아요(구덩이는 그대로 빠져요). 솟는 사탕 말뚝은 내려오는 박자를 보고 지나가요.</li>' +
         '<li>맵마다 길이 달라요. 얼음빛 <b>미끄럼틀</b>에서는 저절로 빨라지고 아이템을 못 써요. 끝이 위로 휜 도약대에서는 끝에서 점프를 누르면 더 멀리 날아요. <b>굽잇길</b>은 휘는 쪽 방향키를 누르고, <b>사다리</b>는 ↑를 누르면 빨리 올라요. 발판 다리는 도약 표시에서 뛰어 올라타면 지름길이에요. 줄무늬 기둥은 뛰어넘지 못하니 빈 자리로 옮겨 지나가요.</li>' +
+        '<li><b>레인별 난이도</b>: 대기실의 \'난이도\' 단추에서 토끼마다 코스의 난이도(1~5단계, 3단계가 기본)를 제안할 수 있어요. 달리는 사람의 과반이 찬성하면 확정되고, 아니면 모두 기본 코스로 달려요.</li>' +
         '<li>장애물을 깨끗하게 넘을 때마다 조금씩 빨라져요. 걸리면 잠깐 느려지고 쌓인 속도가 사라져요. 탈락은 없어요.</li>' +
         '<li><b>아이템</b>은 풍선 줄을 지나면 한 개 받고, E·Shift·Enter나 화면 오른쪽 아래의 둥근 아이템 칸으로 써요. 순위가 낮을수록 센 아이템이 나와요.</li>' +
         '<li>돌풍·유성·불량 토끼 같은 방해물은 먼저 예고가 뜨고, 앞서 달리는 레인을 더 자주 노려요.</li>' +
@@ -253,7 +256,7 @@
   window.addEventListener('error', (e) => { if (e.message) oops(e.message + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });
   window.addEventListener('unhandledrejection', (e) => { oops(String((e.reason && e.reason.message) || e.reason)); });
   window.HopUI = {
-    el, colors, identity, panel, current, dialog, sound, music, icons, device, roomSeed, read, save, forget, seat, selectColor,
+    el, colors, identity, panel, current, dialog, sound, music, stageHint, icons, device, roomSeed, read, save, forget, seat, selectColor,
     onColor: (f) => listeners.push(f),
     onPanel: (f) => panelListeners.push(f),
   };

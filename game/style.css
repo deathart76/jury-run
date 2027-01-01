@@ -3090,3 +3090,59 @@ body.run-result-open .oops {
   .run-speed { display: none; }
   .run-view.fx-bump canvas { animation: none; }
 }
+
+/* 레인별 난이도(15단계): 대기실의 단추와 배정 창. 단추는 기기 설정 줄에 함께 둔다(줄을 새로 만들지 않는다) */
+.run-prefs .plan-button {
+  min-height: 32px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  border: 1px solid #d9d0dc;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.run-prefs .plan-button.has-ask {
+  border-color: #d6477a;
+  box-shadow: 0 0 0 2px rgba(214, 71, 122, 0.25);
+}
+.plan-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+  display: grid;
+  gap: 8px;
+}
+.plan-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.plan-list li span {
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.plan-list select {
+  flex: none;
+  min-height: 40px;
+  max-width: 190px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  border: 1px solid #d9d0dc;
+  background: #fff;
+  font: inherit;
+}
+.plan-state {
+  margin: 8px 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

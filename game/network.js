@@ -19,7 +19,7 @@
 (function () {
   'use strict';
   const prefix = 'jury-run-v1-',
-    version = 12;   // 12: 상태를 줄여 보내고(기본값인 칸 생략, game/race.js 의 slim·fatten) 입력에 누른 틱(t)을 싣는다(2027-01-01). 구 참가자는 빠진 칸을 채우지 못한다. 11: 방장이 끝을 over 로 알린다(우승 뒤 30초 유예, 2026-12-26). 구 참가자는 우승 즉시 결과를 띄워 틀린 표를 보인다. 10: 시작 알림에 맵 아이디(map)가 실린다(12단계)
+    version = 13;   // 13: 레인별 난이도(15단계) — 방 정보에 배정(plan)이, 시작 알림의 명단에 단계(stage)가 실리고 plan·vote 메시지가 생겼다(2027-01-01). 구 참가자는 다른 길을 그린다. 12: 상태를 줄여 보내고(기본값인 칸 생략, game/race.js 의 slim·fatten) 입력에 누른 틱(t)을 싣는다(2027-01-01). 구 참가자는 빠진 칸을 채우지 못한다. 11: 방장이 끝을 over 로 알린다(우승 뒤 30초 유예, 2026-12-26). 구 참가자는 우승 즉시 결과를 띄워 틀린 표를 보인다. 10: 시작 알림에 맵 아이디(map)가 실린다(12단계)
   const errors = {
     'peer-unavailable': '그 코드로 열린 방을 찾지 못했어요. 방장에게 4자리 코드를 다시 확인해 주세요.',
     'browser-incompatible': '이 브라우저에서 WebRTC를 사용할 수 없어요. 최신 브라우저로 HTTPS 주소를 열어 주세요.',
@@ -117,7 +117,7 @@
       get code() { return code; },
       get latest() { return latest; },
       get phase() { return phase; },
-      ready, resync, close, input, start, back, state, kick, lobby, lobbyReady, profile, look,
+      ready, resync, close, input, start, back, state, kick, lobby, lobbyReady, plan, vote, profile, look,
     };
     function send(c, m) {
       if (c?.open) c.send(m);
@@ -284,6 +284,13 @@
           lobby();
           return;
         }
+        // 레인별 난이도(15단계): 배정안 제안(plan)과 찬성·반대(vote). 받아들일지는 대기실이 정한다(달리는 참가자만 제안·투표한다).
+        if ((m.k === 'plan' || m.k === 'vote') && p.id && phase === 'lobby' && typeof hooks.onPlan === 'function' && typeof hooks.onVote === 'function') {
+          const answer = m.k === 'plan' ? hooks.onPlan(p.id, m.stages) : hooks.onVote(p.id, m.on === true);
+          if (answer !== true) send(c, { k: 'notice', msg: typeof answer === 'string' ? answer : '반영하지 못했어요.' });
+          lobby();
+          return;
+        }
         // 캐릭터는 대기실에서 한 번만 받는다. 형식과 크기만 여기서 보고, 내용은 받는 쪽이 검사기로 다시 세운다.
         if (m.k === 'look' && p.id && phase === 'lobby' && (m.character === null || okLook(m.character))) {
           // 대기실에서는 다시 보내 바꿀 수 있다. null 은 기본 토끼로 되돌린다.
@@ -351,6 +358,15 @@
     function lobbyReady(on) {
       if (host || closed || !localId || phase !== 'lobby') return;
       send(upstream, { k: 'lobbyReady', on: on === true });
+    }
+    // 참가자 전용. 레인별 난이도의 배정안을 제안하거나(stages: 자리 번호 → 단계 1~5) 지금 제안에 찬성·반대한다. 결과는 방 정보로 돌아온다.
+    function plan(stages) {
+      if (host || closed || !localId || phase !== 'lobby') return;
+      send(upstream, { k: 'plan', stages });
+    }
+    function vote(on) {
+      if (host || closed || !localId || phase !== 'lobby') return;
+      send(upstream, { k: 'vote', on: on === true });
     }
     // 방장 전용. info 는 게임이 정한다({ seed, players, course … }). 모두에게 그대로 전한다.
     function start(info) {
