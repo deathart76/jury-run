@@ -109,7 +109,7 @@
               if (rule.y) anchor.y += span(rule.y[0], rule.y[1]);
               const made = [];
               T.PREFABS[rule.prefab]((k, v) => made.push(toPart(anchor, k, 'scenery', v)), rng, side);
-              if (!made.some((p) => p.y - (p.h || 0) / 2 < 3 && p.y + (p.h || 0) / 2 > -0.5 && onRoad(p.x, p.s, Math.max(p.w || 0, p.l || 0) / 2))) for (const p of made) parts.push(p);
+              if (!made.some((p) => p.y - (p.h || 0) / 2 < 3 && p.y + (p.h || 0) / 2 > -0.05 && onRoad(p.x, p.s, Math.max(p.w || 0, p.l || 0) / 2))) for (const p of made) parts.push(p);
             }
           }
         }
@@ -136,7 +136,7 @@
     parts.push(toPart(anchorAt(course.start, 0, 0), 'box', 'scenery', { s: -lead / 2, x: 0, y: -0.41, w: startW, h: 0.8, l: lead, c: zoneOf(course.start, 0).road[0] }));
     parts.push(toPart(anchorAt(last, course.edges[last].length, 0), 'box', 'scenery', { s: tail / 2, x: 0, y: -0.41, w: endW, h: 0.8, l: tail, c: zoneOf(last, course.edges[last].length).road[0] }));
     if (map.finish && T.PREFABS[map.finish.prefab]) {
-      const anchor = anchorAt(last, course.edges[last].length, 0, map.finish.behind);
+      const anchor = anchorAt(last, course.edges[last].length, 0, tail + map.finish.behind);   // 결승 뒤 길(tail)이 끝난 자리에서 behind 만큼 더 뒤(기본 경기와 같다)
       anchor.y -= 0.6;
       T.PREFABS[map.finish.prefab]((k, v) => parts.push(toPart(anchor, k, 'scenery', v)), rng, 0);
     }
@@ -252,7 +252,7 @@
     canvas.setAttribute('aria-label', g.bare
       ? '카트 모드 경기 화면. 좌우 방향키로 조향합니다. Shift 또는 스페이스는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 누르면 부스터입니다.'
       : '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프합니다.');
-    el('runBoost').classList.remove('hidden');
+    el('runBoost').classList.toggle('hidden', mine < 0);   // 관전자는 쓸 수 없으니 보이지 않는다
     el('runAssist').classList.toggle('hidden', mine < 0);
     el('runAssist').textContent = ASSIST[assist];
     el('runAgain').classList.toggle('hidden', guest);
@@ -446,7 +446,7 @@
     for (let i = 0; i < n; i++) G.actors[i].dot.style.left = (clamp((race.runners[i].car.prog || 0) / G.course.total, 0, 1) * 100).toFixed(2) + '%';
     if (mineCar) {
       const x = mineCar.ext, name = x.item >= 0 ? A.itemNames[x.item] : null;
-      const cd = mineCar.cool > 0 ? mineCar.cool : 0;
+      const cd = !mineCar.done && mineCar.cool > 0 ? mineCar.cool : 0;   // 결승한 뒤에는 쿨타임이 더 돌지 않는다(남은 숫자를 멈춘 채 보이지 않게 한다)
       put('runStatus', (cd > 0 ? '부스터 ' + cd.toFixed(1) + '초' : '부스터 준비') + (mineCar.stored > 0 ? ' · 모은 것 ' + '●'.repeat(mineCar.stored) : '') + ' · 게이지 ' + Math.round(clamp(mineCar.gauge, 0, 1) * 100) + '%'
         + (mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? ' · 부스터!' : x.shieldT > 0 ? ' · 방울' : '') + (mineCar.draftT >= 1.5 ? ' · 바람 타는 중' : '') + (G.bare ? '' : ' · 흐름 ' + x.flow));
       const fast = fxOn() && (mineCar.boostT > 0 || x.rocketT > 0);
@@ -462,7 +462,7 @@
       const fill = G.cdMax > 0 ? Math.round(cd / G.cdMax * 40) / 40 : 0, canUse = cd === 0 || mineCar.stored > 0;
       if (shown.cd !== fill) { shown.cd = fill; el('runBoost').style.setProperty('--cd', String(fill)); }
       if (shown.canUse !== canUse) {
-        if (canUse && shown.canUse === false && cd === 0 && t > 0) UI.sound('deck');   // 쿨타임이 끝났다
+        if (canUse && shown.canUse === false && cd === 0 && t > 0 && !mineCar.done) UI.sound('deck');   // 쿨타임이 끝났다
         shown.canUse = canUse;
         el('runBoost').classList.toggle('is-ready', canUse);
       }
@@ -573,9 +573,20 @@
   const isBoost = (code) => BOOST.has(code) || (!!g && g.bare && JUMP.has(code));
   const isJump = (code) => JUMP.has(code) && !(g && g.bare);
   const anyDown = (test) => [...down].some(test);
+  // 부스터 입력은 세 곳에서 온다: 키, 부스터 단추(손가락마다 따로 센다), 장애물 줄이 없는 맵의 화면 오른쪽 누르기. 어느 하나라도 눌려 있으면 누른 것이다
+  const btnIds = new Set();
+  let btnKey = false;
+  function syncBoost(pressedNow) {
+    const screen = !!g && g.bare && press !== null, button = btnIds.size > 0 || btnKey;
+    el('runBoost').classList.toggle('is-down', button || screen);
+    if (!g) return;
+    g.boost = button || screen || anyDown(isBoost);
+    if (pressedNow) g.tapBoost = true;
+  }
   const keySteer = () => (sideDown.length ? SIDE[sideDown[sideDown.length - 1]] : 0);
   function resetInput() {
-    sideDown.length = 0; down.clear(); drag = null; press = null;
+    sideDown.length = 0; down.clear(); drag = null; press = null; btnIds.clear(); btnKey = false;
+    el('runBoost').classList.remove('is-down');   // 누른 채 창이 바뀌면 떼는 신호가 오지 않는다. 눌린 모양과 입력이 남지 않게 함께 지운다
     if (g) { g.steer = 0; g.held = false; g.boost = false; g.useItem = false; g.tapJump = false; g.tapBoost = false; }
     el('runStick').classList.remove('on');
   }
@@ -590,7 +601,7 @@
     const onButton = e.target && e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter');
     if (e.code in SIDE) { sideDown.push(e.code); if (!drag) g.steer = keySteer(); e.preventDefault(); }
     else if (isJump(e.code) && !onButton) { down.add(e.code); g.held = true; g.tapJump = true; e.preventDefault(); }
-    else if (isBoost(e.code) && !onButton) { down.add(e.code); g.boost = true; g.tapBoost = true; e.preventDefault(); }
+    else if (isBoost(e.code) && !onButton) { down.add(e.code); syncBoost(true); e.preventDefault(); }
     else if (USE.has(e.code) && !onButton) { item(); e.preventDefault(); }
     else if (e.code === 'KeyG') cycleAssist();
   });
@@ -599,7 +610,7 @@
     if (i >= 0) { sideDown.splice(i, 1); if (g && !drag) g.steer = keySteer(); return; }
     if (!down.delete(e.code) || !g) return;
     if (isJump(e.code)) g.held = (press !== null && !g.bare) || anyDown(isJump);
-    if (isBoost(e.code)) g.boost = anyDown(isBoost) || el('runBoost').classList.contains('is-down');
+    if (isBoost(e.code)) syncBoost(false);
   });
   window.addEventListener('blur', resetInput);
   // 화면 왼쪽(45%)을 누르고 좌우로 끌면 조향, 그 밖을 누르면 점프(누르고 있는 동안 꾹)
@@ -613,7 +624,7 @@
       stick.style.top = (e.clientY - rect.top) + 'px';
       el('runStickKnob').style.transform = 'translateX(0)';
       stick.classList.add('on');
-    } else if (!press) { press = e.pointerId; if (g.bare) boostSet(true); else { g.held = true; g.tapJump = true; } }
+    } else if (!press) { press = e.pointerId; if (g.bare) syncBoost(true); else { g.held = true; g.tapJump = true; } }
   });
   window.addEventListener('pointermove', (e) => {
     if (!g || !drag || e.pointerId !== drag.id) return;
@@ -623,16 +634,15 @@
   });
   const release = (e) => {
     if (drag && e.pointerId === drag.id) { drag = null; if (g) g.steer = keySteer(); el('runStick').classList.remove('on'); }
-    if (press === e.pointerId) { press = null; if (g && g.bare) boostSet(false); else if (g) g.held = anyDown(isJump); }
+    if (press === e.pointerId) { press = null; if (g && g.bare) syncBoost(false); else if (g) g.held = anyDown(isJump); }
   };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);
   const boostBtn = el('runBoost');
-  function boostSet(on) { boostBtn.classList.toggle('is-down', on); if (g) { g.boost = on || anyDown(isBoost); if (on) g.tapBoost = true; } }
-  boostBtn.addEventListener('pointerdown', (e) => { if (active()) { boostSet(true); e.preventDefault(); } });
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) boostBtn.addEventListener(type, () => boostSet(false));
-  boostBtn.addEventListener('keydown', (e) => { if (active() && (e.code === 'Space' || e.code === 'Enter') && !e.repeat) boostSet(true); });
-  boostBtn.addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'Enter') boostSet(false); });
+  boostBtn.addEventListener('pointerdown', (e) => { if (active()) { btnIds.add(e.pointerId); syncBoost(true); e.preventDefault(); } });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) boostBtn.addEventListener(type, (e) => { if (btnIds.delete(e.pointerId)) syncBoost(false); });
+  boostBtn.addEventListener('keydown', (e) => { if (active() && (e.code === 'Space' || e.code === 'Enter') && !e.repeat) { btnKey = true; syncBoost(true); } });
+  boostBtn.addEventListener('keyup', (e) => { if ((e.code === 'Space' || e.code === 'Enter') && btnKey) { btnKey = false; syncBoost(false); } });
   el('runAssist').addEventListener('click', () => { if (active()) { cycleAssist(); canvas.focus({ preventScroll: true }); } });
 
   // × 를 실수로 눌러 경기를 잃지 않도록 경기 중에는 한 번 더 눌러야 나간다(기본 경기와 같다). 나가도 되면 참

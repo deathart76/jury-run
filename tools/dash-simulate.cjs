@@ -247,7 +247,7 @@ function runAdvance() {
     });
   }
   const f = (v, n) => v.toFixed(n === undefined ? 2 : n).padStart(7);
-  console.log("advance 시뮬레이션: " + count + "판, 줄 " + Adv.layout(course, 1).rowCount + "개(시드 1), " + ((Date.now() - started) / 1000).toFixed(1) + "초");
+  console.log("advance 시뮬레이션: " + count + "판, 줄 " + Adv.layout(course, 1, { rows }).rowCount + "개(시드 1), " + ((Date.now() - started) / 1000).toFixed(1) + "초");
   console.log("등급 |  승률% | 평균순위 | 도착(초) | 넘어짐 | 구덩이 | 길밖 | 부스터 | 뛰어넘음 | 통과 | 아이템 | 짧은길%");
   S.forEach((s, g) => console.log("  " + g + "  |" + f(s.win / count * 100, 1) + " |" + f(s.rank / count) + "  |" + f(s.fin ? s.time / s.fin : 0) + "  |" +
     f(s.stumbles / count) + " |" + f(s.pits / count) + " |" + f(s.roads / count) + " |" + f(s.used / count) + " |" + f(s.overs / count) + "   |" +

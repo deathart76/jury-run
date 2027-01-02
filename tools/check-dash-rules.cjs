@@ -2254,7 +2254,7 @@ function botRace(seed, options) {
     // 남의 토끼는 자리로 견준다(순위는 내 토끼의 자리에 따라 달라지므로 같지 않아도 된다)
     const placed = i => { const p = h2.runners[i].car, q = g2.runners[i].car; return p.edge === q.edge && near(p.s, q.s, 1e-3) && near(p.d, q.d, 1e-3) && near(p.v, q.v, 1e-3); };
     check("advance: 방장이 아직 모르는 내 입력이 있으면 내 토끼는 받지 않고 남의 토끼만 받는다", g2.runners[1].car.s === kept && placed(0), { kept, now: g2.runners[1].car.s, a: placed(0) });
-    check("advance: 형식이 틀린 상태는 받지 않는다", g2.adopt({ t: 1, ph: 9, c: [] }, "b", false) === false && g2.adopt(null, "b", false) === false && placed(0) && g2.runners[1].car.s === kept, null);
+    check("advance: 형식이 틀린 상태는 받지 않는다", g2.adopt(Object.assign(h2.netState(), { ph: 9 }), "b", false) === false && g2.adopt({ t: 1, ph: 1, c: [] }, "b", false) === false && g2.adopt(null, "b", false) === false && placed(0) && g2.runners[1].car.s === kept, null);
   }
 
   // 14. 쿨타임 부스터(2027-01-01 사용자 요청): 모아 둔 것이 없어도 쓸 수 있고, 쓴 뒤에는 쿨타임이 돈다. 모아 둔 부스터는 쿨타임 중에도 쓴다.
@@ -2262,6 +2262,7 @@ function botRace(seed, options) {
     const TAP = i => ({ steer: 0, boost: i < 2 });   // 두 틱 눌렀다 뗀다(짧게 누르기 = 쓰기)
     const race = advRace({});
     const car = stand(race, course.start, 10, 0, 0);
+    advRun(race, 20, () => IDLE);   // 출발 신호 뒤 0.25초 안의 누름은 출발 부스트로만 센다. 그 창을 지난 뒤에 누른다
     advRun(race, 8, TAP);
     const first = { boostT: car.boostT, cool: car.cool, used: car.ext.used, stored: car.stored };
     check("advance: 쿨타임 부스터는 모아 둔 것이 없어도 쓸 수 있고 쓴 뒤 쿨타임이 돈다", first.boostT > 1 && first.cool > 1 && first.used === 1 && first.stored === 0, first);
@@ -2277,10 +2278,37 @@ function botRace(seed, options) {
     check("advance: 쿨타임이 끝나면 다시 쓸 수 있다", car.ext.used === 3 && car.cool > 1, { used: car.ext.used, cool: car.cool });
   }
 
+  // 14b. 쿨타임 부스터를 이어 눌러도 부스터 시간은 쌓이지 않는다(쿨타임이 부스터보다 짧은 꼴찌가 연타해도 한 개 분량을 넘지 않는다. 2027-01-02 리뷰).
+  {
+    const race = Adv.createRace({ seed: 1, course, line, rows: false, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
+    while (race.phase !== "racing") race.step({});
+    race.runners[0].car.s = 40; race.runners[1].car.s = 10;   // b 가 꼴찌(쿨타임이 가장 짧다)
+    const b = race.runners[1].car, time = require("../kart/boost.js").TUNE.time;
+    let most = 0, uses = 0;
+    for (let i = 0; i < 240; i++) {
+      for (const e of race.step({ a: IDLE, b: { steer: 0, boost: i % 6 < 2 } })) if (e.type === "boost" && e.id === "b") uses++;
+      most = Math.max(most, b.boostT);
+    }
+    check("advance: 쿨타임 부스터를 이어 눌러도 부스터 시간은 한 개 분량을 넘게 쌓이지 않는다", uses >= 3 && most <= time + 1e-9, { uses, most, time });
+  }
+
+  // 14c. 출발 부스트에 성공한 누름은 쿨타임 부스터까지 쓰지 않는다(신호 뒤에 톡 눌러도, 신호 전에 눌러 신호 뒤에 떼도. 2027-01-02 리뷰).
+  {
+    const after = advRace({ rows: false }), held = advRace({ rows: false }), evA = [], evH = [];
+    while (after.tick < 0) after.step({ a: IDLE });
+    for (let i = 0; i < 20; i++) for (const e of after.step({ a: { steer: 0, boost: i >= 2 && i < 5 } })) evA.push(e.type);
+    while (held.tick < -3) held.step({ a: IDLE });
+    for (let i = 0; i < 23; i++) for (const e of held.step({ a: { steer: 0, boost: i < 8 } })) evH.push(e.type);
+    const clean = r => r.runners[0].car.cool === 0 && r.runners[0].car.ext.used === 0 && r.runners[0].car.boostT > 0;
+    check("advance: 출발 부스트에 성공한 누름은 쿨타임 부스터를 함께 쓰지 않는다", evA.includes("startBoost") && evH.includes("startBoost") && clean(after) && clean(held),
+      { evA: evA.filter(x => x !== "go"), evH: evH.filter(x => x !== "go"), coolA: after.runners[0].car.cool, coolH: held.runners[0].car.cool });
+  }
+
   // 15. 쿨타임은 순위로 달라진다: 앞선 토끼가 길고 뒤처진 토끼가 짧다(순위를 뒤집을 기회).
   {
     const race = Adv.createRace({ seed: 1, course, line, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
     while (race.phase !== "racing") race.step({});
+    for (let i = 0; i < 20; i++) race.step({ a: IDLE, b: IDLE });   // 출발 부스트의 창(0.25초)을 지난 뒤에 누른다
     race.runners[0].car.s = 30; race.runners[1].car.s = 10;   // a 가 앞
     for (let i = 0; i < 8; i++) race.step({ a: { steer: 0, boost: i < 2 }, b: { steer: 0, boost: i < 2 } });
     const lead = race.runners[0].car.cool, tail = race.runners[1].car.cool, C = Adv.RULES.cooldown;

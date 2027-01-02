@@ -36,7 +36,7 @@
     rocketSpeed: 18,              // 로켓으로 나는 속도(m/s)
     // 쿨타임 부스터(같은 요청): 부스터 키를 짧게 누르면 모아 둔 것이 없어도 쓴다. 그렇게 쓴 뒤 다시 쓰기까지의 시간(초)은 순위에 따라
     // 1위 cooldown[0] ~ 꼴찌 cooldown[1] 사이다. 뒤처질수록 빨리 돌아와 순위를 뒤집을 기회가 는다. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있다
-    cooldown: Object.freeze([7, 0.8]),     // 2027-01-02 1,000판으로 정했다: 꼴찌는 거의 이어서 쓸 수 있다(부스터 하나가 1.5초다)
+    cooldown: Object.freeze([7, 0.8]),     // 2027-01-02 1,000판으로 정했다: 꼴찌는 거의 이어서 쓸 수 있다(부스터 하나가 1.5초다. 이어 눌러도 시간이 쌓이지는 않는다)
     cleanGauge: 0.5,              // 장애물을 뛰어넘으면(깨끗한 통과) 채워지는 부스터 게이지(개). 옆으로 비키거나 가로대 밑으로 지나면 흐름만 오른다. 계획의 0.25 에서 올렸다(2027-01-01 실측: 최하위 승률)
     rowFirst: 46,                 // 출발선에서 첫 장애물 줄까지(m)
     rowGap: Object.freeze([20, 30]),   // 줄 사이 간격(m). 속도를 올리면서 같은 비율로 벌렸다(알아차릴 시간은 그대로)
@@ -296,6 +296,8 @@
             if (x.startAt === -9999) continue;
             const what = Boost.start(r.car, x.startAt * DT, BOOST);
             if (what) this.emit(ev, what === "boost" ? "startBoost" : "stall", r, 0, {});
+            // 출발 부스트를 노린 그 누름을 아직 누르고 있으면, 뗄 때 부스터 쓰기(짧게 누르기)로 다시 세지 않는다(쿨타임 부스터가 함께 나가 버린다)
+            if (what && x.bHeld) r.car.keyT = BOOST.tap + BOOST.dt;
             x.startAt = 9999;
           }
           ev.push({ type: "go", t: 0 });
@@ -340,7 +342,7 @@
       // 출발 부스트: 신호 뒤 창 안의 첫 누름도 인정한다
       if (x.startAt === -9999) {
         const open = t <= BOOST.startWindow * HZ;
-        if (boostPress && open && Boost.start(car, t * DT, BOOST)) this.emit(ev, "startBoost", r, t, {});
+        if (boostPress && open && Boost.start(car, t * DT, BOOST)) { car.keyT = BOOST.tap + BOOST.dt; this.emit(ev, "startBoost", r, t, {}); }   // 이 누름은 쓰기로 다시 세지 않는다(위와 같다)
         if (boostPress || !open) x.startAt = 9999;
       }
       if (x.stumbleT > 0) x.stumbleT -= 1;

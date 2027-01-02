@@ -49,10 +49,11 @@
   // 쿨타임 부스터가 준비돼 있는가(저장분과 무관하게 지금 쓸 수 있는가)
   const ready = (car, tune) => (tune || TUNE).cooldown > 0 && !(car.cool > 0);
 
-  // 부스터 하나를 쓴다. 쓰는 중이면 시간만 더해진다. 쿨타임 부스터가 준비돼 있으면 그것부터 쓰고(저장분은 남는다. car.cool 에 쿨타임이 적힌다), 아니면 저장분을 쓴다. 쓸 것이 없으면 거짓
+  // 부스터 하나를 쓴다. 쿨타임 부스터가 준비돼 있으면 그것부터 쓰고(저장분은 남는다. car.cool 에 쿨타임이 적힌다), 아니면 저장분을 쓴다. 쓸 것이 없으면 거짓.
+  // 쓰는 중에 저장분을 쓰면 시간이 더해진다. 쿨타임 부스터는 더하지 않고 한 개 분량으로 다시 채운다(쿨타임이 부스터보다 짧아도 이어 눌러 시간을 쌓아 둘 수 없다)
   function use(car, tune) {
     const P = tune || TUNE;
-    if (ready(car, P)) { car.cool = P.cooldown; car.boostT += P.time; return true; }
+    if (ready(car, P)) { car.cool = P.cooldown; car.boostT = Math.max(car.boostT, P.time); return true; }
     if (car.stored <= 0) return false;
     car.stored -= 1;
     car.boostT += P.time;
