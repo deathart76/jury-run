@@ -13,26 +13,38 @@
   // scenery 한 줄: prefab(소품 이름), every(평균 간격 m), off([길 가장자리에서 떨어진 거리 최소, 최대]),
   //                side("both" | "left" | "right"), y([높이 최소, 최대], 생략하면 0)
   // advance 모드(작업 순서 18단계)의 코스: kart/course.js 의 길 그래프 정의다. 톤과 소품은 그 맵 것을 그대로 쓴다.
-  // 폭 9.6m(1.6m 여섯 칸), 갈림 두 곳. 긴 길로만 가면 약 790m 다(기준 속도 13m/s 로 약 60초. 2027-01-01 속도를 올리면서 같은 비율로 늘렸다).
+  // 폭 9.6m(1.6m 여섯 칸), 갈림 두 곳. 긴 길로만 가면 약 1,125m 다(기준 속도 13m/s 로 약 86초).
+  // 2027-01-02 사용자 요청으로 790m 에서 키웠다: 조각마다 굽이와 곧은 길을 더하고, 가운데 조각에 폭 12.8m(여덟 칸)의 발판 광장을 넣었다.
   //   갈림 1(부스터형)  오른쪽 짧은 길의 앞 34m 가 무거운 바닥이다. 부스터를 쓰면 느려지지 않는다. 긴 길은 왼쪽으로 부풀었다 돌아온다
   //   갈림 2(위험형)    왼쪽 짧은 길이 좁고(2.8m) 난간이 없다. 긴 길은 오른쪽으로 부풀었다 돌아온다
+  //   발판(pads)        가속 발판(fast)은 밟으면 잠깐 빨라지고 감속 발판(slow)은 밟는 동안 느리다. 좌우로 움직여 고르게 하려고 놓는다(같은 요청):
+  //                     갈지자로 놓인 가속 둘, 가운데를 막는 감속, 한쪽은 가속·다른 쪽은 감속, 광장의 엇갈린 세 줄, 가속 바로 뒤의 감속(미끼), 좁은 틈만 남긴 감속 둘, 결승 전의 가속 둘.
+  //                     장애물 줄은 발판의 앞뒤 10m 를 비우고 놓인다(core/dash-advance.js 의 layout). 갈라진 길에는 놓지 않았다(두 길의 균형을 건드리지 않는다)
   //   rows: false 를 적으면 장애물 줄을 놓지 않는다(순수 주행. 아이템 상자는 그대로). 적지 않으면 놓는다.
-  //   지금은 놓는다(2027-01-02 사용자: 아직은 토끼들이 카트장을 뛰는 것이니 장애물과 점프를 살린다. 줄 없는 구성은 실제 카트를 탈 때 쓴다)
+  //   지금은 놓는다(2027-01-02 사용자: 아직은 토끼들이 카트장을 뛰는 것이니 장애물과 점프를 살린다. 줄 없는 구성은 실제 카트를 탈 때 쓴다.
+  //   그때의 장애물은 길의 모양으로 좌우 이동을 강제하는 쪽이 된다)
   const AW = 9.6;
   const bump = (R, th, side, w, extra) => [{ len: R * th, k: side / R, w }, { len: 2 * R * th, k: -side / R, w }, { len: R * th, k: side / R, w }].map(g => Object.assign(g, extra));
   const across = (R, th) => 4 * R * Math.sin(th);   // 부푼 길이 앞으로 나아가는 거리 = 곧은 길의 길이
+  const PW = 12.8;   // 발판 광장의 폭(1.6m 여덟 칸)
+  const pad = (kind, s, d, w, len) => ({ kind, s, d, w, len: len || 6 });
   const cloudAdvance = {
-    start: "a", ref: 13,
+    start: "a", ref: 13, time: [75, 95],
     edges: {
-      a: { segs: [{ len: 64, w: AW }, { len: 44, k: 1 / 34, w: AW }, { len: 52, w: AW }, { len: 38, k: -1 / 36, w: AW }, { len: 44, w: AW }],
+      a: { segs: [{ len: 64, w: AW }, { len: 44, k: 1 / 34, w: AW }, { len: 52, w: AW }, { len: 38, k: -1 / 36, w: AW }, { len: 56, w: AW }, { len: 34, k: -1 / 40, w: AW }, { len: 40, w: AW }],
+        pads: [pad("fast", 120, -2.4, 2.4), pad("fast", 142, 2.4, 2.4), pad("slow", 206, 0, 3.2), pad("fast", 228, -3.4, 2.4), pad("slow", 228, 1.6, 4.8)],
         to: { fork: ["l1", "s1"], warn: 24, safe: "left" } },
       l1: { segs: bump(42, 0.5, -1, AW / 2), to: "b", join: -AW / 4 },
       s1: { segs: [{ len: 34, w: AW / 2, surface: "heavy" }, { len: across(42, 0.5) - 34, w: AW / 2 }], to: "b", join: AW / 4 },
-      b: { segs: [{ len: 46, w: AW }, { len: 50, k: -1 / 32, w: AW }, { len: 46, w: AW }, { len: 36, k: 1 / 36, w: AW }, { len: 40, w: AW }],
+      b: { segs: [{ len: 46, w: AW }, { len: 50, k: 1 / 32, w: AW }, { len: 40, w: [AW, PW] }, { len: 60, w: PW }, { len: 20, w: [PW, AW] }, { len: 40, k: -1 / 36, w: AW }, { len: 44, w: AW }],
+        pads: [pad("fast", 140, -4.8, 2.4), pad("slow", 140, 0, 3.2), pad("fast", 140, 4.8, 2.4),
+          pad("slow", 160, -4, 3.2), pad("fast", 160, 0, 2.4), pad("slow", 160, 4, 3.2),
+          pad("fast", 180, -4.8, 2.4), pad("slow", 180, 0, 3.2), pad("fast", 180, 4.8, 2.4)],
         to: { fork: ["s2", "l2"], warn: 24, safe: "right" } },
       s2: { segs: bump(across(28, 0.72) / (4 * Math.sin(0.3)), 0.3, -1, 2.8, { rail: false }), to: "c", join: -AW / 4 },
       l2: { segs: bump(28, 0.72, 1, AW / 2), to: "c", join: AW / 4 },
-      c: { segs: [{ len: 40, w: AW }, { len: 38, k: 1 / 36, w: AW }, { len: 84, w: AW }] }
+      c: { segs: [{ len: 40, w: AW }, { len: 38, k: 1 / 36, w: AW }, { len: 46, w: AW }, { len: 40, k: -1 / 30, w: AW }, { len: 40, w: AW }, { len: 32, k: 1 / 36, w: AW }, { len: 96, w: AW }],
+        pads: [pad("fast", 84, 2.4, 2.4), pad("slow", 104, 2.4, 3.2), pad("slow", 176, -2.8, 4), pad("slow", 176, 3.6, 2.4), pad("fast", 262, -2.4, 2.4), pad("fast", 262, 2.4, 2.4)] }
     }
   };
 

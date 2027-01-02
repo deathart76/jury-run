@@ -1,6 +1,7 @@
 // Jury Run! advance 모드의 봇 조종기 (작업 순서 18단계, advance-plan.md 2.9·4.2절).
 // 사람과 같은 입력(조향, 부스터, 점프, 아이템)만 쓴다.
 //   조향·부스터·갈림 선택  kart/line.js 의 자동 조종(실력 8단계)
+//   발판                  가속 발판은 닿을 수 있으면 밟으러 가고, 감속 발판은 옆으로 비키거나 뛰어넘는다(등급이 낮을수록 놓치고 밟는다)
 //   점프                  기본 경기 봇(core/dash-bots.js)의 등급 수치(반응 시간·시점 오차·잘못 뛸 확률·시야)를 그대로 쓰고,
 //                         이륙 자리는 규칙 코어의 점프 궤적(DashCore.arc)으로 잡는다
 // 기본 경기 봇의 점프 판단 코드는 레인 코스에 묶여 있어 함수로 떼어 쓰지 못했다(등급 수치만 같이 쓴다).
@@ -23,6 +24,7 @@
   // 빨라진 만큼 멀리 본다: 기본 경기 봇의 시야(m)는 그 경기의 속도(가득일 때 11m/s)에 맞춘 값이라, 이 모드의 속도 비율만큼 늘린다(알아차리는 시간은 그대로)
   const FULL = RULES.baseSpeed + RULES.flowMax * RULES.flowStep;   // 기본 경기의 가득 속도(m/s)
   const SIGHT = Adv.DRIVE.cruise / FULL;
+  const PAD_MISS_FAST = 0.06, PAD_MISS_SLOW = 0.035;          // 등급 하나마다 가속 발판을 놓칠 확률·감속 발판을 그냥 밟을 확률이 이만큼 는다
   const HERE = {};
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -67,7 +69,7 @@
       const g = Math.max(0, Math.min(7, c.grade | 0));
       return {
         id: c.id, grade: g, prof: Bots.profiles[g], skill: SKILLS[g], memo: Line.memo(), rnd: Base.random(Base.hash(seed >>> 0, 0xb075, i)),
-        row: -1, seen: 0, plan: null, hold: 0, itemAt: -1, startTick: null, out: { steer: 0, boost: false, jump: false, item: false }
+        row: -1, seen: 0, plan: null, padId: -1, padSeen: 0, padPlan: null, hold: 0, itemAt: -1, startTick: null, out: { steer: 0, boost: false, jump: false, item: false }
       };
     });
     const react = b => Math.round(b.prof.reactionMs / 1000 * HZ);
@@ -119,6 +121,56 @@
       if (car.s >= p) { P.done = true; b.hold = how === "tap" ? 2 : RULES.tapMaxTicks + 3; }
     }
 
+    // 앞의 가장 가까운 발판(이 조각에서 아직 다 지나지 않은 것). 나란히 놓인 것이 여럿이면 지금 자리에서 옆으로 가까운 것. 없으면 null
+    function padAhead(car) {
+      let best = null;
+      for (const p of course.edges[car.edge].pads) {
+        if (p.end <= car.s) continue;
+        if (best && p.s > best.s + 0.01) break;
+        if (!best || Math.abs(p.d - car.d) < Math.abs(best.d - car.d)) best = p;
+      }
+      return best;
+    }
+
+    // 다가오는 발판을 다룬다(나란히 놓인 발판들을 한 묶음으로 본다).
+    //   알아차리면 갈 자리를 한 번 정한다: 닿을 수 있는 가속 발판이 있으면 그 위, 없고 그대로 가면 감속 발판을 밟을 것이면 가까운 바깥.
+    //   비킬 자리가 없으면(닿지 못하거나 길 밖이거나 옆도 감속 발판이면) 뛰어넘는다. 등급이 낮을수록 가속 발판을 놓치고 감속 발판을 그냥 밟는다.
+    function handlePad(b, car, x, first, vs, t) {
+      if (b.padId !== first.id) { b.padId = first.id; b.padSeen = t; b.padPlan = null; }
+      const dist = Math.max(0, first.s - car.s);
+      const reach = Math.max(0, dist / vs - 0.15) * car.v * Math.sin(Adv.DRIVE.maxAngle) * 0.6;
+      if (!b.padPlan) {
+        if (t - b.padSeen < react(b)) return;
+        const group = course.edges[car.edge].pads.filter(p => p.s < first.end && p.end > first.s);
+        const natural = car.d + clamp(Line.target(line, course, car.edge, first.s, b.memo.side) - car.d, -reach, reach);
+        const half = Course.at(course, car.edge, first.s, HERE).w / 2 - 0.5;
+        const slowAt = d => group.find(p => p.kind === "slow" && Math.abs(d - p.d) < p.w / 2 + 0.35) || null;
+        let want = null, jump = null;
+        if (b.rnd() >= PAD_MISS_FAST * b.grade) {
+          for (const p of group) {
+            if (p.kind !== "fast") continue;
+            const spot = clamp(natural, p.d - p.w / 2 + 0.35, p.d + p.w / 2 - 0.35);
+            if (Math.abs(spot - car.d) <= reach * 0.8 && (want === null || Math.abs(spot - car.d) < Math.abs(want - car.d))) want = spot;
+          }
+        }
+        const slow = want === null ? slowAt(natural) : null;
+        if (slow && b.rnd() >= PAD_MISS_SLOW * b.grade) {
+          const outs = [slow.d - slow.w / 2 - 0.6, slow.d + slow.w / 2 + 0.6].filter(d => Math.abs(d) <= half && Math.abs(d - car.d) <= reach * 0.8 && !slowAt(d));
+          outs.sort((p, q) => Math.abs(p - car.d) - Math.abs(q - car.d));
+          if (outs.length) want = outs[0]; else jump = slow;
+        }
+        b.padPlan = { want, jump, err: (b.rnd() + b.rnd() + b.rnd() - 1.5) / 1.5 * b.prof.timingErrorMs / 1000, done: false };
+      }
+      const P = b.padPlan, e = course.edges[car.edge];
+      if (P.want !== null) b.memo.bias = P.want - Line.target(line, course, car.edge, Math.min(e.length, car.s + b.skill.look + car.v * 0.25), b.memo.side);
+      if (!P.jump || P.done || x.air) return;
+      // 뛰어넘기: 발판의 처음부터 끝까지 떠 있어야 한다(구덩이와 같은 계산). 짧은 점프로 모자라면 꾹 눌러 뛴다
+      const o = { type: "pit", s: P.jump.s, end: P.jump.end };
+      const tap = takeoff(o, vs, "tap"), range = tap || takeoff(o, vs, "full");
+      const at = range ? (range[0] + range[1]) / 2 + P.err * vs : o.s - 1;
+      if (car.s >= at) { P.done = true; b.hold = tap ? 2 : RULES.tapMaxTicks + 3; }
+    }
+
     // 앞에 있는 가장 가까운 장애물 줄까지의 거리(m). 이 조각에 더 없으면 다음 조각의 첫 줄까지 잰다(갈림이면 고른 길). 없으면 Infinity
     function rowAhead(car, x, side) {
       const here = race.rows[car.edge][x.ri];
@@ -152,8 +204,12 @@
       o.steer = c.steer; o.boost = c.held;
       if (car.fallT > 0) return o;
       // 부스터로 더 빨라진 동안에는 그만큼 더 멀리 본다(알아차리는 시간을 지킨다)
-      if (row && row.s - car.s <= b.prof.sight * Math.max(SIGHT, vs / FULL)) handle(b, car, x, row, vs, t);
+      const sight = b.prof.sight * Math.max(SIGHT, vs / FULL);
+      if (row && row.s - car.s <= sight) handle(b, car, x, row, vs, t);
       else if (b.memo.bias) b.memo.bias *= 0.9;   // 볼 줄이 없으면 기준 선으로 돌아간다
+      // 줄보다 먼저 닿는 발판이 있으면 그 발판을 지날 때까지는 발판 쪽 자리를 따른다(줄에서 설 자리는 위에서 이미 정해 두었다)
+      const pad = padAhead(car);
+      if (pad && pad.s - car.s <= sight && (!row || pad.s < row.s)) handlePad(b, car, x, pad, vs, t);
       if (b.hold > 0) { b.hold -= 1; o.jump = true; }
 
       // 아이템: 받고 조금 뒤에 쓴다. 로켓은 바로, 사탕은 곧은 길에서, 방울은 장애물 줄이 가까울 때

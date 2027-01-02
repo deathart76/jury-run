@@ -2343,6 +2343,94 @@ function botRace(seed, options) {
     check("advance: 카트 맵(구름섬 발사장)은 장애물 줄을 놓는다(줄 없는 구성은 탈것이 나오는 카트 모드의 몫이다)", Maps.get("cloud-launch").advance.rows !== false, Maps.get("cloud-launch").advance.rows);
   }
 
+  // 17b. 발판(2027-01-02): 가속 발판은 밟는 순간 부스터 시간이 padBoost 만큼 늘고, 감속 발판은 밟는 동안 padSlow 를 넘지 못한다(부스터 중에도).
+  //      뛰어넘으면 받지 않는다. 장애물 줄은 발판의 앞뒤 padClear 안에 놓이지 않는다. 밟고 있는 발판은 보내는 상태에 실린다.
+  {
+    const R = Adv.RULES, pads = course.ids.flatMap(id => course.edges[id].pads);
+    const fast = pads.find(p => p.kind === "fast"), slow = pads.find(p => p.kind === "slow");
+    check("advance: 카트 맵에 가속 발판과 감속 발판이 모두 있고 번호가 겹치지 않는다", !!fast && !!slow && new Set(pads.map(p => p.id)).size === pads.length && course.pads === pads.length, { n: pads.length });
+    {
+      // 가속: 발판 3m 앞에서 달려 들어간다. 밟은 틱에 부스터 시간이 padBoost 가 되고, 발판 위에 있는 동안 다시 늘지 않는다
+      const race = advRace({ rows: false });
+      const car = stand(race, fast.edge, fast.s - 3, fast.d, 0);
+      car.cool = 99;
+      let top = 0, onAt = -1;
+      const ev = advRun(race, 40, () => IDLE, (r, i) => { top = Math.max(top, car.boostT); if (onAt < 0 && car.ext.pad === 1) onAt = i; });
+      const hits = ev.filter(e => e.type === "pad");
+      check("advance: 가속 발판을 밟으면 부스터 시간이 padBoost 만큼 늘고, 밟고 있는 동안 한 번만 센다",
+        hits.length === 1 && hits[0].kind === "fast" && hits[0].ref === fast.id && onAt >= 0 && near(top, R.padBoost, 1e-9), { hits: hits.length, top, onAt });
+    }
+    {
+      // 쓰고 있던 부스터에 더해진다
+      const race = advRace({ rows: false });
+      const car = stand(race, fast.edge, fast.s - 0.5, fast.d, 0);
+      car.cool = 99; car.boostT = 1;
+      advRun(race, 6, () => IDLE);
+      check("advance: 가속 발판의 부스터 시간은 쓰고 있던 부스터에 더해진다", car.ext.pad === 1 && car.boostT > 1 + R.padBoost - 6 * DT - 1e-9 && car.boostT <= 1 + R.padBoost, { boostT: car.boostT });
+    }
+    {
+      // 감속: 부스터를 쓰는 중에 밟아도 느리다. 벗어나면 다시 빨라진다
+      const race = advRace({ rows: false });
+      const car = stand(race, slow.edge, slow.s - 5, slow.d, 0);
+      car.cool = 99; car.v = 14; car.boostT = 6;
+      let on = 0, topOn = 0, before = 0;
+      const ev = advRun(race, 130, () => IDLE, () => { if (car.ext.pad === 2) { on++; topOn = Math.max(topOn, car.v); } else if (!on) before = car.v; });
+      check("advance: 감속 발판은 밟는 순간 padSlow 로 떨어지고 밟는 동안 넘지 못한다(부스터 중에도). 벗어나면 다시 빨라진다",
+        on > 10 && before > R.padSlow + 4 && topOn <= R.padSlow + 1e-9 && car.ext.pad === 0 && car.boostT > 0 && car.v > R.padSlow + 3 && ev.filter(e => e.type === "pad" && e.kind === "slow").length === 1,
+        { on, before, topOn, after: car.v, pad: car.ext.pad });
+    }
+    {
+      // 뛰어넘기: 꾹 누른 점프가 발판의 처음부터 끝까지를 덮게 이륙 자리를 잡는다
+      const land = Core.arc(14, "full").land;
+      const race = advRace({ rows: false });
+      const car = stand(race, slow.edge, slow.s - (land - slow.len) / 2, slow.d, 0);
+      car.cool = 99; car.v = 14;
+      let air = 0;
+      const ev = advRun(race, 70, i => ({ steer: 0, jump: i < FULL }), () => { if (car.ext.air && car.s > slow.s && car.s < slow.end) air++; });
+      check("advance: 발판을 뛰어넘으면 받지 않는다", land > slow.len + 0.6 && air > 5 && car.s > slow.end && !ev.some(e => e.type === "pad") && near(car.v, 14, 0.5), { land, air, s: car.s, end: slow.end, v: car.v });
+    }
+    {
+      // 옆으로 벗어난 자리는 받지 않는다(발판의 폭 밖)
+      const race = advRace({ rows: false });
+      const car = stand(race, slow.edge, slow.s - 2, slow.d + slow.w / 2 + 0.4, 0);
+      car.cool = 99; car.v = 14;
+      const ev = advRun(race, 50, () => IDLE);
+      check("advance: 발판의 폭 밖으로 지나가면 받지 않는다", car.s > slow.end && !ev.some(e => e.type === "pad") && car.v > R.padSlow + 3, { s: car.s, v: car.v });
+    }
+    {
+      // 줄과 발판의 거리(시드 다섯)
+      let worst = Infinity, rowsN = 0;
+      for (let seed = 1; seed <= 5; seed++) {
+        const L = Adv.layout(course, seed);
+        for (const id of course.ids) for (const row of L.rows[id]) {
+          rowsN++;
+          for (const p of course.edges[id].pads) worst = Math.min(worst, row.end <= p.s ? p.s - row.end : row.s >= p.end ? row.s - p.end : -1);
+        }
+      }
+      check("advance: 장애물 줄은 발판의 앞뒤 padClear 안에 놓이지 않는다(시드 다섯)", rowsN > 50 && worst >= R.padClear - 1e-9, { worst, rowsN });
+    }
+    {
+      // 보내는 상태: 밟고 있는 발판이 실려 가고 되살아난다
+      const race = advRace({ rows: false }), other = advRace({ rows: false });
+      const car = stand(race, slow.edge, slow.s + 1, slow.d, 0);
+      advRun(race, 2, () => IDLE);
+      const fresh = other.runners[0].car;
+      const restored = Adv.unpackCar(Adv.packCar(car, course), fresh, course);
+      check("advance: 밟고 있는 발판은 보내는 상태에 실린다", car.ext.pad === 2 && restored && fresh.ext.pad === 2, { pad: car.ext.pad, restored, got: fresh.ext.pad });
+    }
+    {
+      // 봇: 위 등급이 가속 발판을 더 밟고 감속 발판을 덜 밟는다(열두 판의 합)
+      const sum = [[0, 0], [0, 0]];
+      for (let seed = 1; seed <= 12; seed++) {
+        const players = Array.from({ length: 8 }, (_, i) => ({ id: "b" + i, grade: i, assist: ABots.ASSIST[i] }));
+        const race = Adv.createRace({ seed, course, line, players });
+        const ctl = ABots.createController(seed, players, race);
+        while (race.phase !== "finished") for (const e of race.step(ctl.inputs())) if (e.type === "pad" && (e.id === "b0" || e.id === "b7")) sum[e.id === "b0" ? 0 : 1][e.kind === "fast" ? 0 : 1]++;
+      }
+      check("advance: 봇은 위 등급일수록 가속 발판을 더 밟고 감속 발판을 덜 밟는다(열두 판)", sum[0][0] > sum[1][0] * 1.5 && sum[0][1] < sum[1][1], { top: sum[0], bottom: sum[1] });
+    }
+  }
+
   // 18. 재활용 모듈의 기본값은 그대로다: kart/boost.js 는 쿨타임 없이(cooldown 0) 모아 둔 부스터만 쓴다.
   {
     const KBoost = require("../kart/boost.js"), KDrive = require("../kart/drive.js");

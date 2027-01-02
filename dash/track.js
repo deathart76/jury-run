@@ -387,6 +387,15 @@
           slab("mark", a, b, outer ? x + (i === 0 ? bw / 4 : -bw / 4) : x, outer ? bw / 2 : bw, 0, MARK - 0.002, colors[(row + i) & 1]);
         });
       }
+      // 레인별 난이도로 구덩이를 덜어낸 자리: 바닥을 깔았으니 띠도 잇는다(양옆 레인이 모두 덜어진 경계만. 살아 있는 구덩이 쪽은 띠를 깔지 않는 원래 설계 그대로)
+      if (staged) for (const p of pits) for (const [a, b] of cut(p.s0, p.s1, TILE * 2)) {
+        const row = Math.floor((a + 1e-6) / (TILE * 2));
+        edges.forEach((x, i) => {
+          for (let lane = Math.max(LANE_FIRST, LANE_FIRST + i - 1); lane <= Math.min(lanes - 1, LANE_FIRST + i); lane++) if (!listOf(lane)[p.o].off) return;
+          const outer = i === 0 || i === edges.length - 1;
+          slab("mark", a, b, outer ? x + (i === 0 ? bw / 4 : -bw / 4) : x, outer ? bw / 2 : bw, 0, MARK - 0.002, colors[(row + i) & 1]);
+        });
+      }
       const POLE = 2.6, PW = bw * 0.8;
       const pole = (g, x, wide) => {
         rim(g.s, g.s + 0.6, x, wide, 0, POLE);

@@ -215,7 +215,7 @@ function runAdvance() {
   // 장애물 줄: 맵이 정한 대로(def.rows). ROWS=on 또는 ROWS=off 를 주면 그쪽으로 돌려 본다
   const rows = process.env.ROWS === "on" ? true : process.env.ROWS === "off" ? false : def.rows !== false;
   const S = Array.from({ length: 8 }, () => ({
-    win: 0, time: 0, fin: 0, stumbles: 0, pits: 0, roads: 0, used: 0, overs: 0, clears: 0, picks: 0, short: 0, forks: 0, rank: 0
+    win: 0, time: 0, fin: 0, stumbles: 0, pits: 0, roads: 0, used: 0, overs: 0, clears: 0, picks: 0, short: 0, forks: 0, rank: 0, fast: 0, slow: 0
   }));
   const gaps = [];
   let unfinished = 0;
@@ -227,7 +227,9 @@ function runAdvance() {
     const players = grades.map((g, i) => ({ id: "b" + i, grade: g, assist: ABots.ASSIST[g] }));
     const race = Adv.createRace({ seed, course, line, players, rows });
     const control = ABots.createController(seed, players, race);
-    while (race.phase !== "finished") race.step(control.inputs());
+    // 발판을 밟은 수는 상태에 적지 않는다. 틱마다 나오는 사건(pad)으로 센다
+    const trod = {};
+    while (race.phase !== "finished") for (const e of race.step(control.inputs())) if (e.type === "pad") { const q = trod[e.id] || (trod[e.id] = [0, 0]); q[e.kind === "fast" ? 0 : 1]++; }
     const fin = race.runners.filter(r => r.car.done).map(r => r.car.finishT).sort((a, b) => a - b);
     if (fin.length < 8) unfinished++;
     if (fin.length > 1) gaps.push((fin[fin.length - 1] - fin[0]) / HZ);
@@ -238,6 +240,7 @@ function runAdvance() {
       s.rank += car.rank + 1;
       s.stumbles += x.stumbles; s.pits += x.pits; s.roads += x.roads; s.used += x.used;
       s.overs += x.overs; s.clears += x.clears; s.picks += x.picks;
+      if (trod[r.id]) { s.fast += trod[r.id][0]; s.slow += trod[r.id][1]; }
       // 갈림길에서 짧은 쪽을 고른 비율: route 의 자리마다 고른 쪽이 그 조각의 safe 와 다르면 센다.
       for (let k = 0; k < x.route.length; k++) {
         s.forks++;
@@ -247,11 +250,11 @@ function runAdvance() {
     });
   }
   const f = (v, n) => v.toFixed(n === undefined ? 2 : n).padStart(7);
-  console.log("advance 시뮬레이션: " + count + "판, 줄 " + Adv.layout(course, 1, { rows }).rowCount + "개(시드 1), " + ((Date.now() - started) / 1000).toFixed(1) + "초");
-  console.log("등급 |  승률% | 평균순위 | 도착(초) | 넘어짐 | 구덩이 | 길밖 | 부스터 | 뛰어넘음 | 통과 | 아이템 | 짧은길%");
+  console.log("advance 시뮬레이션: " + count + "판, 줄 " + Adv.layout(course, 1, { rows }).rowCount + "개(시드 1)·발판 " + course.pads + "개, " + ((Date.now() - started) / 1000).toFixed(1) + "초");
+  console.log("등급 |  승률% | 평균순위 | 도착(초) | 넘어짐 | 구덩이 | 길밖 | 부스터 | 뛰어넘음 | 통과 | 아이템 | 짧은길% | 가속판 | 감속판");
   S.forEach((s, g) => console.log("  " + g + "  |" + f(s.win / count * 100, 1) + " |" + f(s.rank / count) + "  |" + f(s.fin ? s.time / s.fin : 0) + "  |" +
     f(s.stumbles / count) + " |" + f(s.pits / count) + " |" + f(s.roads / count) + " |" + f(s.used / count) + " |" + f(s.overs / count) + "   |" +
-    f(s.clears / count) + " |" + f(s.picks / count) + " |" + f(s.forks ? s.short / s.forks * 100 : 0, 0)));
+    f(s.clears / count) + " |" + f(s.picks / count) + " |" + f(s.forks ? s.short / s.forks * 100 : 0, 0) + " |" + f(s.fast / count) + " |" + f(s.slow / count)));
   gaps.sort((a, b) => a - b);
   const mid = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
   console.log("최상위 " + (S[0].win / count * 100).toFixed(1) + "% · 최하위 " + (S[7].win / count * 100).toFixed(1) + "% · 1위와 꼴찌 간격 중앙값 " + mid.toFixed(2) + "초 · 덜 끝난 판 " + unfinished);

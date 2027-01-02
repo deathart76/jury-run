@@ -10,7 +10,8 @@
 //
 // 코스 정의(def):
 //   { start: 출발 조각 id, ref: 기준 속도(m/s, 기대 시간 계산용. 기본 12), heavy: 무거운 바닥의 속도 비율(기본 0.7),
-//     edges: { id: { segs: [구간...], to, join } } }
+//     time: 기대 시간의 목표 범위 [최소, 최대](초. 코스 검사가 본다. 기본 [55, 70]),
+//     edges: { id: { segs: [구간...], to, join, pads } } }
 //   구간 = { len: 길이(m), k: 굽은 정도(1/m. 양수면 오른쪽으로 굽는다. 기본 0), w: 폭(m) 또는 [처음 폭, 끝 폭],
 //            surface: "road"(기본) | "heavy"(무거운 바닥), rail: false 면 길 밖으로 떨어진다(기본 true = 난간),
 //            rise: 이 구간에서 오르는 높이(m. 기본 0) }
@@ -19,6 +20,8 @@
 //            at: [왼쪽 조각의 가운데 선 자리, 오른쪽 조각의 가운데 선 자리](기본 [-끝 폭/4, +끝 폭/4]), wedge: 갈림 쐐기의 끝 반폭(기본 끝 폭/8) }
 //        | null(결승. 적지 않아도 된다)
 //   join = 다음 조각에 붙을 때 이 조각의 가운데 선이 놓이는 옆 자리(m, 다음 조각 기준. 기본 0). 합쳐지는 두 조각이 서로 다른 값을 가진다
+//   pads = [{ kind: "fast" | "slow", s: 조각의 시작부터 잰 거리(m), len: 길이(m), d: 가운데 선에서의 옆 자리(m), w: 폭(m) }] (선택)
+//          밟으면 빨라지거나 느려지는 바닥(발판)이다. 이 모듈은 자리만 안다(padAt). 얼마나 빨라지고 느려지는지는 쓰는 쪽이 정한다
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -54,6 +57,11 @@
       const fork = to !== null && typeof to === "object";
       if (fork && (!Array.isArray(to.fork) || to.fork.length !== 2)) throw Error("길 조각 " + id + " 의 갈림 정의가 틀렸습니다(fork 는 [왼쪽, 오른쪽]).");
       const endW = segs[segs.length - 1].w1;
+      const pads = (Array.isArray(src.pads) ? src.pads : []).map((p, i) => {
+        const fine = p && (p.kind === "fast" || p.kind === "slow") && p.len > 0 && p.w > 0 && p.s >= 0 && p.s + p.len <= s + EPS && Number.isFinite(p.d);
+        if (!fine) throw Error("길 조각 " + id + " 의 " + i + "번째 발판이 틀렸습니다.");
+        return { id: 0, edge: id, kind: p.kind, s: p.s, end: p.s + p.len, len: p.len, d: p.d, w: p.w };
+      }).sort((a, b) => a.s - b.s || a.d - b.d);
       edges[id] = {
         id, segs, length: s, time: t,
         to: fork ? null : to,
@@ -62,7 +70,7 @@
         safe: fork ? (to.safe === "right" ? 1 : 0) : -1,                      // 긴 길 쪽: 0 왼쪽, 1 오른쪽
         forkAt: fork ? (Array.isArray(to.at) ? to.at.slice() : [-endW / 4, endW / 4]) : null,
         wedge: fork ? (to.wedge === undefined ? endW / 8 : to.wedge) : 0,
-        join: src.join || 0, rest: -1, set: false, end: null, from: []
+        join: src.join || 0, rest: -1, set: false, end: null, from: [], pads
       };
     }
     for (const id of Object.keys(edges)) {
@@ -111,8 +119,11 @@
       return e.rest;
     };
     for (const id of Object.keys(edges)) restOf(id);
+    // 발판에 코스 전체의 번호를 붙인다(조각 순서, 그 안에서는 앞에서부터)
+    let padCount = 0;
+    for (const id of Object.keys(edges)) { for (const p of edges[id].pads) { p.id = padCount++; Object.freeze(p); } Object.freeze(edges[id].pads); }
 
-    return { start: def.start, ref, heavy, edges, ids: Object.keys(edges), total: edges[def.start].time + edges[def.start].rest, closure };
+    return { start: def.start, ref, heavy, edges, ids: Object.keys(edges), total: edges[def.start].time + edges[def.start].rest, closure, pads: padCount };
   }
 
   function segOf(e, s) {
@@ -132,6 +143,17 @@
     o.wedge = zone ? e.wedge * (s - (e.length - e.warn)) / e.warn : 0;
     o.fork = e.fork !== null && s > e.length - e.warn * 2.5 ? e.safe : -1;
     return o;
+  }
+
+  // 그 자리(조각·거리·옆 자리)에 깔린 발판. 없으면 null. 발판은 조각마다 앞에서부터 차례로 적혀 있다
+  function padAt(course, edge, s, d) {
+    const list = course.edges[edge].pads;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (s < p.s) break;
+      if (s < p.end && Math.abs(d - p.d) <= p.w / 2) return p;
+    }
+    return null;
   }
 
   // pos(edge·s·d 를 가진 객체. 차 자체여도 된다)를 가운데 선 쪽으로 ds, 옆으로 dd 만큼 옮긴다.
@@ -196,5 +218,5 @@
     return out;
   }
 
-  return { build, at, advance, progress, toWorld, grid, routes };
+  return { build, at, padAt, advance, progress, toWorld, grid, routes };
 });

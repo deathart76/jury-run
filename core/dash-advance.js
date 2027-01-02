@@ -4,6 +4,7 @@
 // core/dash.js 에서는 함수와 값으로 떼어 쓸 수 있는 것만 가져다 쓴다: RULES 의 수치, 장애물 모양(makeObstacle), 걸림 판정(hitPart), 점프 궤적(arc).
 // 화면·소리·네트워크를 모른다. 시드와 입력만 받아 고정 60Hz 로 돈다. 난수는 시드에서만 나온다.
 //
+// 발판(가속·감속)은 맵이 정한 자리에 깔린 바닥이다(kart/course.js 의 pads). 밟았을 때의 효과는 이 파일이 정한다.
 // 첫 구현에서 옮기지 않은 것(기본 경기에만 있다): 공격 아이템(바나나·코코넛·팽이·건전지·폭탄·솜사탕)과 방해물(유성·돌진 등),
 // 풍선·주사위, 푸딩·말뚝·고리·창틀·터널, 지형 구간, 어깨싸움, 분노, 레인별 난이도.
 // 브라우저에서는 전역 DashAdvance, Node 에서는 module.exports.
@@ -25,7 +26,7 @@
   // advance 모드만의 수치(모두 초안이다). 점프·넘어짐·추락·아이템 시간 같은 나머지는 기본 경기의 RULES 를 그대로 쓴다.
   const ADV = Object.freeze({
     countdown: 3,                 // 출발 전 카운트다운(초)
-    limit: 110,                   // 이 시간(초)이 지나면 남은 토끼는 그 자리의 순위로 끝난다
+    limit: 150,                   // 이 시간(초)이 지나면 남은 토끼는 그 자리의 순위로 끝난다(2027-01-02 맵을 키우면서 110 에서 늘렸다)
     band: RULES.laneWidth,        // 장애물·아이템 상자 한 칸의 폭(m). 기본 경기의 레인 폭과 같다
     body: 0.3,                    // 토끼 몸의 옆 반폭(m)
     // 속도(2027-01-01 사용자 요청으로 올렸다: 좌우로 비킬 수 있어 장애물이 덜 막는 길이라 기본 경기의 8~11m/s 는 느리다)
@@ -49,7 +50,7 @@
     itemNames: Object.freeze(["shield", "candy", "rocket"]),
     // 아이템 확률(%): 선두와의 거리(초)가 상한 이하인 첫 줄을 쓴다. 순서는 itemNames 와 같다(방울·사탕·로켓)
     itemTable: Object.freeze([Object.freeze([0.6, Object.freeze([60, 40, 0])]), Object.freeze([2.0, Object.freeze([30, 50, 20])]), Object.freeze([Infinity, Object.freeze([10, 35, 55])])]),
-    headwind: Object.freeze([6, 4.5, 3, 2, 1, 0.5, 0, 0]),   // 순위별로 속도 단계를 깎는 수(1위부터. 한 단계 flowStep). 기본 경기의 맞바람과 같은 장치다. 장애물 없는 길에서는 실력 차가 그대로 순위로 굳어서 앞쪽을 세게 누른다(2027-01-02 1,000판)
+    headwind: Object.freeze([5, 4, 3, 2, 1, 0.5, 0, 0]),   // 순위별로 속도 단계를 깎는 수(1위부터. 한 단계 flowStep). 기본 경기의 맞바람과 같은 장치다. 장애물 줄과 발판을 넣은 맵에서 1,000판으로 다시 정했다(2027-01-02. 줄 없는 맵에 맞췄던 값은 6·4.5 부터였다)
     headwindFrom: ticks(6.5),
     // 따라잡기(바람막이): 선두에게서 뒤처진 거리(m)에 비례해 속도 상한이 오른다. 기본 경기의 값(slipPerMeter, 상한 slipMax)에 이 값을 곱해 쓴다
     slipScale: 1,
@@ -59,6 +60,10 @@
     draftAfter: 1.5,
     draftLen: 6,
     draftWide: 0.8,
+    // 발판(2027-01-02 사용자 요청): 발이 닿아 있을 때만 받는다. 뛰어넘거나 로켓으로 나는 동안은 받지 않는다
+    padBoost: 1.2,                // 가속 발판: 밟는 순간 부스터 시간이 이만큼 는다(초). 쓰고 있던 부스터에 더해진다. 0.9 에서 올렸다(2027-01-02 1,000판: 잘 밟는 쪽이 앞서게)
+    padSlow: 8,                   // 감속 발판: 밟는 순간 이 속도(m/s)로 떨어지고, 밟고 있는 동안 넘지 못한다. 부스터 중에도 느리다(비키거나 뛰어넘어야 한다)
+    padClear: 10,                 // 발판 앞뒤 이 거리(m) 안에는 장애물 줄을 놓지 않는다
     rocketGuard: ticks(1.0),      // 로켓에서 내려앉은 뒤 이 틱 동안은 장애물·구덩이에 걸리지 않는다(내려앉은 자리가 장애물 코앞일 수 있다)
     startBack: HZ,                // 출발 부스트: 출발 신호 전 이 틱 안의 누름만 본다(그보다 이른 누름은 없던 것으로 친다)
     lateTicks: 12,                // 늦게 온 입력을 되돌려 인정하는 창(틱. 0.2초)
@@ -102,21 +107,22 @@
   // 코스에 장애물 줄과 아이템 상자를 놓는다. 시드와 코스만으로 정해진다(모두가 같은 것을 만든다. 보내지 않는다).
   //   rows[조각 id]  = [{ id, edge, s, end, kind, parts: [장애물...] }]  장애물 = core 의 모양(type·s·end·h0·h1·u0·u1) + { id, edge, row, d0, d1 }
   //   boxes[조각 id] = [{ id, edge, s, d }]
-  // 놓지 않는 자리: 조각의 처음과 끝, 갈림이 다가오는 구간(길을 고르는 데 집중한다), 많이 굽은 자리, 무거운 바닥, 두 칸이 안 되는 좁은 길.
+  // 놓지 않는 자리: 조각의 처음과 끝, 갈림이 다가오는 구간(길을 고르는 데 집중한다), 많이 굽은 자리, 무거운 바닥, 두 칸이 안 되는 좁은 길, 발판의 앞뒤(padClear).
   //   opts.rows 가 false 면 장애물 줄을 놓지 않는다(아이템 상자는 같은 자리에 그대로 놓는다).
   function layout(course, seed, opts) {
     const rows = {}, boxes = {}, bare = !!opts && opts.rows === false;
     let oid = 0, rid = 0, bid = 0;
     course.ids.forEach((eid, ei) => {
       const e = course.edges[eid], rnd = Base.random(Base.hash(seed >>> 0, ei, 0xad7a));
-      const list = rows[eid] = [], blist = boxes[eid] = [];
+      const list = rows[eid] = [], blist = boxes[eid] = [], pads = e.pads || [];
+      const padNear = at => pads.some(p => at + 4 > p.s - ADV.padClear && at - 0.5 < p.end + ADV.padClear);   // 줄 하나가 차지하는 길이를 넉넉히 4m 로 본다
       const hi = e.length - (e.fork ? e.warn * 1.5 + 4 : e.to === null || e.to === undefined ? ADV.finishClear : ADV.rowEdge);
       let s = eid === course.start ? ADV.rowFirst : ADV.rowEdge, since = 0;
       while (s <= hi) {
         const here = Course.at(course, eid, s, HERE), w = here.w, k0 = Math.abs(here.k), heavy = here.surface === "heavy";
         const k1 = Math.abs(Course.at(course, eid, Math.min(e.length - 0.01, s + 6), HERE).k);
         const nb = Math.floor(w / ADV.band + 1e-6);
-        if (nb < 2 || Math.max(k0, k1) > ADV.rowMaxK || heavy) { s += 4; continue; }
+        if (nb < 2 || Math.max(k0, k1) > ADV.rowMaxK || heavy || padNear(s)) { s += 4; continue; }
         const made = rowParts(rnd, nb, eid === course.start && s < ADV.easeUntil);
         const row = { id: rid++, edge: eid, s, end: s, kind: made.kind, parts: [] };
         for (const [shape, b0, b1] of made.parts) {
@@ -154,7 +160,7 @@
   const EXT = () => ({
     i: 0, y: 0, vy: 0, air: false, airT: 0, airV: 0, cut: true, rel: true, glide: false,
     jHeld: false, iHeld: false, bHeld: false, buf: -1, coy: 0, startAt: -9999,
-    flow: 0, stumbleT: 0, shieldT: 0, rocketT: 0, guardT: 0, item: -1,
+    flow: 0, stumbleT: 0, shieldT: 0, rocketT: 0, guardT: 0, item: -1, pad: 0,   // pad: 지금 밟고 있는 발판(0 없음 · 1 가속 · 2 감속)
     ri: 0, bi: 0, dirty: false, faced: false,
     clears: 0, overs: 0, stumbles: 0, pits: 0, roads: 0, used: 0, picks: 0, route: ""
   });
@@ -176,7 +182,7 @@
   // 방 경기: 토끼 한 마리의 상태를 숫자 목록으로 줄여 보내고(packCar) 받는 쪽이 되살린다(unpackCar). 조각 id 는 번호로, 참·거짓은 비트로 적는다.
   const CAR_KEYS = ["s", "d", "theta", "v", "gauge", "stored", "boostT", "keyT", "draftT", "cool", "fallT", "stall", "falls", "assist", "t", "rank", "prog"];
   const CAR_FLAGS = ["drifting", "deep", "scraping", "done"];
-  const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
+  const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "pad", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
   const EXT_FLAGS = ["air", "cut", "rel", "glide", "jHeld", "iHeld", "bHeld", "dirty", "faced"];
   const CAR_SIZE = 4 + CAR_KEYS.length + EXT_KEYS.length;
   const round4 = v => Math.round(v * 1e4) / 1e4;
@@ -245,20 +251,21 @@
         rescueTime: car => self.relief(car, RULES.fallTicks, RULES.fallRankRelief) * DT,
         // 뜬 동안의 나아가는 빠르기는 이륙하는 순간에 정해진다(기본 경기와 같다. 그래야 점프 거리를 눈으로 잴 수 있다)
         hold: car => (car.ext.air && !car.ext.glide && car.ext.rocketT <= 0 ? car.ext.airV : -1),
-        onFall: car => { const x = car.ext; x.flow = 0; x.y = 0; x.vy = 0; x.air = false; x.glide = false; x.rocketT = 0; x.roads += 1; }
+        onFall: car => { const x = car.ext; x.flow = 0; x.y = 0; x.vy = 0; x.air = false; x.glide = false; x.rocketT = 0; x.pad = 0; x.roads += 1; }
       };
       Pack.rank(this.cars, this.course, this.order);
     }
 
     emit(ev, type, r, t, extra) { if (ev) ev.push(Object.assign({ type, id: r.id, t }, extra)); }
 
-    // 그 토끼의 속도 상한(m/s): 흐름 단계, 순위별 맞바람, 부스터, 넘어짐, 로켓
+    // 그 토끼의 속도 상한(m/s): 흐름 단계, 순위별 맞바람, 부스터, 감속 발판, 넘어짐, 로켓
     speedOf(car) {
       const x = car.ext;
       if (x.rocketT > 0) return ADV.rocketSpeed;
       const wind = this.runners.length >= ADV.headwindMinPlayers && this.tick >= ADV.headwindFrom ? (ADV.headwind[car.rank] || 0) : 0;
       let v = ADV.baseSpeed + Math.max(0, Math.min(this.bare ? RULES.flowMax : x.flow, RULES.flowMax - wind)) * ADV.flowStep + Math.min(RULES.slipMax, RULES.slipPerMeter * Pack.gapToLeader(car, this.order) * this.course.ref) * ADV.slipScale;
       if (car.boostT > 0) v += DRIVE.boostAdd;
+      if (x.pad === 2) v = Math.min(v, ADV.padSlow);
       if (x.stumbleT > 0) v = Math.min(v, ADV.stumbleSpeed);
       return v;
     }
@@ -402,6 +409,17 @@
       }
       if (car.done) { car.finishT = t + 1; x.y = 0; x.vy = 0; x.air = false; this.emit(ev, "finish", r, t, {}); return; }
 
+      // 발판: 발이 닿아 있을 때만 받는다(뛰어넘거나 로켓으로 나는 동안은 받지 않는다). 가속 발판은 밟는 순간 부스터 시간이 늘고,
+      // 감속 발판은 밟는 순간 느려지며 밟고 있는 동안 그 속도를 넘지 못한다(speedOf). 같은 종류가 맞닿아 이어진 발판은 하나로 친다
+      const pad = x.air ? null : Course.padAt(this.course, car.edge, car.s, car.d);
+      const padKind = pad ? (pad.kind === "fast" ? 1 : 2) : 0;
+      if (padKind !== x.pad) {
+        x.pad = padKind;
+        if (padKind === 1) car.boostT += ADV.padBoost;
+        else if (padKind === 2) car.v = Math.min(car.v, ADV.padSlow);
+        if (pad) this.emit(ev, "pad", r, t, { kind: pad.kind, ref: pad.id });
+      }
+
       // 장애물 줄: 몸이 겹친 장애물에 걸리는지 본다. 줄을 지나면 걸리지 않은 만큼 흐름이 오르고, 뛰어넘었으면 부스터 게이지도 찬다
       const aloft = flying || x.glide, immune = aloft || x.guardT > 0;
       const rows = this.rows[car.edge];
@@ -435,7 +453,7 @@
       if (pit) {
         x.coy += 1;
         if (x.coy > RULES.coyoteTicks) {
-          x.dirty = true; x.flow = 0; x.pits += 1; x.coy = 0; x.y = 0; x.vy = 0;
+          x.dirty = true; x.flow = 0; x.pits += 1; x.coy = 0; x.y = 0; x.vy = 0; x.pad = 0;
           car.fallT = this.relief(car, RULES.fallTicks, RULES.fallRankRelief) * DT;
           car.v = 0; car.theta = 0; car.drifting = false; car.deep = false;
           car.s = Math.min(this.course.edges[car.edge].length - 0.01, pit.end + RULES.fallRespawnAhead);

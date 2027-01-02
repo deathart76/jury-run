@@ -8,7 +8,8 @@
 //       폰: 화면 왼쪽을 좌우로 끌어 조향, 오른쪽을 눌러 점프, 부스터·아이템 단추.
 //       점프는 장애물 줄이 없는 맵에서도 그대로 둔다(2027-01-02 사용자: 원래 있던 점프가 빠졌다 — 스페이스를 부스터로 돌렸다가 되돌렸다).
 // 부스터는 쿨타임이 끝날 때마다 쓸 수 있다(단추에 남은 시간이 보인다). 모아 둔 부스터가 있으면 쿨타임 중에도 쓴다.
-// 첫 구현의 한계: 장애물 그림은 맵의 색을 쓴 단순한 상자다(기본 경기의 과자 모양 조각이 아니다). 연출 카메라·피격 예고·레인별 난이도는 이 모드에 없다.
+// 발판(맵이 정한 자리의 바닥): 초록 바탕에 꺾쇠가 그려진 가속 발판은 밟으면 부스터 시간이 늘고, 보랏빛 바탕에 가로 줄이 그려진 감속 발판은 밟는 동안 느리다.
+// 장애물은 기본 경기와 같은 과자 모양·색(웨이퍼 울타리, 딸기 벽돌 탑, 사탕 지팡이 가로대)으로 쌓아 그린다. 연출 카메라·피격 예고·레인별 난이도는 이 모드에 없다.
 (function () {
   'use strict';
   const UI = window.JuryUI, C = window.DashCharacter, el = UI.el;
@@ -42,16 +43,6 @@
   const gradeOf = (p) => clamp(p.grade | 0, 0, 7);
 
   // ── 만들기 ──
-  function box(group, geo, mat, ink, w, h, len, at, up) {
-    const m = new THREE.Mesh(geo, mat);
-    m.scale.set(w, h, len);
-    m.position.set(at.x, at.y + up + h / 2, -at.z);
-    m.rotation.y = -at.psi;
-    if (ink) m.add(new THREE.LineSegments(ink.geo, ink.mat));
-    group.add(m);
-    return m;
-  }
-
   // 효과만 그리는 빈 트랙(기본 경기의 그리기 코드를 그대로 쓴다: DashTrack.build 가 만드는 효과 묶음에 토끼 하나의 상태를 넘긴다)
   const fxPlan = (balloons) => ({ parts: [], start: 0, end: 0, chunk: 40, ghostable: [], spinners: [], rings: [], balloons: balloons || [] });
 
@@ -155,32 +146,138 @@
     const picks = T.build(THREE, fxPlan(balloons), Object.assign({}, map, { fog: { near: 1, far: 1e9 } }));   // 먼 것을 숨기는 거리 검사는 곧은 길 전용이라 끈다
     scene.add(picks.group);
 
-    // 장애물 줄(줄이 있는 맵에서만): 맵의 색을 쓴 상자다
-    const group = new THREE.Group(), unit = new THREE.BoxGeometry(1, 1, 1);
-    const ink = { geo: new THREE.EdgesGeometry(unit), mat: new THREE.LineBasicMaterial({ color: tone.ink }) };
-    const mats = { hurdle: new THREE.MeshLambertMaterial({ color: B.yellow }), pit: new THREE.MeshBasicMaterial({ color: tone.ink }), post: new THREE.MeshLambertMaterial({ color: tone.light }) };
-    const own = [], tall = [];   // 시야를 가릴 수 있는 큰 것(벽·가로대)은 저마다 재질을 갖는다(가까이 오면 비친다)
+    // 장애물과 발판은 조각들을 꼭짓점 묶음(자리 + 색)으로 합쳐 그린다(조각마다 그리기 호출을 따로 쓰지 않는다)
+    const group = new THREE.Group(), tint = new THREE.Color(), made = [];
+    const bag = () => ({ pos: [], col: [] });
+    const meshOf = (b, material, lit) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(b.col), 3));
+      if (lit) geo.computeVertexNormals();
+      made.push(geo, material);
+      return new THREE.Mesh(geo, material);
+    };
+    const quad = (b, c, p, q, r, t) => {
+      tint.set(c);
+      for (const v of [p, q, r, p, r, t]) { b.pos.push(v[0], v[1], v[2]); b.col.push(tint.r, tint.g, tint.b); }
+    };
+    // 길 위의 점(조각·거리·옆 자리)의 화면 좌표. 길을 따라 굽는 바닥 무늬(발판)에 쓴다
+    const pt = (edge, s, d, lift) => { const w = Course.toWorld(course, { edge, s, d }, W); return [w.x, w.y + lift, -w.z]; };
+    // 기준 자리 at(x·y·z·psi)에서 옆으로 dx, 앞으로 ds 옮긴 곳의 상자 모서리: a 옆(-1 왼쪽), u 높이(-1 아래 y0), k 앞뒤(-1 다가오는 쪽)
+    const corner = (at, dx, ds, w, len, y0, y1) => {
+      const cs = Math.cos(at.psi), sn = Math.sin(at.psi), cx = at.x + dx * cs + ds * sn, cz = -(at.z - dx * sn + ds * cs);
+      return (a, u, k) => [cx + a * cs * w / 2 + k * sn * len / 2, at.y + (u > 0 ? y1 : y0), cz + a * sn * w / 2 - k * cs * len / 2];
+    };
+    // 상자 하나(밑면은 그리지 않는다)
+    const slab = (b, c, at, dx, ds, w, len, y0, y1) => {
+      const K = corner(at, dx, ds, w, len, y0, y1);
+      quad(b, c, K(-1, 1, -1), K(1, 1, -1), K(1, 1, 1), K(-1, 1, 1));
+      quad(b, c, K(-1, -1, -1), K(1, -1, -1), K(1, 1, -1), K(-1, 1, -1));
+      quad(b, c, K(1, -1, 1), K(-1, -1, 1), K(-1, 1, 1), K(1, 1, 1));
+      quad(b, c, K(-1, -1, 1), K(-1, -1, -1), K(-1, 1, -1), K(-1, 1, 1));
+      quad(b, c, K(1, -1, -1), K(1, -1, 1), K(1, 1, 1), K(1, 1, -1));
+    };
+    // 상자의 모서리 열두 개(먹선). 장애물 하나의 윤곽이다
+    const linePos = [];
+    const outline = (at, w, len, y0, y1) => {
+      const K = corner(at, 0, 0, w, len, y0, y1), seg = (p, q) => linePos.push(p[0], p[1], p[2], q[0], q[1], q[2]);
+      for (const a of [-1, 1]) for (const u of [-1, 1]) seg(K(a, u, -1), K(a, u, 1));
+      for (const a of [-1, 1]) for (const k of [-1, 1]) seg(K(a, -1, k), K(a, 1, k));
+      for (const u of [-1, 1]) for (const k of [-1, 1]) seg(K(-1, u, k), K(1, u, k));
+    };
+
+    // 장애물 줄: 기본 경기와 같은 과자 모양·색으로 쌓는다(dash/track.js 의 울타리·벽·가로대와 같은 나눔). 판정 부피(높이 h0~h1, 옆 d0~d1)를 그대로 채운다.
+    // 낮은 것(울타리·구덩이)은 한 묶음으로, 시야를 가릴 수 있는 큰 것(벽·가로대)은 저마다 재질을 갖는다(가까이 오면 비친다)
+    const low = bag(), tall = [];
     for (const id of course.ids) {
       for (const row of race.rows[id]) {
         for (const o of row.parts) {
-          const at = Course.toWorld(course, { edge: id, s: (o.s + o.end) / 2, d: (o.d0 + o.d1) / 2 }, {}), w = o.d1 - o.d0 - 0.08, len = o.end - o.s;
-          if (o.type === 'pit') box(group, unit, mats.pit, null, w, 0.04, len, at, 0.01);
-          else if (o.type === 'hurdle') box(group, unit, mats.hurdle, ink, w, o.h1, len, at, 0);
-          else {
-            const mat = new THREE.MeshLambertMaterial({ color: o.type === 'wall' ? B.pink : B.red, transparent: true });
-            own.push(mat);
-            const m = o.type === 'wall' ? box(group, unit, mat, ink, w, o.h1, len, at, 0) : box(group, unit, mat, ink, w, 0.4, len, at, o.h0);
+          const at = Course.toWorld(course, { edge: id, s: (o.s + o.end) / 2, d: (o.d0 + o.d1) / 2 }, {}), total = o.d1 - o.d0, len = o.end - o.s;
+          const n = Math.max(1, Math.round(total / A.band)), lw = total / n;   // 칸 수와 한 칸의 폭
+          if (o.type === 'pit') {
+            // 구덩이: 먹색 바닥과 앞뒤의 경고 띠
+            slab(low, tone.ink, at, 0, 0, total - 0.08, len, 0.012, 0.03);
+            for (const side of [-1, 1]) slab(low, tone.warn, at, 0, side * (len / 2 + 0.12), total - 0.08, 0.24, 0.012, 0.036);
+            continue;
+          }
+          const b = o.type === 'hurdle' ? low : bag();
+          if (o.type === 'hurdle') {
+            // 웨이퍼 울타리(뛰어넘는다): 칸마다 격자 과자 두 장 사이에 크림 한 층
+            const wide = lw * 0.9, cw = wide / 4, h = o.h1 - o.h0, y1 = o.h0 + h * 0.36, y2 = o.h0 + h * 0.64;
+            for (let i = 0; i < n; i++) {
+              const x = -total / 2 + (i + 0.5) * lw;
+              for (let j = 0; j < 4; j++) {
+                slab(b, P.hurdle.wafer[(i + j) & 1], at, x - wide / 2 + (j + 0.5) * cw, 0, cw, len, o.h0, y1);
+                slab(b, P.hurdle.wafer[(i + j + 1) & 1], at, x - wide / 2 + (j + 0.5) * cw, 0, cw, len, y2, o.h1);
+              }
+              slab(b, P.hurdle.cream, at, x, 0, wide, len, y1, y2);
+            }
+          } else if (o.type === 'wall') {
+            // 딸기 벽돌 탑(꾹 눌러 넘거나 비킨다): 두 색 벽돌을 엇갈려 쌓고 맨 윗줄은 크림
+            const layers = 5, step = (o.h1 - o.h0) / layers, wide = lw * 0.9 / 2;
+            for (let i = 0; i < n; i++) for (let r = 0; r < layers; r++) for (let j = 0; j < 2; j++) {
+              slab(b, r === layers - 1 ? P.wall.icing : P.wall.brick[(r + j + i) & 1], at, -total / 2 + (i + 0.5) * lw - lw * 0.45 + (j + 0.5) * wide, 0, wide, len, o.h0 + r * step, o.h0 + (r + 1) * step);
+            }
+          } else {
+            // 사탕 지팡이 가로대(밑으로 지나간다. 뛰면 걸린다): 줄무늬 막대가 기둥 둘에 걸려 있다
+            const sw = total / (n * 4);
+            for (let i = 0; i < n * 4; i++) slab(b, P.arch.bar[i & 1], at, -total / 2 + (i + 0.5) * sw, 0, sw, len, o.h0, o.h1);
+            for (const side of [-1, 1]) slab(b, P.arch.post, at, side * (total / 2 - 0.07), 0, 0.14, 0.14, 0, o.h0);
+          }
+          outline(at, o.type === 'arch' ? total : total - lw * 0.1, len, o.h0, o.h1);
+          if (b !== low) {
+            const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true });
+            const mesh = meshOf(b, mat, true);
+            mesh.renderOrder = 1;
+            group.add(mesh);
             tall.push({ edge: id, s: o.s, mat });
-            if (o.type === 'arch') for (const d of [o.d0 + 0.07, o.d1 - 0.07]) box(group, unit, mats.post, null, 0.12, o.h0, 0.12, Course.toWorld(course, { edge: id, s: (o.s + o.end) / 2, d }, {}), 0);
-            m.renderOrder = 1;
           }
         }
       }
     }
+    if (low.pos.length) group.add(meshOf(low, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), true));
+    if (linePos.length) {
+      const geo = new THREE.BufferGeometry(), mat = new THREE.LineBasicMaterial({ color: tone.ink });
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(linePos), 3));
+      made.push(geo, mat);
+      group.add(new THREE.LineSegments(geo, mat));
+    }
+
+    // 발판: 길을 따라 굽는 띠에 먹색 테두리를 두른다. 가속은 초록 바탕에 앞을 가리키는 꺾쇠, 감속은 보랏빛 바탕에 가로 줄이다(색을 못 가려도 무늬로 갈린다).
+    // 무늬는 따로 묶는다(숨 쉬듯 밝아졌다 어두워진다. 움직임 줄이기 설정이면 그대로 둔다)
+    const padBase = bag(), padMarks = bag(), RIM = 0.12, Y = 0.024;
+    const padColor = { fast: B.green, slow: T.mix(B.purple, tone.ink, 0.35) }, markColor = { fast: tone.light, slow: T.mix(B.purple, tone.light, 0.6) };
+    for (const id of course.ids) {
+      for (const p of course.edges[id].pads) {
+        const fast = p.kind === 'fast', L = p.d - p.w / 2, R = p.d + p.w / 2, n = Math.max(2, Math.ceil(p.len));
+        for (let i = 0; i < n; i++) {
+          const s0 = p.s + p.len * i / n, s1 = p.s + p.len * (i + 1) / n;
+          quad(padBase, padColor[p.kind], pt(id, s0, L, Y), pt(id, s0, R, Y), pt(id, s1, R, Y), pt(id, s1, L, Y));
+          for (const [d0, d1] of [[L - RIM, L], [R, R + RIM]]) quad(padBase, tone.ink, pt(id, s0, d0, Y), pt(id, s0, d1, Y), pt(id, s1, d1, Y), pt(id, s1, d0, Y));
+        }
+        for (const [s0, s1] of [[p.s - RIM, p.s], [p.end, p.end + RIM]]) quad(padBase, tone.ink, pt(id, s0, L - RIM, Y), pt(id, s0, R + RIM, Y), pt(id, s1, R + RIM, Y), pt(id, s1, L - RIM, Y));
+        const count = Math.max(2, Math.round(p.len / 2)), pitch = p.len / count, thick = 0.5, my = Y + 0.012;
+        for (let i = 0; i < count; i++) {
+          const s0 = p.s + i * pitch + (pitch - thick) * 0.25;
+          if (fast) {
+            const tip = Math.min(0.8, pitch - thick - 0.1), inL = L + p.w * 0.16, inR = R - p.w * 0.16;
+            quad(padMarks, markColor.fast, pt(id, s0, inL, my), pt(id, s0 + tip, p.d, my), pt(id, s0 + tip + thick, p.d, my), pt(id, s0 + thick, inL, my));
+            quad(padMarks, markColor.fast, pt(id, s0 + tip, p.d, my), pt(id, s0, inR, my), pt(id, s0 + thick, inR, my), pt(id, s0 + tip + thick, p.d, my));
+          } else quad(padMarks, markColor.slow, pt(id, s0, L + 0.3, my), pt(id, s0, R - 0.3, my), pt(id, s0 + thick, R - 0.3, my), pt(id, s0 + thick, L + 0.3, my));
+        }
+      }
+    }
+    let padMark = null;
+    if (padBase.pos.length) {
+      const flat = { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+      group.add(meshOf(padBase, new THREE.MeshBasicMaterial(flat)));
+      padMark = new THREE.MeshBasicMaterial(Object.assign({}, flat, { transparent: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      group.add(meshOf(padMarks, padMark));
+    }
     scene.add(group);
     return {
-      scene, group, tall, scenery, picks, zoneS,
-      dispose() { ribbon.dispose(); scenery.dispose(); picks.dispose(); unit.dispose(); ink.geo.dispose(); ink.mat.dispose(); for (const m of Object.values(mats)) m.dispose(); for (const m of own) m.dispose(); }
+      scene, group, tall, scenery, picks, zoneS, padMark,
+      dispose() { ribbon.dispose(); scenery.dispose(); picks.dispose(); for (const m of made) m.dispose(); }
     };
   }
 
@@ -244,12 +341,12 @@
       waitGo: !!net, acc: 0, last: performance.now(), psi: 0, over: false, shown: false, winAt: 0, out: [], sentAt: -99,
       held: false, boost: false, steer: 0, useItem: false, tapJump: false, tapBoost: false, sent: -1, sentTick: -9999, log: new Array(128).fill(null), lastInput: Adv.cleanInput(null),
       toast: null, count: 99, zone: '', exitArmed: 0, inputs: {}, spread: new Array(players.length).fill(0),
-      bare: map.advance.rows === false, cdMax: 0,
+      bare: map.advance.rows === false, cdMax: 0, padSeen: {},
       one: [null], seen: new Set(), pickRows: new Array(course.ids.length).fill(0), sky: [0, 0, 0], speedOn: false, scrapeOn: false
     };
     clearFx();
     if (baseLabel === null) baseLabel = canvas.getAttribute('aria-label');
-    canvas.setAttribute('aria-label', '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프하며, 부스터 단추로 부스터를 씁니다.');
+    canvas.setAttribute('aria-label', '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 초록 가속 발판은 밟으면 빨라지고 보라 감속 발판은 밟는 동안 느려집니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프하며, 부스터 단추로 부스터를 씁니다.');
     el('runBoost').classList.toggle('hidden', mine < 0);   // 관전자는 쓸 수 없으니 보이지 않는다
     el('runAssist').classList.toggle('hidden', mine < 0);
     el('runAssist').textContent = ASSIST[assist];
@@ -322,6 +419,11 @@
       if (SOUND[e.type]) UI.sound(SOUND[e.type]);
       if (e.type === 'clear' && e.over) UI.sound('clear');
       if (e.type === 'useItem') UI.sound(e.item === 'rocket' ? 'rocket' : 'use');
+      if (e.type === 'pad') {
+        // 발판: 종류마다 다른 소리. 그 판에서 처음 밟을 때만 글로 알린다
+        UI.sound(e.kind === 'fast' ? 'tramp' : 'shoulder');
+        if (!G.padSeen[e.kind]) { G.padSeen[e.kind] = true; toast(e.kind === 'fast' ? '가속 발판 — 밟으면 부스터 시간이 늘어요' : '감속 발판 — 밟는 동안 느려져요. 비키거나 뛰어넘어요', 3); }
+      }
       if (e.type === 'stumble' || e.type === 'pitFall' || e.type === 'fall') bump();
       if (e.type === 'stumble') toast(e.kind === 'arch' ? '가로대에 머리를 찧었어요 — 가로대 밑에서는 뛰지 않아요' : e.kind === 'wall' ? '벽에 걸렸어요 — 꾹 눌러 높이 뛰거나 옆으로 비켜요' : '울타리에 걸렸어요 — 뛰어넘거나 빈 칸으로 비켜요');
       else if (e.type === 'pitFall') toast('구덩이에 빠졌어요 — 꾹 눌러 건너거나 옆으로 비켜요');
@@ -427,6 +529,8 @@
       const near = o.edge === car.edge && o.s < car.s + 1.5 && o.s > car.s - cam.back - 2;
       o.mat.opacity = near ? 0.28 : 1;
     }
+    // 발판의 무늬가 숨 쉬듯 밝아졌다 어두워진다(화면 효과를 끈 기기에서는 그대로 둔다)
+    if (G.view.padMark) { const glow = fxOn() ? 0.78 + 0.22 * Math.sin(now / 1000 * 6) : 1; if (Math.abs(G.view.padMark.opacity - glow) > 0.02) G.view.padMark.opacity = glow; }
     // 하늘색은 보는 토끼가 있는 구역을 따른다. 아이템 풍선은 흔들리고, 보는 토끼가 이미 지난 것은 숨는다
     window.DashTrack.skyAt(G.map, G.view.zoneS(car.edge, car.s), G.sky);
     G.view.scenery.background.setRGB(G.sky[0], G.sky[1], G.sky[2], THREE.SRGBColorSpace);
@@ -446,7 +550,7 @@
       const x = mineCar.ext, name = x.item >= 0 ? A.itemNames[x.item] : null;
       const cd = !mineCar.done && mineCar.cool > 0 ? mineCar.cool : 0;   // 결승한 뒤에는 쿨타임이 더 돌지 않는다(남은 숫자를 멈춘 채 보이지 않게 한다)
       put('runStatus', (cd > 0 ? '부스터 ' + cd.toFixed(1) + '초' : '부스터 준비') + (mineCar.stored > 0 ? ' · 모은 것 ' + '●'.repeat(mineCar.stored) : '') + ' · 게이지 ' + Math.round(clamp(mineCar.gauge, 0, 1) * 100) + '%'
-        + (mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? ' · 부스터!' : x.shieldT > 0 ? ' · 방울' : '') + (mineCar.draftT >= 1.5 ? ' · 바람 타는 중' : '') + (G.bare ? '' : ' · 흐름 ' + x.flow));
+        + (x.pad === 2 ? ' · 감속 발판' : mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? ' · 부스터!' : x.shieldT > 0 ? ' · 방울' : '') + (mineCar.draftT >= 1.5 ? ' · 바람 타는 중' : '') + (G.bare ? '' : ' · 흐름 ' + x.flow));
       const fast = fxOn() && (mineCar.boostT > 0 || x.rocketT > 0);
       if (G.speedOn !== fast) { G.speedOn = fast; el('runSpeed').style.opacity = fast ? '0.6' : '0'; }
       if (mineCar.scraping && !G.scrapeOn) { bump(); toast('난간에 긁히면 느려져요 — 길 안쪽으로 꺾어요', 1.5); }

@@ -1,7 +1,8 @@
 "use strict";
 // 코스 검사 (advance-plan.md 2.3절의 균형 규칙, 3부, 4.5절). 길 그래프 하나를 받아 본다.
 //   폭·굽은 정도의 한계, 갈림길이 실제 공간에서 다시 만나는가, 긴 길은 안전한가, 기준 선으로 완주하는가,
-//   조향 보조만 켜고 아무 조향도 하지 않아도 완주하는가(짧은 길로 들어가지 않는가), 갈림길 균형 네 조건, kart/ 모듈에 게임 쪽 이름이 없는가.
+//   조향 보조만 켜고 아무 조향도 하지 않아도 완주하는가(짧은 길로 들어가지 않는가), 갈림길 균형 네 조건, 발판의 자리, kart/ 모듈에 게임 쪽 이름이 없는가.
+//   기대 시간의 범위는 코스가 적은 값(time: [최소, 최대])을 쓰고, 적지 않았으면 55~70초다.
 // 실행: node tools/check-kart-course.cjs [코스 모듈 경로=kart/sample.js] [내보낸 이름=course]
 const fs = require("node:fs");
 const path = require("node:path");
@@ -69,7 +70,27 @@ for (const id of course.ids) {
   }
 }
 const routes = Course.routes(course);
-for (const r of routes) ok("기대 시간이 55~70초다(" + r.edges.join(">") + ")", r.time >= 55 && r.time <= 70, r.time.toFixed(1) + "초, " + r.length.toFixed(0) + "m");
+const [tLo, tHi] = Array.isArray(def.time) && def.time.length === 2 ? def.time : [55, 70];
+for (const r of routes) ok("기대 시간이 " + tLo + "~" + tHi + "초다(" + r.edges.join(">") + ")", r.time >= tLo && r.time <= tHi, r.time.toFixed(1) + "초, " + r.length.toFixed(0) + "m");
+
+// ── 발판 ── 길 안에 있고, 조각의 양 끝·갈림 예고 구간·무거운 바닥을 피하고, 서로 겹치지 않고, 알아볼 만한 크기다(없는 코스는 그대로 통과한다)
+{
+  const bad = { road: [], zone: [], overlap: [], size: [] }, here = {};
+  for (const id of course.ids) {
+    const e = course.edges[id];
+    for (const p of e.pads) {
+      const name = id + " " + p.s + "m " + p.kind, ends = [p.s, (p.s + p.end) / 2, p.end - 1e-6];
+      if (!ends.every(s => Math.abs(p.d) + p.w / 2 <= Course.at(course, id, s, here).w / 2 + 1e-6)) bad.road.push(name);
+      if (p.s < 8 || p.end > e.length - Math.max(8, e.warn) || !ends.every(s => Course.at(course, id, s, here).surface === "road")) bad.zone.push(name);
+      if (e.pads.some(q => q !== p && q.s < p.end && q.end > p.s && Math.abs(q.d - p.d) < (q.w + p.w) / 2 - 1e-6)) bad.overlap.push(name);
+      if (p.len < 2 || p.len > 10 || p.w < 1.6) bad.size.push(name);
+    }
+  }
+  ok("발판이 모두 길 안에 있다", !bad.road.length, bad.road.join(", "));
+  ok("발판이 조각의 양 끝 8m·갈림 예고 구간·무거운 바닥을 피한다", !bad.zone.length, bad.zone.join(", "));
+  ok("발판끼리 겹치지 않는다", !bad.overlap.length, bad.overlap.join(", "));
+  ok("발판은 길이 2~10m, 폭 1.6m 이상이다", !bad.size.length, bad.size.join(", "));
+}
 
 // ── 완주 ──
 // 기준 선을 따라가는 가장 숙련된 자동 조종은 어느 길로 가든 떨어지지 않고 완주한다(조향 보조 끔)
@@ -119,7 +140,7 @@ for (const name of fs.readdirSync(kartDir).filter(n => n.endsWith(".js"))) {
   ok("kart/" + name + " 에 게임 쪽 이름이 없다", hit < 0, hit >= 0 ? (hit + 1) + "번째 줄" : "");
 }
 
-console.log("코스: " + path.relative(process.cwd(), file) + " · 길 조각 " + course.ids.length + "개 · 갈림 " + forks.length + "곳 · 기대 시간 " + course.total.toFixed(1) + "초");
+console.log("코스: " + path.relative(process.cwd(), file) + " · 길 조각 " + course.ids.length + "개 · 갈림 " + forks.length + "곳 · 발판 " + course.pads + "개 · 기대 시간 " + course.total.toFixed(1) + "초");
 for (const r of routes) console.log("  길 " + r.edges.join(">") + ": " + r.length.toFixed(0) + "m, 기대 " + r.time.toFixed(1) + "초");
 for (const r of report) console.log("  갈림 " + r);
 console.log("코스 검사: 통과 " + pass + "건, 실패 " + fail + "건");
