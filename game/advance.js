@@ -7,7 +7,7 @@
 // 조작: 조향 ← → / A D, 점프 스페이스, 부스터 Shift / ↑ / W(짧게 누르면 쓰기, 굽은 길에서 길게 누르면 미끄러지기), 아이템 E / Enter / X, 길잡이 단계 G.
 //       폰: 화면 왼쪽을 좌우로 끌어 조향, 오른쪽을 눌러 점프, 부스터·아이템 단추.
 //       점프는 장애물 줄이 없는 맵에서도 그대로 둔다(2027-01-02 사용자: 원래 있던 점프가 빠졌다 — 스페이스를 부스터로 돌렸다가 되돌렸다).
-// 부스터는 쿨타임이 끝날 때마다 쓸 수 있다(단추에 남은 시간이 보인다). 모아 둔 부스터가 있으면 쿨타임 중에도 쓴다.
+// 부스터는 시간이 지나면 하나씩 쌓인다(뒤처질수록 빨리. 단추에 가진 수와 다음 것까지 남은 시간이 보인다). 이어서 여러 개를 쓰면 겹친 동안 그만큼 더 빠르다.
 // 발판(맵이 정한 자리의 바닥): 초록 바탕에 꺾쇠가 그려진 가속 발판은 밟으면 부스터 시간이 늘고, 보랏빛 바탕에 가로 줄이 그려진 감속 발판은 밟는 동안 느리다.
 // 장애물은 기본 경기와 같은 과자 모양·색(웨이퍼 울타리, 딸기 벽돌 탑, 사탕 지팡이 가로대)으로 쌓아 그린다. 연출 카메라·피격 예고·레인별 난이도는 이 모드에 없다.
 (function () {
@@ -20,7 +20,7 @@
   const ITEM = { shield: '방울', candy: '사탕', rocket: '로켓' };
   const ASSIST = ['길잡이 끔', '길잡이 약하게', '길잡이 켬'];
   const PIPS = Array.from({ length: Adv.BOOST.max + 1 }, (_, n) => '●'.repeat(n) + '○'.repeat(Adv.BOOST.max - n));   // 모아 둔 부스터의 수: 찬 점과 빈 점
-  const SOUND = { jump: 'jump', land: 'land', pitFall: 'fall', fall: 'fall', respawn: 'respawn', pickup: 'pickup', block: 'block', boost: 'dash', startBoost: 'dash', stumble: 'trip', finish: 'finish' };
+  const SOUND = { jump: 'jump', land: 'land', pitFall: 'fall', fall: 'fall', respawn: 'respawn', pickup: 'pickup', block: 'block', boost: 'dash', startBoost: 'dash', charge: 'deck', stumble: 'trip', finish: 'finish' };
   const SEND_EVERY = 3;        // 방장이 상태를 보내는 간격(틱)
   const WIN_GRACE = 20000;     // 우승자가 정해진 뒤 나머지를 기다리는 시간(ms)
   const cam = { back: 5.8, up: 3.1, ahead: 9, lookUp: 1.0, fov: 62 };
@@ -36,6 +36,10 @@
     el('runSpeed').style.opacity = '0';
     el('runAim').classList.remove('on');
     canvas.style.filter = '';
+    // 기본 경기의 점프 키 안내와 안내 글의 자리 내림도 남기지 않는다(이 화면은 자기 안내를 따로 띄운다)
+    const hint = document.getElementById('runJumpHint');
+    if (hint) hint.classList.add('hidden');
+    el('runToast').classList.remove('below-big');
   }
 
   // 카트 모드로 달릴 맵: 고른 맵에 advance 코스가 있으면 그 맵, 없으면 코스가 있는 첫 맵(지금은 한 종뿐이다)
@@ -346,12 +350,12 @@
       waitGo: !!net, acc: 0, last: performance.now(), psi: 0, over: false, shown: false, winAt: 0, out: [], sentAt: -99,
       held: false, boost: false, steer: 0, useItem: false, tapJump: false, tapBoost: false, sent: -1, sentTick: -9999, log: new Array(128).fill(null), lastInput: Adv.cleanInput(null),
       toast: null, count: 99, zone: '', exitArmed: 0, inputs: {}, spread: new Array(players.length).fill(0),
-      bare: map.advance.rows === false, cdMax: 0, padSeen: {},
+      bare: map.advance.rows === false, padSeen: {}, overSeen: false,
       one: [null], seen: new Set(), pickRows: new Array(course.ids.length).fill(0), sky: [0, 0, 0], speedOn: false, scrapeOn: false
     };
     clearFx();
     if (baseLabel === null) baseLabel = canvas.getAttribute('aria-label');
-    canvas.setAttribute('aria-label', '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 초록 가속 발판은 밟으면 빨라지고 보라 감속 발판은 밟는 동안 느려집니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프하며, 부스터 단추로 부스터를 씁니다.');
+    canvas.setAttribute('aria-label', '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(시간이 지나면 하나씩 쌓이고, 이어서 쓰면 겹쳐 더 빨라집니다), E 는 아이템입니다. 초록 가속 발판은 밟으면 빨라지고 보라 감속 발판은 밟는 동안 느려집니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프하며, 부스터 단추로 부스터를 씁니다.');
     el('runBoost').classList.toggle('hidden', mine < 0);   // 관전자는 쓸 수 없으니 보이지 않는다
     el('runAssist').classList.toggle('hidden', mine < 0);
     el('runAssist').textContent = ASSIST[assist];
@@ -364,7 +368,7 @@
     if (net) { el('runBig').textContent = '모두 준비되면 출발해요'; net.ready(); }
     renderer.compile(view.scene, camera);
     canvas.focus({ preventScroll: true });
-    toast('카트 모드 — ← → 조향 · 스페이스 점프 · Shift 부스터: 쿨타임마다 · E 아이템', 5);
+    toast('카트 모드 — ← → 조향 · 스페이스 점프 · Shift 부스터: 쌓인 만큼, 이어 쓰면 겹쳐요 · E 아이템', 5);
     raf = requestAnimationFrame(frame);
     return true;
   }
@@ -387,6 +391,7 @@
     clearFx();
     el('runBoost').classList.add('hidden');
     el('runBoostLeft').classList.add('hidden');
+    el('runBoostLeft').classList.remove('is-over');
     el('runAssist').classList.add('hidden');
     el('runToast').classList.add('hidden');
     el('runStatus').textContent = '';
@@ -530,7 +535,7 @@
     G.camera.position.set(at.x - fx * cam.back, ground + cam.up, at.z - fz * cam.back);
     look.set(at.x + fx * cam.ahead, ground + cam.lookUp, at.z + fz * cam.ahead);
     G.camera.lookAt(look);
-    const fov = cam.fov + (car.boostT > 0 || car.ext.rocketT > 0 ? 5 : 0);
+    const fov = cam.fov + (car.ext.rocketT > 0 ? 5 : car.boostT > 0 ? 2 + 3 * Math.max(1, Adv.stackLevel(car.ext)) : 0);   // 빨라지면 시야가 넓어진다(부스터 +5, 겹칠 때마다 +3)
     if (Math.abs(G.camera.fov - fov) > 0.05) { G.camera.fov += (fov - G.camera.fov) * Math.min(1, dt * 5); G.camera.updateProjectionMatrix(); }
     // 카메라와 토끼 사이에 낀 벽·가로대는 비친다(내 토끼가 가려지지 않게)
     for (const o of G.view.tall) {
@@ -556,30 +561,33 @@
     for (let i = 0; i < n; i++) G.actors[i].dot.style.left = (clamp((race.runners[i].car.prog || 0) / G.course.total, 0, 1) * 100).toFixed(2) + '%';
     if (mineCar) {
       const x = mineCar.ext, name = x.item >= 0 ? A.itemNames[x.item] : null;
-      const cd = !mineCar.done && mineCar.cool > 0 ? mineCar.cool : 0;   // 결승한 뒤에는 쿨타임이 더 돌지 않는다(남은 숫자를 멈춘 채 보이지 않게 한다)
-      put('runStatus', (cd > 0 ? '부스터 ' + cd.toFixed(1) + '초' : '부스터 준비') + (mineCar.stored > 0 ? ' · 모은 것 ' + '●'.repeat(mineCar.stored) : '') + ' · 게이지 ' + Math.round(clamp(mineCar.gauge, 0, 1) * 100) + '%'
-        + (x.pad === 2 ? ' · 감속 발판' : mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? ' · 부스터!' : x.shieldT > 0 ? ' · 방울' : '') + (mineCar.draftT >= 1.5 ? ' · 바람 타는 중' : '') + (G.bare ? '' : ' · 흐름 ' + x.flow));
+      // 부스터: 가진 수(점)와 다음 것이 쌓이기까지 남은 시간(초. 지금 순위의 빠르기로). 가득이면 더 쌓이지 않는다
+      const pips = PIPS[Math.min(PIPS.length - 1, mineCar.stored)], full = mineCar.stored >= Adv.BOOST.max;
+      const cd = mineCar.done || full ? 0 : (1 - x.charge) * race.coolFor(mineCar);
+      put('runStatus', '부스터 ' + pips + (mineCar.done ? '' : full ? ' · 가득' : ' · 다음 ' + cd.toFixed(1) + '초') + ' · 게이지 ' + Math.round(clamp(mineCar.gauge, 0, 1) * 100) + '%'
+        + (x.pad === 2 ? ' · 감속 발판' : mineCar.drifting ? ' · 미끄러지는 중' : mineCar.boostT > 0 ? (Adv.stackLevel(x) >= 2 ? ' · ' + Adv.stackLevel(x) + '겹 부스터!' : ' · 부스터!') : x.shieldT > 0 ? ' · 방울' : '') + (mineCar.draftT >= 1.5 ? ' · 바람 타는 중' : '') + (G.bare ? '' : ' · 흐름 ' + x.flow));
       const fast = fxOn() && (mineCar.boostT > 0 || x.rocketT > 0);
       if (G.speedOn !== fast) { G.speedOn = fast; el('runSpeed').style.opacity = fast ? '0.6' : '0'; }
       if (mineCar.scraping && !G.scrapeOn) { bump(); toast('난간에 긁히면 느려져요 — 길 안쪽으로 꺾어요', 1.5); }
       G.scrapeOn = mineCar.scraping;
       put('runItemName', name ? ITEM[name] : '없음');
       if (shown.itemOff !== !name) { shown.itemOff = !name; el('runItem').setAttribute('aria-disabled', name ? 'false' : 'true'); }
-      // 부스터 단추: 쿨타임이 도는 동안은 남은 초와 줄어드는 테두리, 끝나면 '준비'. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있으므로 그 수를 함께 적는다
-      if (cd > G.cdMax || cd === 0) G.cdMax = cd;
-      put('runBoostCount', cd > 0 ? cd.toFixed(1) : '준비');
+      // 부스터 단추: 큰 글자는 다음 부스터가 쌓이기까지 남은 초(줄어드는 부채꼴도 같다), 가득이면 '가득'. 가진 부스터가 있으면 단추가 밝아진다
+      put('runBoostCount', mineCar.done ? '–' : full ? '가득' : cd.toFixed(1));
       // 모아 둔 부스터의 수는 단추 오른쪽 위의 점으로, 쓰는 중인 부스터의 남은 시간은 단추 옆에 보인다(겹쳐 쓰면 더해진 만큼 늘어난다)
-      put('runBoostPips', PIPS[Math.min(PIPS.length - 1, mineCar.stored)]);
-      const left = !mineCar.done && mineCar.boostT > 0 ? Math.ceil(mineCar.boostT * 10) : 0;
+      put('runBoostPips', pips);
+      // 부스터가 겹친 구간(더 빠르다)에는 몇 겹인지 적고 색이 바뀐다
+      const tenths = !mineCar.done && mineCar.boostT > 0 ? Math.ceil(mineCar.boostT * 10) : 0, level = tenths > 0 ? Adv.stackLevel(x) : 0, left = tenths * 8 + level;
       if (shown.left !== left) {
         if ((shown.left > 0) !== (left > 0)) el('runBoostLeft').classList.toggle('hidden', left === 0);
+        if (((shown.left & 7) >= 2) !== (level >= 2)) el('runBoostLeft').classList.toggle('is-over', level >= 2);
         shown.left = left;
-        if (left > 0) el('runBoostLeft').textContent = '부스터 ' + (left / 10).toFixed(1) + '초';
+        if (left > 0) el('runBoostLeft').textContent = (level >= 2 ? level + '겹 부스터 ' : '부스터 ') + (tenths / 10).toFixed(1) + '초';
+        if (level >= 2 && !G.overSeen) { G.overSeen = true; toast('겹친 부스터 — 겹친 동안은 더 빨라요. 여러 겹이면 더 빨라요', 3); }
       }
-      const fill = G.cdMax > 0 ? Math.round(cd / G.cdMax * 40) / 40 : 0, canUse = cd === 0 || mineCar.stored > 0;
+      const fill = mineCar.done || full ? 0 : Math.round((1 - x.charge) * 40) / 40, canUse = mineCar.stored > 0 && !mineCar.done;
       if (shown.cd !== fill) { shown.cd = fill; el('runBoost').style.setProperty('--cd', String(fill)); }
       if (shown.canUse !== canUse) {
-        if (canUse && shown.canUse === false && cd === 0 && t > 0 && !mineCar.done) UI.sound('deck');   // 쿨타임이 끝났다
         shown.canUse = canUse;
         el('runBoost').classList.toggle('is-ready', canUse);
       }

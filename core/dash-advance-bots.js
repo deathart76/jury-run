@@ -1,6 +1,8 @@
 // Jury Run! advance 모드의 봇 조종기 (작업 순서 18단계, advance-plan.md 2.9·4.2절).
 // 사람과 같은 입력(조향, 부스터, 점프, 아이템)만 쓴다.
 //   조향·부스터·갈림 선택  kart/line.js 의 자동 조종(실력 8단계)
+//   부스터                게임의 봇은 쌓인 부스터를 하나씩 쓴다(kart/line.js 의 기본 판단). 모았다가 이어 쓰는 판단(combo)은 시험용 봇에만 켠다:
+//                         겹쳐 쓰기라는 전략이 얼마나 센지 시뮬레이션으로 재려는 것이다(2027-01-02 사용자: 게임의 봇까지 올릴 필요는 없다)
 //   발판                  가속 발판은 닿을 수 있으면 밟으러 가고, 감속 발판은 옆으로 비키거나 뛰어넘는다(등급이 낮을수록 놓치고 밟는다)
 //   점프                  기본 경기 봇(core/dash-bots.js)의 등급 수치(반응 시간·시점 오차·잘못 뛸 확률·시야)를 그대로 쓰고,
 //                         이륙 자리는 규칙 코어의 점프 궤적(DashCore.arc)으로 잡는다
@@ -24,6 +26,16 @@
   // 빨라진 만큼 멀리 본다: 기본 경기 봇의 시야(m)는 그 경기의 속도(가득일 때 11m/s)에 맞춘 값이라, 이 모드의 속도 비율만큼 늘린다(알아차리는 시간은 그대로)
   const FULL = RULES.baseSpeed + RULES.flowMax * RULES.flowStep;   // 기본 경기의 가득 속도(m/s)
   const SIGHT = Adv.DRIVE.cruise / FULL;
+  // 모아 쓰기(시험용 봇만. 2027-01-02 사용자: 겹쳐 쓰기는 전략 요소다. 봇이 모아서 쓸 줄 모르면 효과를 잴 수 없다. 게임의 봇까지 올릴 필요는 없다)
+  //   겹쳐 쓰면 겹친 동안 그 수만큼 빠르지만, 그 빠르기로 장애물 줄에 들어가면 걸리기 쉽다(걸리면 흐름까지 잃는다).
+  //   그래서 모은 것은 장애물 줄이 한동안 없는 곧은 길(발판 구간, 결승 앞)에서 이어 쓰고, 그런 길이 안 나오는데 가득 찼으면 하나씩만 쓴다(묵히면 충전을 버린다).
+  //   COMBO[등급]     가진 부스터가 이만큼 모였을 때 이어서 모두 쓴다
+  //   ROW_FREE[등급]  이어 쓰기를 시작하려면 다음 장애물 줄이 이만큼(m)은 떨어져 있어야 한다(아래 등급일수록 넉넉히)
+  //   COMBO_ROAD      이어 쓰기를 시작하려면 앞에 이만큼(m) 곧은 길이 있어야 한다(굽은 길에서는 바깥으로 밀린다)
+  //   SPRINT          결승까지 이만큼(m) 남으면 가진 것을 모두 쓴다(결승 앞에는 장애물 줄이 없다)
+  //   ONE_ROAD·ONE_ROW  하나만 쓸 때 필요한 곧은 길과 다음 줄까지의 거리(m)
+  const COMBO = Object.freeze([3, 3, 3, 3, 2, 2, 2, 2]), ROW_FREE = Object.freeze([22, 22, 24, 26, 30, 32, 34, 36]);
+  const COMBO_ROAD = 40, SPRINT = 70, ONE_ROAD = 18, ONE_ROW = 12;
   const PAD_MISS_FAST = 0.06, PAD_MISS_SLOW = 0.035;          // 등급 하나마다 가속 발판을 놓칠 확률·감속 발판을 그냥 밟을 확률이 이만큼 는다
   const HERE = {};
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -63,13 +75,14 @@
   const inside = (span, d) => (span.d1 - span.d0 < 2 * MARGIN ? (span.d0 + span.d1) / 2 : clamp(d, span.d0 + MARGIN, span.d1 - MARGIN));
 
   // contestants: [{ id, grade(0 이 가장 숙련) }]. race 는 DashAdvance.createRace 의 결과(봇은 그 상태를 읽는다).
-  function createController(seed, contestants, race) {
-    const course = race.course, line = race.line;
+  // opts.combo 가 참이면 시험용 봇이다: 부스터를 모았다가 장애물 줄 없는 곧은 길에서 이어 쓴다. 주지 않으면 게임의 봇이다(하나씩 쓴다)
+  function createController(seed, contestants, race, opts) {
+    const course = race.course, line = race.line, combo = !!(opts && opts.combo);
     const bots = contestants.map((c, i) => {
       const g = Math.max(0, Math.min(7, c.grade | 0));
       return {
         id: c.id, grade: g, prof: Bots.profiles[g], skill: SKILLS[g], memo: Line.memo(), rnd: Base.random(Base.hash(seed >>> 0, 0xb075, i)),
-        row: -1, seen: 0, plan: null, padId: -1, padSeen: 0, padPlan: null, hold: 0, itemAt: -1, startTick: null, out: { steer: 0, boost: false, jump: false, item: false }
+        row: -1, seen: 0, plan: null, padId: -1, padSeen: 0, padPlan: null, hold: 0, itemAt: -1, startTick: null, burst: 0, usedSeen: 0, out: { steer: 0, boost: false, jump: false, item: false }
       };
     });
     const react = b => Math.round(b.prof.reactionMs / 1000 * HZ);
@@ -169,6 +182,39 @@
       if (car.s >= at) { P.done = true; b.hold = tap ? 2 : RULES.tapMaxTicks + 3; }
     }
 
+    // 앞의 곧은 길(m): kMax 보다 굽은 길이나 갈림 쐐기, 조각의 끝이 나오기 전까지(6m 간격으로 90m 까지 본다)
+    function roadAhead(car, kMax) {
+      const e = course.edges[car.edge];
+      let n = 0;
+      for (; n < 15; n++) {
+        const at = car.s + n * 6;
+        if (at >= e.length) break;
+        const q = Course.at(course, car.edge, at, HERE);
+        if (Math.abs(q.k) > kMax || q.wedge > 0) break;
+      }
+      return n * 6;
+    }
+
+    // 부스터 모아 쓰기: 이번 틱에 자동 조종에게 "모아 둔다(hold)"·"가진 것을 쓴다(go)"를 알린다. b.burst 는 이번에 이어서 쓸 남은 수다
+    function boostPlan(b, car, x, t, rowD) {
+      const m = b.memo, have = car.stored;
+      if (x.used !== b.usedSeen) { b.burst = Math.max(0, b.burst - (x.used - b.usedSeen)); b.usedSeen = x.used; }
+      if (have === 0) b.burst = 0;
+      else if (b.burst === 0 && !x.air) {
+        const e = course.edges[car.edge], here = Course.at(course, car.edge, car.s, HERE);
+        const last = !e.fork && (e.to === null || e.to === undefined);
+        // 짧은 길(무거운 바닥)로 가기로 했으면 갈림 전에는 쓰지 않고 아껴 둔다
+        const saving = !!e.fork && m.picked && m.side !== e.safe && course.edges[e.fork[1 - e.safe]].segs.some(g => g.surface === "heavy");
+        if (here.surface === "heavy" && car.boostT <= 0) b.burst = 1;                                                       // 무거운 바닥: 하나면 지나간다
+        else if (last && e.length - car.s < SPRINT) b.burst = have;                                                           // 결승 앞: 남기지 않는다
+        else if (saving) b.burst = 0;
+        else if (have >= COMBO[b.grade] && rowD >= ROW_FREE[b.grade] && roadAhead(car, 1 / 120) >= COMBO_ROAD) b.burst = have;   // 줄 없는 곧은 길: 모은 것을 이어 쓴다
+        else if (have >= Adv.BOOST.max && car.boostT <= 0 && rowD >= ONE_ROW && roadAhead(car, 1 / 50) >= ONE_ROAD) b.burst = 1;   // 가득 찼다: 하나만 쓴다
+      }
+      m.go = b.burst > 0;
+      m.hold = !m.go;
+    }
+
     // 앞에 있는 가장 가까운 장애물 줄까지의 거리(m). 이 조각에 더 없으면 다음 조각의 첫 줄까지 잰다(갈림이면 고른 길). 없으면 Infinity
     function rowAhead(car, x, side) {
       const here = race.rows[car.edge][x.ri];
@@ -191,13 +237,11 @@
       const k = Course.at(course, car.edge, car.s, HERE).k;
       const vs = Math.max(4, car.v / Math.max(0.5, 1 - k * car.d));   // 가운데 선을 따라 나아가는 빠르기(안쪽으로 돌면 더 빠르다)
       const row = race.rows[car.edge][x.ri];
-      // 장애물 줄이 가깝거나 떠 있는 동안에는 미끄러지기와 부스터 쓰기를 참는다(옆 자리와 빠르기가 흔들리면 걸린다).
-      // 참는 거리는 모든 등급이 같다. 아래 세 단계만 더 길게 참게 했더니 쿨타임 부스터를 거의 못 써서 오히려 그 등급이 밀렸고,
-      // 쿨타임을 줄여 메우자 이번에는 위 등급이 밀렸다(2027-01-02 300판). 빨라진 만큼 멀리 보는 쪽(아래 sight)으로 풀었다
-      b.memo.calm = x.air || rowAhead(car, x, b.memo.side) < vs * 1.3 + 2;
-      // 쿨타임 부스터: 준비됐으면 자동 조종이 쓸 수 있게 알리고, 갈림에 닿을 즈음 돌아와 있을 것이면 짧은 길을 고를 때 하나로 센다
-      b.memo.ready = Adv.BOOST.cooldown > 0 && !(car.cool > 0);
-      b.memo.extra = Adv.BOOST.cooldown > 0 && !(car.cool > 3.5) ? 1 : 0;
+      // 부스터 모아 쓰기를 정한 뒤, 장애물 줄이 가깝거나 떠 있는 동안에는 미끄러지기와 부스터 쓰기를 참는다(옆 자리와 빠르기가 흔들리면 걸린다).
+      // 참는 거리는 모든 등급이 같다. 이어 쓰는 중에는 줄이 코앞일 때만 참는다: 다음 것을 바로 이어 써야 겹친다
+      const rowD = rowAhead(car, x, b.memo.side);
+      if (combo) boostPlan(b, car, x, t, rowD);
+      b.memo.calm = x.air || rowD < (b.burst > 0 ? 8 : vs * 1.3 + 2);
       const c = Line.control(car, line, course, b.skill, b.rnd, b.memo, Adv.DRIVE);
       o.steer = c.steer; o.boost = c.held;
       if (car.fallT > 0) return o;

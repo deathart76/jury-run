@@ -35,14 +35,17 @@
     boostAdd: 4,                  // 부스터를 쓰는 동안 더해지는 속도(m/s)
     stumbleSpeed: 6,              // 넘어진 동안의 속도 상한(m/s)
     rocketSpeed: 18,              // 로켓으로 나는 속도(m/s)
-    // 쿨타임 부스터(같은 요청): 부스터 키를 짧게 누르면 모아 둔 것이 없어도 쓴다. 그렇게 쓴 뒤 다시 쓰기까지의 시간(초)은 순위에 따라
-    // 1위 cooldown[0] ~ 꼴찌 cooldown[1] 사이다. 뒤처질수록 빨리 돌아와 순위를 뒤집을 기회가 는다. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있다.
-    // 2027-01-02 사용자 요청으로 부스터 하나의 시간과 쿨타임을 함께 늘렸다(1.5초·7~0.8초 → 덜 자주 쓰고 더 오래 간다). 꼴찌도 부스터 하나가 끝난 뒤 1초를 기다려야 다음 것이 돌아온다. 값은 1,000판으로 정했다
-    boostTime: 2.5,               // 부스터 하나의 시간(초). 쿨타임 부스터와 모아 둔 부스터가 같다
+    // 부스터(2027-01-02 사용자와 정한 구조). 그날 새벽의 "쿨타임 부스터"(하나가 준비될 뿐 쌓이지 않았다)를 쌓이는 충전으로 바꿨다
+    //   충전    시간이 지나면 하나씩 쌓인다. 하나가 쌓이는 시간(초)은 순위를 따른다: 1위 cooldown[0] ~ 꼴찌 cooldown[1]. 뒤처질수록 빨리 쌓여 더 많이 모은다.
+    //           boostMax 개까지 든다(가득이면 멈춘다). 미끄러지기·뒤따라가기·뛰어넘기로 게이지를 채워 버는 부스터도 같은 곳에 쌓인다
+    //   쓰기    하나에 boostTime(초) 동안 boostAdd(m/s)만큼 빠르다
+    //   겹치기  빨라진 중에 또 쓰면(가속 발판·사탕·출발 부스트도 같다) 저마다 자기 시간만큼 돌고, 겹친 동안에는 속도가 온전히 더해진다:
+    //           동시에 도는 수가 하나 늘 때마다 boostOver(= 부스터 하나의 속도)씩 붙는다. 2겹 +8, 3겹 +12, 4겹 +16m/s(그 이상은 세지 않는다).
+    //           시간은 더해지지 않는다 — 모았다가 한꺼번에 쓰면 짧고 세게, 나눠 쓰면 길고 약하게 간다(굽은 길에서 겹치면 바깥으로 밀려 난간을 긁는다)
+    boostTime: 2.5,
+    boostMax: 4,
     cooldown: Object.freeze([12, 3.5]),
-    // 겹쳐 쓰기(같은 날 사용자 요청): 이미 빨라진 중(발판·사탕·앞서 쓴 부스터)에 부스터를 또 쓰면 남은 시간에 더해진다.
-    // 쿨타임 부스터로는 boostStack(초)까지만 쌓인다. 모아 둔 부스터·가속 발판·사탕은 그 수가 한정돼 있어 상한 없이 더해진다
-    boostStack: 5,
+    boostOver: 4,
     cleanGauge: 0.5,              // 장애물을 뛰어넘으면(깨끗한 통과) 채워지는 부스터 게이지(개). 옆으로 비키거나 가로대 밑으로 지나면 흐름만 오른다. 계획의 0.25 에서 올렸다(2027-01-01 실측: 최하위 승률)
     rowFirst: 46,                 // 출발선에서 첫 장애물 줄까지(m)
     rowGap: Object.freeze([20, 30]),   // 줄 사이 간격(m). 속도를 올리면서 같은 비율로 벌렸다(알아차릴 시간은 그대로)
@@ -66,7 +69,7 @@
     draftLen: 6,
     draftWide: 0.8,
     // 발판(2027-01-02 사용자 요청): 발이 닿아 있을 때만 받는다. 뛰어넘거나 로켓으로 나는 동안은 받지 않는다
-    padBoost: 1.2,                // 가속 발판: 밟는 순간 부스터 시간이 이만큼 는다(초). 쓰고 있던 부스터에 더해진다. 0.9 에서 올렸다(2027-01-02 1,000판: 잘 밟는 쪽이 앞서게)
+    padBoost: 1.2,                // 가속 발판: 밟으면 이만큼(초) 부스터 하나가 돈다. 쓰고 있던 부스터와 겹친다(겹친 동안 더 빠르다). 0.9 에서 올렸다(2027-01-02 1,000판: 잘 밟는 쪽이 앞서게)
     padSlow: 8,                   // 감속 발판: 밟는 순간 이 속도(m/s)로 떨어지고, 밟고 있는 동안 넘지 못한다. 부스터 중에도 느리다(비키거나 뛰어넘어야 한다)
     padClear: 10,                 // 발판 앞뒤 이 거리(m) 안에는 장애물 줄을 놓지 않는다
     rocketGuard: ticks(1.0),      // 로켓에서 내려앉은 뒤 이 틱 동안은 장애물·구덩이에 걸리지 않는다(내려앉은 자리가 장애물 코앞일 수 있다)
@@ -78,8 +81,10 @@
   // 주행 손잡이: 자동 가속이 향하는 속도는 흐름이 가득일 때의 속도(14m/s)이고, 실제 상한은 speedOf 가 흐름에 맞춰 낸다. 부스터를 쓰면 +4.
   const DRIVE = Object.freeze(Object.assign({}, Drive.TUNE, { cruise: ADV.baseSpeed + RULES.flowMax * ADV.flowStep, accel: RULES.accel, boostAdd: ADV.boostAdd, rescueSpeed: RULES.fallSpeed }));
   const FLY = Object.freeze(Object.assign({}, DRIVE, { cruise: ADV.rocketSpeed }));   // 로켓으로 나는 동안
-  // 부스터 손잡이: 쿨타임은 가장 긴 값(1위의 것)으로 두고, 쓴 순간에 순위에 맞는 값으로 다시 적는다(advance 의 coolFor)
-  const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: ADV.cooldown[0], time: ADV.boostTime, stack: ADV.boostStack }));
+  // 부스터가 겹친 구간의 주행 손잡이: OVERS[n] 은 n+2 겹(부스터의 속도가 (n+1)·boostOver 만큼 더 붙는다)
+  const OVERS = Object.freeze([1, 2, 3].map(n => Object.freeze(Object.assign({}, DRIVE, { boostAdd: ADV.boostAdd + n * ADV.boostOver }))));
+  // 부스터 손잡이: kart/boost.js 의 쿨타임 부스터(하나가 준비될 뿐인 것)는 쓰지 않는다(cooldown 0). 쌓이는 충전은 이 파일이 한다(advance 의 charge)
+  const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: 0, time: ADV.boostTime, max: ADV.boostMax }));
   const PACK = Object.freeze(Object.assign({}, Pack.TUNE, { draftLen: ADV.draftLen, draftWide: ADV.draftWide }));
   const PHASES = ["countdown", "racing", "finished"];
 
@@ -166,9 +171,21 @@
     i: 0, y: 0, vy: 0, air: false, airT: 0, airV: 0, cut: true, rel: true, glide: false,
     jHeld: false, iHeld: false, bHeld: false, buf: -1, coy: 0, startAt: -9999,
     flow: 0, stumbleT: 0, shieldT: 0, rocketT: 0, guardT: 0, item: -1, pad: 0, padGot: 0,   // pad: 지금 밟고 있는 발판(0 없음 · 1 가속 · 2 감속), padGot: 마지막으로 가속을 받은 발판의 번호 + 1(0 이면 없음)
+    o1: 0, o2: 0, o3: 0, o4: 0,   // 받은 부스터마다의 남은 시간(초). 긴 것부터 넷까지. 0 보다 큰 칸의 수가 지금 겹친 수다(car.boostT 는 o1 과 같다)
+    charge: 0,                    // 다음 부스터가 쌓이기까지의 진행(0~1)
     ri: 0, bi: 0, dirty: false, faced: false,
     clears: 0, overs: 0, stumbles: 0, pits: 0, roads: 0, used: 0, picks: 0, route: ""
   });
+
+  // 겹친 부스터 세기. 받은 부스터 하나를 긴 것부터의 자리에 끼워 넣는다(넷이 차 있으면 가장 짧은 것이 밀려난다)
+  function stackIn(x, d) {
+    if (d > x.o1) { const t = x.o1; x.o1 = d; d = t; }
+    if (d > x.o2) { const t = x.o2; x.o2 = d; d = t; }
+    if (d > x.o3) { const t = x.o3; x.o3 = d; d = t; }
+    if (d > x.o4) x.o4 = d;
+  }
+  // 지금 동시에 겹친 부스터의 수(0~4)
+  const stackLevel = x => (x.o1 > 0 ? 1 : 0) + (x.o2 > 0 ? 1 : 0) + (x.o3 > 0 ? 1 : 0) + (x.o4 > 0 ? 1 : 0);
 
   const NONE = Object.freeze({ steer: 0, boost: false, jump: false, item: false });
   // 입력: { steer: -1~+1, boost: 부스터 키, jump: 점프 키, item: 아이템 키 }(누르고 있는가) + assist(길잡이 단계 0·1·2. 적지 않으면 바꾸지 않는다). 모르는 값은 버린다
@@ -187,7 +204,7 @@
   // 방 경기: 토끼 한 마리의 상태를 숫자 목록으로 줄여 보내고(packCar) 받는 쪽이 되살린다(unpackCar). 조각 id 는 번호로, 참·거짓은 비트로 적는다.
   const CAR_KEYS = ["s", "d", "theta", "v", "gauge", "stored", "boostT", "keyT", "draftT", "cool", "fallT", "stall", "falls", "assist", "t", "rank", "prog"];
   const CAR_FLAGS = ["drifting", "deep", "scraping", "done"];
-  const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "pad", "padGot", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
+  const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "pad", "padGot", "o1", "o2", "o3", "o4", "charge", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
   const EXT_FLAGS = ["air", "cut", "rel", "glide", "jHeld", "iHeld", "bHeld", "dirty", "faced"];
   const CAR_SIZE = 4 + CAR_KEYS.length + EXT_KEYS.length;
   const round4 = v => Math.round(v * 1e4) / 1e4;
@@ -269,13 +286,13 @@
       if (x.rocketT > 0) return ADV.rocketSpeed;
       const wind = this.runners.length >= ADV.headwindMinPlayers && this.tick >= ADV.headwindFrom ? (ADV.headwind[car.rank] || 0) : 0;
       let v = ADV.baseSpeed + Math.max(0, Math.min(this.bare ? RULES.flowMax : x.flow, RULES.flowMax - wind)) * ADV.flowStep + Math.min(RULES.slipMax, RULES.slipPerMeter * Pack.gapToLeader(car, this.order) * this.course.ref) * ADV.slipScale;
-      if (car.boostT > 0) v += DRIVE.boostAdd;
+      if (car.boostT > 0) v += DRIVE.boostAdd + ADV.boostOver * Math.max(0, stackLevel(x) - 1);
       if (x.pad === 2) v = Math.min(v, ADV.padSlow);
       if (x.stumbleT > 0) v = Math.min(v, ADV.stumbleSpeed);
       return v;
     }
 
-    // 쿨타임 부스터가 돌아오기까지의 시간(초): 1위가 가장 길고 꼴찌가 가장 짧다
+    // 부스터 하나가 쌓이는 시간(초): 1위가 가장 길고 꼴찌가 가장 짧다
     coolFor(car) {
       const n = this.runners.length;
       return ADV.cooldown[0] + (ADV.cooldown[1] - ADV.cooldown[0]) * (n > 1 ? (car.rank || 0) / (n - 1) : 0);
@@ -307,6 +324,7 @@
             const x = r.car.ext;
             if (x.startAt === -9999) continue;
             const what = Boost.start(r.car, x.startAt * DT, BOOST);
+            if (what === "boost") stackIn(x, r.car.boostT);   // 출발 부스트도 받은 부스터 하나로 센다(바로 이어 쓰면 겹친다)
             if (what) this.emit(ev, what === "boost" ? "startBoost" : "stall", r, 0, {});
             // 출발 부스트를 노린 그 누름을 아직 누르고 있으면, 뗄 때 부스터 쓰기(짧게 누르기)로 다시 세지 않는다(쿨타임 부스터가 함께 나가 버린다)
             if (what && x.bHeld) r.car.keyT = BOOST.tap + BOOST.dt;
@@ -354,12 +372,16 @@
       // 출발 부스트: 신호 뒤 창 안의 첫 누름도 인정한다
       if (x.startAt === -9999) {
         const open = t <= BOOST.startWindow * HZ;
-        if (boostPress && open && Boost.start(car, t * DT, BOOST)) { car.keyT = BOOST.tap + BOOST.dt; this.emit(ev, "startBoost", r, t, {}); }   // 이 누름은 쓰기로 다시 세지 않는다(위와 같다)
+        if (boostPress && open && Boost.start(car, t * DT, BOOST)) { car.keyT = BOOST.tap + BOOST.dt; if (car.boostT > 0) stackIn(x, car.boostT); this.emit(ev, "startBoost", r, t, {}); }   // 이 누름은 쓰기로 다시 세지 않는다(위와 같다)
         if (boostPress || !open) x.startAt = 9999;
       }
       if (x.stumbleT > 0) x.stumbleT -= 1;
       if (x.shieldT > 0) x.shieldT -= 1;
       if (x.guardT > 0) x.guardT -= 1;
+      if (x.o1 > 0) { x.o1 = Math.max(0, x.o1 - DT); x.o2 = Math.max(0, x.o2 - DT); x.o3 = Math.max(0, x.o3 - DT); x.o4 = Math.max(0, x.o4 - DT); }
+      // 충전: 시간이 지나면 부스터가 하나씩 쌓인다. 빠르기는 지금 순위를 따른다(뒤처질수록 빠르다). 가득 들었으면 멈춘다
+      if (car.stored >= BOOST.max) x.charge = 0;
+      else { x.charge += DT / this.coolFor(car); if (x.charge >= 1) { x.charge -= 1; car.stored += 1; this.emit(ev, "charge", r, t, {}); } }
       const wasFalling = car.fallT > 0;
       if (itemPress && x.item >= 0 && !wasFalling && x.stumbleT <= 0 && x.rocketT <= 0 && !x.glide) this.useItem(r, t, ev);
 
@@ -394,15 +416,16 @@
 
       // 뒤따라가기·부스터·이동(kart 모듈)
       Pack.draft(car, this.cars, PACK);
-      const coolWas = car.cool;
       const b = Boost.step(car, held && !wasFalling, BOOST);
       if (b === 1) {
-        // 쿨타임 부스터를 쓴 것이면(쿨타임이 새로 적혔다) 다시 쓰기까지의 시간을 순위에 맞춘다: 뒤처질수록 짧다
-        const free = car.cool > coolWas;
-        if (free) car.cool = this.coolFor(car);
         x.used += 1;
-        this.emit(ev, "boost", r, t, { free });
+        stackIn(x, BOOST.time);
+        car.boostT = x.o1;   // 시간은 더해지지 않는다: 가장 길게 남은 것을 따른다
+        this.emit(ev, "boost", r, t, {});
       }
+      // 겹친 구간: 동시에 겹친 부스터가 둘 이상이면 그 수만큼 부스터의 속도가 더 붙는다. 부스터가 끝나면 센 것도 지운다
+      if (car.boostT <= 0) { x.o1 = 0; x.o2 = 0; x.o3 = 0; x.o4 = 0; }
+      else if (tune === DRIVE) { const level = stackLevel(x); if (level >= 2) tune = OVERS[level - 2]; }
       const before = car.edge;
       const what = Drive.step(car, { steer, drift: b === 2 && !x.air }, this.course, this.env, tune);
       if (what === "fall") { this.emit(ev, "fall", r, t, {}); return; }
@@ -422,7 +445,7 @@
         x.pad = padKind;
         // 가속은 발판 하나에 한 번만 받는다: 가장자리를 들락거리거나 그 위에서 뛰었다 내려앉아도 다시 받지 않는다(2027-01-02 리뷰). 감속은 밟을 때마다 느려진다
         const fresh = padKind === 2 || (padKind === 1 && x.padGot !== pad.id + 1);
-        if (padKind === 1 && fresh) { car.boostT += ADV.padBoost; x.padGot = pad.id + 1; }
+        if (padKind === 1 && fresh) { stackIn(x, ADV.padBoost); car.boostT = x.o1; x.padGot = pad.id + 1; }
         else if (padKind === 2) car.v = Math.min(car.v, ADV.padSlow);
         if (fresh) this.emit(ev, "pad", r, t, { kind: pad.kind, ref: pad.id });
       }
@@ -507,7 +530,7 @@
       const car = r.car, x = car.ext, name = ADV.itemNames[x.item];
       x.item = -1;
       if (name === "shield") x.shieldT = RULES.shieldTicks;
-      else if (name === "candy") car.boostT += RULES.candyTicks * DT;
+      else if (name === "candy") { stackIn(x, RULES.candyTicks * DT); car.boostT = x.o1; }
       else if (name === "rocket") x.rocketT = RULES.rocketTicks;
       this.emit(ev, "useItem", r, t, { item: name });
     }
@@ -531,11 +554,24 @@
       if (!this.hist || this.phase !== "racing") return 0;
       const hist = this.hist[i], from = Math.max(0, tick, now - ADV.lateTicks);
       const temp = { id: r.id, index: i, car: null };
-      const car = NetInput.replay(hist, from, now, () => inp, Drive.copy, (c, input, k) => { temp.car = c; this.cars[i] = c; this.advance(temp, input, k, null); });
+      const car = NetInput.replay(hist, from, now, () => inp, Drive.copy, (c, input, k) => { c.rank = this.rankAt(i, c, k); temp.car = c; this.cars[i] = c; this.advance(temp, input, k, null); });
       if (!car) return 0;
       r.car = car;
       this.cars[i] = car;
       return now - from;
+    }
+
+    // 되돌려 다시 계산하는 토끼의, 그 틱의 순위: 다른 토끼들의 보관된 상태(그 틱을 돌리기 전)와 견준다. kart/pack.js 의 rank 와 같은 차례다.
+    // 순위에 따라 달라지는 규칙(충전의 빠르기·맞바람)이 되돌린 계산에서도 제때 계산한 것과 같은 값을 쓰게 한다
+    rankAt(i, car, tick) {
+      const mine = Course.progress(this.course, car);
+      let rank = 0;
+      for (let j = 0; j < this.runners.length; j++) {
+        if (j === i) continue;
+        const o = this.hist[j].car(tick);
+        if (o && (o.done || o.prog > mine || (o.prog === mine && j < i))) rank += 1;
+      }
+      return rank;
     }
 
     // 방장이 보내는 상태(방 경기)
@@ -571,5 +607,5 @@
 
   function createRace(options) { return new Race(options); }
 
-  return Object.freeze({ RULES: ADV, DRIVE, FLY, BOOST, PHASES, layout, rowParts, createRace, cleanInput, packInput, unpackInput, packCar, unpackCar });
+  return Object.freeze({ RULES: ADV, DRIVE, FLY, BOOST, PHASES, stackLevel, layout, rowParts, createRace, cleanInput, packInput, unpackInput, packCar, unpackCar });
 });

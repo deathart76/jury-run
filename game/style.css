@@ -2715,6 +2715,35 @@ h2[tabindex="-1"]:focus {
   -webkit-text-stroke: 3px var(--run-ink);
 }
 .run-toast.pop { animation: toast-pop 0.28s ease-out; }
+/* 점프 키 안내: 컴퓨터는 키, 폰은 누르는 곳을 말한다. 왼쪽 아래(아이템·부스터 단추는 오른쪽)에 작게 둔다 */
+.run-jumphint {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: #fffffff0;
+  border: 2px solid var(--run-ink);
+  color: var(--run-ink);
+  font-size: 15px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.run-jumphint kbd {
+  padding: 0 6px;
+  border: 1.5px solid var(--run-ink);
+  border-radius: 5px;
+  background: #fff;
+  font: inherit;
+}
+.run-jumphint .jh-touch { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .run-jumphint .jh-pc { display: none; }
+  .run-jumphint .jh-touch { display: inline; }
+}
+/* 3·2·1·GO! 숫자는 위에서 12% 자리에 글자 높이만큼 선다. 그 동안 안내가 숫자를 덮지 않게 숫자 아래로 내린다 */
+.run-toast.below-big { top: calc(12% + clamp(72px, 20vw, 150px) + 14px); }
 @keyframes toast-pop { 0% { transform: translateX(-50%) scale(0.92); } 55% { transform: translateX(-50%) scale(1.06); } 100% { transform: translateX(-50%) scale(1); } }
 .run-toast {
   position: absolute;
@@ -2762,7 +2791,7 @@ h2[tabindex="-1"]:focus {
   width: 84px;
   height: 84px;
   border-radius: 50%;
-  /* 쿨타임이 도는 동안은 남은 만큼(--cd: 1 → 0)이 어두운 부채꼴로 보이고, 끝나면 밝은 노랑이 된다 */
+  /* 다음 부스터가 쌓이기까지 남은 만큼(--cd: 1 → 0)이 어두운 부채꼴로 보인다. 가진 부스터가 있으면 밝은 노랑이 된다 */
   background: conic-gradient(#c9bc97 calc(var(--cd, 0) * 1turn), #fff3c4 0);
   border: 3px solid var(--run-ink);
   box-shadow: 0 4px 0 var(--run-ink);
@@ -2820,6 +2849,7 @@ h2[tabindex="-1"]:focus {
   pointer-events: none;
 }
 .run-left.hidden { display: none; }
+.run-left.is-over { background: #ff9d4d; }   /* 부스터가 겹친 구간(더 빠르다). 글자도 'N겹 부스터'로 바뀐다 */
 .run-item small {
   font-size: 11px;
   font-weight: 750;

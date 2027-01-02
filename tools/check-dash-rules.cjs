@@ -2257,79 +2257,89 @@ function botRace(seed, options) {
     check("advance: 형식이 틀린 상태는 받지 않는다", g2.adopt(Object.assign(h2.netState(), { ph: 9 }), "b", false) === false && g2.adopt({ t: 1, ph: 1, c: [] }, "b", false) === false && g2.adopt(null, "b", false) === false && placed(0) && g2.runners[1].car.s === kept, null);
   }
 
-  // 14. 쿨타임 부스터(2027-01-01 사용자 요청): 모아 둔 것이 없어도 쓸 수 있고, 쓴 뒤에는 쿨타임이 돈다. 모아 둔 부스터는 쿨타임 중에도 쓴다.
+  // 14. 부스터 충전(2027-01-02 사용자와 정한 구조): 시간이 지나면 하나씩 쌓인다. 쌓이는 시간은 순위를 따르고(15번), boostMax 개까지 든다. 쓰면 하나가 줄고 boostTime 동안 빠르다.
   {
-    const TAP = i => ({ steer: 0, boost: i < 2 });   // 두 틱 눌렀다 뗀다(짧게 누르기 = 쓰기)
-    const race = advRace({});
+    const R = Adv.RULES, TAP = i => ({ steer: 0, boost: i < 2 });
+    const race = advRace({ rows: false });
     const car = stand(race, course.start, 10, 0, 0);
-    advRun(race, 20, () => IDLE);   // 출발 신호 뒤 0.25초 안의 누름은 출발 부스트로만 센다. 그 창을 지난 뒤에 누른다
+    const period = Math.round(R.cooldown[0] * HZ);   // 혼자 달리면 1위의 시간으로 쌓인다
+    const early = advRun(race, period - 2, () => IDLE).filter(e => e.type === "charge").length, mid = car.stored;
+    const got = advRun(race, 4, () => IDLE).filter(e => e.type === "charge").length;
+    check("advance: 부스터는 시간이 지나면 하나씩 쌓인다(혼자 달리면 cooldown[0] 초마다 하나)", early === 0 && mid === 0 && got === 1 && car.stored === 1 && car.ext.charge < 0.01, { early, mid, got, stored: car.stored, charge: car.ext.charge });
     advRun(race, 8, TAP);
-    const first = { boostT: car.boostT, cool: car.cool, used: car.ext.used, stored: car.stored };
-    check("advance: 쿨타임 부스터는 모아 둔 것이 없어도 쓸 수 있고 쓴 뒤 쿨타임이 돈다", first.boostT > 1 && first.cool > 1 && first.used === 1 && first.stored === 0, first);
+    const used = { boostT: car.boostT, stored: car.stored, used: car.ext.used };
+    check("advance: 쌓인 부스터를 쓰면 하나가 줄고 boostTime 동안 빠르다", used.used === 1 && used.stored === 0 && near(used.boostT, R.boostTime, 8 * DT), used);
     advRun(race, 8, TAP);
-    check("advance: 쿨타임 중에는 모아 둔 부스터가 없으면 쓰지 못한다", car.ext.used === 1 && car.boostT < first.boostT, { used: car.ext.used, cool: car.cool, boostT: car.boostT });
-    car.stored = 1;
-    const coolBefore = car.cool;
-    advRun(race, 8, TAP);
-    check("advance: 모아 둔 부스터는 쿨타임 중에도 쓴다(쿨타임은 그대로 줄어든다)", car.ext.used === 2 && car.stored === 0 && car.cool < coolBefore, { used: car.ext.used, stored: car.stored, cool: car.cool, coolBefore });
-    car.cool = 0.02;
-    advRun(race, 4, () => IDLE);
-    advRun(race, 8, TAP);
-    check("advance: 쿨타임이 끝나면 다시 쓸 수 있다", car.ext.used === 3 && car.cool > 1, { used: car.ext.used, cool: car.cool });
+    check("advance: 가진 부스터가 없으면 쓰지 못한다", car.ext.used === 1 && car.stored === 0 && car.boostT < used.boostT, { used: car.ext.used, boostT: car.boostT });
+    car.stored = R.boostMax; car.ext.charge = 0.5;
+    advRun(race, 30, () => IDLE);
+    check("advance: 가득 들면(boostMax) 더 쌓이지 않는다", car.stored === R.boostMax && car.ext.charge === 0 && Adv.BOOST.max === R.boostMax, { stored: car.stored, charge: car.ext.charge });
   }
 
-  // 14b. 부스터를 겹쳐 쓰면 시간이 더해진다(2027-01-02 사용자 요청). 쿨타임 부스터로는 boostStack 까지만 쌓이고(쿨타임이 짧은 꼴찌가 이어 눌러도 그보다 길게 쌓아 둘 수 없다),
-  //      모아 둔 부스터는 상한 없이 더해진다. 이미 상한보다 길게 남아 있으면 쿨타임 부스터를 써도 줄지 않는다.
+  // 14b. 겹치기(2027-01-02 사용자): 빨라진 중에 또 쓰면 저마다 자기 시간만큼 돌고, 겹친 동안에는 속도가 온전히 더해진다(겹친 수 하나마다 boostOver = 부스터 하나의 속도).
+  //      시간은 더해지지 않는다. 여러 겹이 된다(넷까지). 겹친 것이 끝나는 대로 한 단계씩 내려간다. 센 값과 충전의 진행은 보내는 상태에 실린다.
   {
     const R = Adv.RULES, TAP = i => ({ steer: 0, boost: i < 2 }), EPS = 4 * DT;
-    const useWith = (boostT, stored, cool) => {
-      const race = advRace({ rows: false });
-      const car = stand(race, course.start, 10, 0, 0);
-      advRun(race, 20, () => IDLE);   // 출발 부스트의 창을 지난 뒤에
-      car.boostT = boostT; car.stored = stored; car.cool = cool;
-      advRun(race, 3, TAP);
-      return car;
-    };
-    const add = useWith(1, 0, 0), cap = useWith(R.boostStack - 1, 0, 0), over = useWith(R.boostStack + 1, 0, 0), kept = useWith(R.boostStack - 1, 1, 99);
-    check("advance: 부스터 하나의 시간과 쿨타임 부스터의 쌓이는 상한이 규칙 값대로다", Adv.BOOST.time === R.boostTime && Adv.BOOST.stack === R.boostStack && R.boostStack > R.boostTime && R.cooldown[1] >= R.boostTime, { time: Adv.BOOST.time, stack: Adv.BOOST.stack, cooldown: R.cooldown });
-    check("advance: 빨라진 중에 쿨타임 부스터를 쓰면 남은 시간에 더해진다", add.ext.used === 1 && near(add.boostT, 1 + R.boostTime, EPS), { boostT: add.boostT, want: 1 + R.boostTime });
-    check("advance: 쿨타임 부스터로는 boostStack 까지만 쌓인다", cap.ext.used === 1 && cap.boostT <= R.boostStack + 1e-9 && near(cap.boostT, R.boostStack, EPS), { boostT: cap.boostT, stack: R.boostStack });
-    check("advance: 이미 상한보다 길게 남아 있으면 쿨타임 부스터를 써도 줄지 않는다", over.ext.used === 1 && near(over.boostT, R.boostStack + 1, EPS) && over.cool > 0, { boostT: over.boostT });
-    check("advance: 모아 둔 부스터는 상한 없이 더해진다", kept.ext.used === 1 && kept.stored === 0 && near(kept.boostT, R.boostStack - 1 + R.boostTime, EPS), { boostT: kept.boostT, want: R.boostStack - 1 + R.boostTime });
-    // 꼴찌가 10초 동안 이어 눌러도 상한을 넘지 않는다
-    const race = Adv.createRace({ seed: 1, course, line, rows: false, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
-    while (race.phase !== "racing") race.step({});
-    race.runners[0].car.s = 40; race.runners[1].car.s = 10;   // b 가 꼴찌(쿨타임이 가장 짧다)
-    const b = race.runners[1].car;
-    let most = 0, uses = 0;
-    for (let i = 0; i < 600; i++) {
-      for (const e of race.step({ a: IDLE, b: { steer: 0, boost: i % 6 < 2 } })) if (e.type === "boost" && e.id === "b") uses++;
-      most = Math.max(most, b.boostT);
-    }
-    check("advance: 꼴찌가 쿨타임 부스터를 이어 눌러도 부스터 시간은 boostStack 을 넘게 쌓이지 않는다", uses >= 3 && most <= R.boostStack + 1e-9, { uses, most, stack: R.boostStack });
+    const base = R.baseSpeed + RULES.flowMax * R.flowStep, top = base + R.boostAdd;
+    const setup = stored => { const race = advRace({ rows: false }); const car = stand(race, course.start, 10, 0, 0); advRun(race, 20, () => IDLE); car.stored = stored; car.v = base; return { race, car }; };
+    const again = q => { advRun(q.race, 6, () => IDLE); advRun(q.race, 3, TAP); };
+    check("advance: 부스터 손잡이가 규칙 값대로다(하나의 시간, 드는 수, 겹침 하나의 속도 = 부스터 하나의 속도)",
+      Adv.BOOST.time === R.boostTime && Adv.BOOST.max === R.boostMax && Adv.BOOST.cooldown === 0 && R.boostOver === R.boostAdd && R.cooldown[0] > R.cooldown[1], { time: Adv.BOOST.time, max: Adv.BOOST.max, over: R.boostOver });
+    // 두 겹
+    const two = setup(2);
+    advRun(two.race, 3, TAP);
+    const one = { boostT: two.car.boostT, level: Adv.stackLevel(two.car.ext) };
+    again(two);
+    const after = { boostT: two.car.boostT, level: Adv.stackLevel(two.car.ext), o2: two.car.ext.o2, stored: two.car.stored };
+    check("advance: 이어서 하나를 더 쓰면 두 겹이 되고 시간은 더해지지 않는다(길게 남은 쪽을 따른다)",
+      one.level === 1 && near(one.boostT, R.boostTime, EPS) && after.level === 2 && after.stored === 0 && after.boostT <= R.boostTime + 1e-9 && near(after.boostT, R.boostTime, EPS) && near(after.o2, R.boostTime - 9 * DT, EPS), { one, after });
+    let peak2 = 0, ticks2 = 0;
+    advRun(two.race, 170, () => IDLE, () => { if (Adv.stackLevel(two.car.ext) === 2) { ticks2++; peak2 = Math.max(peak2, two.car.v); } });
+    check("advance: 두 겹인 동안에는 boostOver 만큼 더 빠르고, 모두 끝나면 부스터가 꺼진다",
+      ticks2 > 125 && ticks2 < 146 && peak2 > top + R.boostOver * 0.95 && peak2 <= top + R.boostOver + 1e-6 && two.car.boostT === 0 && Adv.stackLevel(two.car.ext) === 0, { top, peak2, ticks2, boostT: two.car.boostT });
+    // 세 겹: 가장 먼저 쓴 것이 끝나면 두 겹으로, 그다음 것이 끝나면 한 겹으로 내려간다
+    const three = setup(3);
+    advRun(three.race, 3, TAP); again(three); again(three);
+    const level3 = Adv.stackLevel(three.car.ext), got = advRace({ rows: false }).runners[0].car;
+    three.car.ext.charge = 0.37;
+    const sent = Adv.unpackCar(Adv.packCar(three.car, course), got, course);
+    check("advance: 겹친 부스터를 센 값과 충전의 진행은 보내는 상태에 실린다", sent && level3 === 3 && Adv.stackLevel(got.ext) === 3 && near(got.ext.o3, three.car.ext.o3, 1e-3) && near(got.ext.charge, 0.37, 1e-3), { level3, o: [got.ext.o1, got.ext.o2, got.ext.o3], charge: got.ext.charge });
+    let peak3 = 0, ticks3 = 0;
+    const steps = [];
+    advRun(three.race, 170, () => IDLE, () => { const lv = Adv.stackLevel(three.car.ext); if (steps[steps.length - 1] !== lv) steps.push(lv); if (lv === 3) { ticks3++; peak3 = Math.max(peak3, three.car.v); } });
+    check("advance: 세 겹이면 boostOver 의 두 배만큼 더 빠르고(여러 겹), 겹친 것이 끝나는 대로 한 단계씩 내려간다",
+      three.car.ext.used === 3 && ticks3 > 110 && peak3 > top + R.boostOver * 1.9 && peak3 <= top + 2 * R.boostOver + 1e-6 && steps.join(">") === "3>2>1>0", { peak3, ticks3, steps });
+    // 네 겹까지 센다: 다섯째를 받아도 넷이다(가장 짧은 것이 밀려난다)
+    const four = setup(4);
+    advRun(four.race, 3, TAP); again(four); again(four); again(four);
+    const level4 = Adv.stackLevel(four.car.ext);
+    four.car.stored = 1; again(four);
+    check("advance: 네 겹까지 센다", four.car.ext.used === 5 && level4 === 4 && Adv.stackLevel(four.car.ext) === 4 && four.car.boostT <= R.boostTime + 1e-9, { level4, now: Adv.stackLevel(four.car.ext), boostT: four.car.boostT });
   }
 
   // 14c. 출발 부스트에 성공한 누름은 쿨타임 부스터까지 쓰지 않는다(신호 뒤에 톡 눌러도, 신호 전에 눌러 신호 뒤에 떼도. 2027-01-02 리뷰).
   {
     const after = advRace({ rows: false }), held = advRace({ rows: false }), evA = [], evH = [];
+    after.runners[0].car.stored = 1; held.runners[0].car.stored = 1;   // 가진 부스터가 하나 있다(출발 부스트의 누름이 이것까지 쓰면 안 된다)
     while (after.tick < 0) after.step({ a: IDLE });
     for (let i = 0; i < 20; i++) for (const e of after.step({ a: { steer: 0, boost: i >= 2 && i < 5 } })) evA.push(e.type);
     while (held.tick < -3) held.step({ a: IDLE });
     for (let i = 0; i < 23; i++) for (const e of held.step({ a: { steer: 0, boost: i < 8 } })) evH.push(e.type);
-    const clean = r => r.runners[0].car.cool === 0 && r.runners[0].car.ext.used === 0 && r.runners[0].car.boostT > 0;
-    check("advance: 출발 부스트에 성공한 누름은 쿨타임 부스터를 함께 쓰지 않는다", evA.includes("startBoost") && evH.includes("startBoost") && clean(after) && clean(held),
-      { evA: evA.filter(x => x !== "go"), evH: evH.filter(x => x !== "go"), coolA: after.runners[0].car.cool, coolH: held.runners[0].car.cool });
+    const clean = r => r.runners[0].car.stored === 1 && r.runners[0].car.ext.used === 0 && r.runners[0].car.boostT > 0 && Adv.stackLevel(r.runners[0].car.ext) === 1;
+    check("advance: 출발 부스트에 성공한 누름은 가진 부스터를 함께 쓰지 않는다", evA.includes("startBoost") && evH.includes("startBoost") && clean(after) && clean(held),
+      { evA: evA.filter(x => x !== "go"), evH: evH.filter(x => x !== "go"), storedA: after.runners[0].car.stored, storedH: held.runners[0].car.stored });
   }
 
-  // 15. 쿨타임은 순위로 달라진다: 앞선 토끼가 길고 뒤처진 토끼가 짧다(순위를 뒤집을 기회).
+  // 15. 부스터가 쌓이는 빠르기는 순위를 따른다: 뒤처진 토끼가 더 빨리 쌓는다(더 많이 모아 겹쳐 쓸 수 있다. 순위를 뒤집을 기회).
   {
-    const race = Adv.createRace({ seed: 1, course, line, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
+    const race = Adv.createRace({ seed: 1, course, line, rows: false, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
     while (race.phase !== "racing") race.step({});
-    for (let i = 0; i < 20; i++) race.step({ a: IDLE, b: IDLE });   // 출발 부스트의 창(0.25초)을 지난 뒤에 누른다
     race.runners[0].car.s = 30; race.runners[1].car.s = 10;   // a 가 앞
-    for (let i = 0; i < 8; i++) race.step({ a: { steer: 0, boost: i < 2 }, b: { steer: 0, boost: i < 2 } });
-    const lead = race.runners[0].car.cool, tail = race.runners[1].car.cool, C = Adv.RULES.cooldown;
-    check("advance: 쿨타임은 순위로 달라진다(1위가 길고 꼴찌가 짧다)", near(lead, C[0], 0.2) && near(tail, C[1], 0.2) && lead > tail, { lead, tail, C });
+    const C = Adv.RULES.cooldown, n = Math.round(C[1] * HZ) + 3;
+    for (let i = 0; i < n; i++) race.step({ a: IDLE, b: IDLE });
+    const lead = race.runners[0].car, tail = race.runners[1].car;
+    check("advance: 부스터가 쌓이는 빠르기는 순위를 따른다(꼴찌는 cooldown[1] 초에 하나, 1위는 cooldown[0] 초에 하나)",
+      tail.stored === 1 && lead.stored === 0 && near(lead.ext.charge, C[1] / C[0], 0.02) && near(race.coolFor(lead), C[0], 1e-9) && near(race.coolFor(tail), C[1], 1e-9), { lead: [lead.stored, lead.ext.charge], tail: [tail.stored, tail.ext.charge], C });
   }
 
   // 16. 속도: 흐름이 없으면 baseSpeed, 부스터 중에는 boostAdd 만큼 더 빠르다.
@@ -2339,7 +2349,7 @@ function botRace(seed, options) {
     car.cool = 99;
     advRun(race, 90, () => IDLE);
     const cruise = car.v;
-    car.cool = 0;
+    car.stored = 1;
     advRun(race, 50, i => ({ steer: 0, boost: i < 2 }));
     check("advance: 흐름이 없으면 baseSpeed 로 달리고 부스터 중에는 boostAdd 만큼 빠르다",
       near(cruise, Adv.RULES.baseSpeed, 0.05) && near(car.v, Adv.RULES.baseSpeed + Adv.RULES.boostAdd, 0.1), { cruise, boosted: car.v });
@@ -2399,12 +2409,13 @@ function botRace(seed, options) {
       check("advance: 가속 발판 위에서 뛰었다 같은 발판에 내려앉아도 한 번만 받는다", landed && hopHits.length === 1, { landed, hits: hopHits.length });
     }
     {
-      // 쓰고 있던 부스터에 더해진다
+      // 쓰고 있던 부스터와 겹친다(시간은 더해지지 않는다)
       const race = advRace({ rows: false });
       const car = stand(race, fast.edge, fast.s - 0.5, fast.d, 0);
-      car.cool = 99; car.boostT = 1;
+      car.cool = 99; car.boostT = 1; car.ext.o1 = 1;
       advRun(race, 6, () => IDLE);
-      check("advance: 가속 발판의 부스터 시간은 쓰고 있던 부스터에 더해진다", car.ext.pad === 1 && car.boostT > 1 + R.padBoost - 6 * DT - 1e-9 && car.boostT <= 1 + R.padBoost, { boostT: car.boostT });
+      check("advance: 부스터 중에 가속 발판을 밟으면 겹치고, 시간은 더해지지 않는다(길게 남은 쪽을 따른다)",
+        car.ext.pad === 1 && Adv.stackLevel(car.ext) === 2 && car.boostT <= R.padBoost + 1e-9 && car.boostT > R.padBoost - 6 * DT - 1e-9 && car.ext.o2 > 1 - 8 * DT && car.ext.o2 <= 1, { boostT: car.boostT, o: [car.ext.o1, car.ext.o2] });
     }
     {
       // 감속: 부스터를 쓰는 중에 밟아도 느리다. 벗어나면 다시 빨라진다
@@ -2469,6 +2480,22 @@ function botRace(seed, options) {
       // 잰 값(열두 판의 [가속, 감속]): 지금 최상위 [61, 1]·최하위 [15, 20], 발판 처리를 지우면 최상위 [23, 42], 감속을 비키지 않으면 [60, 35], 뛰어넘지 않으면 [59, 12]
       check("advance: 최상위 봇은 가속 발판을 밟으러 가고 감속 발판을 비키거나 뛰어넘는다(열두 판에 가속 45 이상, 감속 6 이하)", sum[0][0] >= 45 && sum[0][1] <= 6, { top: sum[0] });
       check("advance: 봇은 위 등급일수록 가속 발판을 더 밟고 감속 발판을 덜 밟는다(열두 판)", sum[0][0] > sum[1][0] * 1.5 && sum[0][1] < sum[1][1], { top: sum[0], bottom: sum[1] });
+    }
+    {
+      // 게임의 봇은 쌓인 부스터를 하나씩 쓰고, 시험용 봇(combo)은 모았다가 이어 쓴다(2027-01-02 사용자: 모아 쓰기는 시험용 봇에만).
+      // "이어 썼다" = 같은 봇이 앞서 쓴 지 20틱 안에 또 썼다(게임의 봇도 짧은 미끄러지기가 쓰기로 읽혀 어쩌다 이어 쓰는 일이 있다)
+      const chained = opts => {
+        let n = 0, uses = 0;
+        for (let seed = 1; seed <= 3; seed++) {
+          const players = Array.from({ length: 8 }, (_, i) => ({ id: "b" + i, grade: i, assist: ABots.ASSIST[i] }));
+          const race = Adv.createRace({ seed, course, line, players });
+          const ctl = ABots.createController(seed, players, race, opts), lastAt = {};
+          while (race.phase !== "finished") for (const e of race.step(ctl.inputs())) if (e.type === "boost") { uses++; if (lastAt[e.id] !== undefined && e.t - lastAt[e.id] <= 20) n++; lastAt[e.id] = e.t; }
+        }
+        return { n, uses };
+      };
+      const plain = chained(undefined), combo = chained({ combo: true });
+      check("advance: 게임의 봇은 부스터를 하나씩 쓰고, 시험용 봇은 모았다가 이어 쓴다", plain.uses > 100 && plain.n * 10 < plain.uses && combo.n * 3 > combo.uses, { plain, combo });
     }
   }
 

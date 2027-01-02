@@ -874,6 +874,10 @@
     if (b.phase === 'countdown') { big.textContent = String(Math.max(1, Math.ceil(b.countdown))); big.className = 'run-big'; }
     else if (b.phase === 'racing' && b.tick < 0.8 * HZ) { big.textContent = 'GO!'; big.className = 'run-big'; }
     else big.textContent = '';
+    // 점프 키 안내: 카운트다운부터 출발 7초까지 왼쪽 아래에 보인다(R55 P5-P1: 경기 화면 어디에도 점프 키가 안 보여 첫 판을 ↑ 만 누르다 끝냈다)
+    el('runJumpHint').classList.toggle('hidden', !(!me.watching && (b.phase === 'countdown' || (b.phase === 'racing' && b.tick < 7 * HZ))));
+    // 3·2·1 과 GO! 가 떠 있는 동안에는 안내를 숫자 아래로 내린다(R55 P2-P2-1: 375×667 에서 숫자의 71% 가 안내에 가렸다)
+    el('runToast').classList.toggle('below-big', !!big.textContent && big.className === 'run-big');
     // 카운트다운 숫자가 바뀔 때와 출발할 때 한 번씩 소리를 낸다
     if (big.textContent && big.textContent !== bigWas) UI.sound(big.textContent === 'GO!' ? 'go' : 'count');
     // 이름표: 내 토끼에는 항상, 결승한 토끼에는 등수를.

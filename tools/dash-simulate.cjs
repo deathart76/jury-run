@@ -214,6 +214,8 @@ function runAdvance() {
   const def = KMap.get("cloud-launch").advance, course = KCourse.build(def), line = KLine.solve(course);
   // 장애물 줄: 맵이 정한 대로(def.rows). ROWS=on 또는 ROWS=off 를 주면 그쪽으로 돌려 본다
   const rows = process.env.ROWS === "on" ? true : process.env.ROWS === "off" ? false : def.rows !== false;
+  // 봇: 기본은 게임의 봇(쌓인 부스터를 하나씩 쓴다). COMBO=on 이면 시험용 봇(모았다가 이어 써서 겹친다)으로 돌려, 겹쳐 쓰기라는 전략이 얼마나 센지 본다
+  const combo = process.env.COMBO === "on";
   const S = Array.from({ length: 8 }, () => ({
     win: 0, time: 0, fin: 0, stumbles: 0, pits: 0, roads: 0, used: 0, overs: 0, clears: 0, picks: 0, short: 0, forks: 0, rank: 0, fast: 0, slow: 0
   }));
@@ -226,7 +228,7 @@ function runAdvance() {
     for (let i = 7; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [grades[i], grades[j]] = [grades[j], grades[i]]; }
     const players = grades.map((g, i) => ({ id: "b" + i, grade: g, assist: ABots.ASSIST[g] }));
     const race = Adv.createRace({ seed, course, line, players, rows });
-    const control = ABots.createController(seed, players, race);
+    const control = ABots.createController(seed, players, race, { combo });
     // 발판을 밟은 수는 상태에 적지 않는다. 틱마다 나오는 사건(pad)으로 센다
     const trod = {};
     while (race.phase !== "finished") for (const e of race.step(control.inputs())) if (e.type === "pad") { const q = trod[e.id] || (trod[e.id] = [0, 0]); q[e.kind === "fast" ? 0 : 1]++; }
@@ -250,7 +252,7 @@ function runAdvance() {
     });
   }
   const f = (v, n) => v.toFixed(n === undefined ? 2 : n).padStart(7);
-  console.log("advance 시뮬레이션: " + count + "판, 줄 " + Adv.layout(course, 1, { rows }).rowCount + "개(시드 1)·발판 " + course.pads + "개, " + ((Date.now() - started) / 1000).toFixed(1) + "초");
+  console.log("advance 시뮬레이션: " + count + "판, " + (combo ? "시험용 봇(부스터를 모아 이어 쓴다)" : "게임의 봇") + ", 줄 " + Adv.layout(course, 1, { rows }).rowCount + "개(시드 1)·발판 " + course.pads + "개, " + ((Date.now() - started) / 1000).toFixed(1) + "초");
   console.log("등급 |  승률% | 평균순위 | 도착(초) | 넘어짐 | 구덩이 | 길밖 | 부스터 | 뛰어넘음 | 통과 | 아이템 | 짧은길% | 가속판 | 감속판");
   S.forEach((s, g) => console.log("  " + g + "  |" + f(s.win / count * 100, 1) + " |" + f(s.rank / count) + "  |" + f(s.fin ? s.time / s.fin : 0) + "  |" +
     f(s.stumbles / count) + " |" + f(s.pits / count) + " |" + f(s.roads / count) + " |" + f(s.used / count) + " |" + f(s.overs / count) + "   |" +
