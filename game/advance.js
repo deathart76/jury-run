@@ -20,7 +20,7 @@
   const ITEM = { shield: '방울', candy: '사탕', rocket: '로켓' };
   const ASSIST = ['길잡이 끔', '길잡이 약하게', '길잡이 켬'];
   const PIPS = Array.from({ length: Adv.BOOST.max + 1 }, (_, n) => '●'.repeat(n) + '○'.repeat(Adv.BOOST.max - n));   // 모아 둔 부스터의 수: 찬 점과 빈 점
-  const SOUND = { jump: 'jump', land: 'land', pitFall: 'fall', fall: 'fall', respawn: 'respawn', pickup: 'pickup', block: 'block', boost: 'dash', startBoost: 'dash', charge: 'deck', stumble: 'trip', finish: 'finish' };
+  const SOUND = { jump: 'jump', land: 'land', pitFall: 'fall', fall: 'fall', respawn: 'respawn', pickup: 'pickup', block: 'block', boost: 'dash', startBoost: 'dash', charge: 'deck', stumble: 'trip', finish: 'finish', shoulder: 'shoulder' };
   const SEND_EVERY = 3;        // 방장이 상태를 보내는 간격(틱)
   const WIN_GRACE = 20000;     // 우승자가 정해진 뒤 나머지를 기다리는 시간(ms)
   const cam = { back: 5.8, up: 3.1, ahead: 9, lookUp: 1.0, fov: 62 };
@@ -313,7 +313,7 @@
 
     const players = request.players, mine = players.findIndex((p) => p.id === request.self);   // 관전이면 -1
     const course = Course.build(map.advance), line = Line.solve(course);
-    const race = Adv.createRace({ seed: request.seed, course, line, rows: map.advance.rows !== false, players: players.map((p) => ({ id: p.id, assist: p.bot ? Bots.ASSIST[gradeOf(p)] : 2 })), history: !!net && !guest });
+    const race = Adv.createRace({ seed: request.seed, course, line, rows: map.advance.rows !== false, bump: map.advance.bump !== false, players: players.map((p) => ({ id: p.id, assist: p.bot ? Bots.ASSIST[gradeOf(p)] : 2 })), history: !!net });   // 보관(history): 방장은 늦은 입력을 되돌리는 데, 참가자는 받은 상태를 이어 계산할 때 내 토끼의 그 틱 자리를 찾는 데 쓴다
     const bots = players.filter((p) => p.bot);
     const control = !guest && bots.length ? Bots.createController(request.seed, bots.map((p) => ({ id: p.id, grade: gradeOf(p) })), race) : null;
     const view = build(course, race, map);
@@ -350,7 +350,7 @@
       waitGo: !!net, acc: 0, last: performance.now(), psi: 0, over: false, shown: false, winAt: 0, out: [], sentAt: -99,
       held: false, boost: false, steer: 0, useItem: false, tapJump: false, tapBoost: false, sent: -1, sentTick: -9999, log: new Array(128).fill(null), lastInput: Adv.cleanInput(null),
       toast: null, count: 99, zone: '', exitArmed: 0, inputs: {}, spread: new Array(players.length).fill(0),
-      bare: map.advance.rows === false, padSeen: {}, overSeen: false, heard: {},
+      bare: map.advance.rows === false, padSeen: {}, overSeen: false, heard: {}, bumpSeen: false, bumpAt: 0,
       one: [null], seen: new Set(), pickRows: new Array(course.ids.length).fill(0), sky: [0, 0, 0], speedOn: false, scrapeOn: false
     };
     clearFx();
@@ -450,6 +450,12 @@
         UI.sound(e.kind === 'fast' ? 'tramp' : 'shoulder');
         if (!G.padSeen[e.kind]) { G.padSeen[e.kind] = true; toast(e.kind === 'fast' ? '가속 발판 — 밟으면 잠깐 빨라져요. 부스터를 쓰는 중이면 겹쳐요' : '감속 발판 — 밟는 동안 느려져요. 비키거나 뛰어넘어요', 3); }
       }
+      if (e.type === 'shoulder') {
+        // 다른 토끼와 부딪혀 옆으로 밀렸다: 소리는 위의 표가 낸다. 화면은 잇달아 부딪혀도 1.5초에 한 번만 흔들고, 그 판에서 처음일 때만 글로 알린다
+        const at = performance.now();
+        if (at - G.bumpAt > 1500) { G.bumpAt = at; bump(); }
+        if (!G.bumpSeen) { G.bumpSeen = true; toast('다른 토끼와 부딪히면 서로 옆으로 밀려요', 2); }
+      }
       if (e.type === 'stumble' || e.type === 'pitFall' || e.type === 'fall') bump();
       if (e.type === 'stumble') toast(e.kind === 'arch' ? '가로대에 머리를 찧었어요 — 가로대 밑에서는 뛰지 않아요' : e.kind === 'wall' ? '벽에 걸렸어요 — 꾹 눌러 높이 뛰거나 옆으로 비켜요' : '울타리에 걸렸어요 — 뛰어넘거나 빈 칸으로 비켜요');
       else if (e.type === 'pitFall') toast('구덩이에 빠졌어요 — 꾹 눌러 건너거나 옆으로 비켜요');
@@ -497,7 +503,7 @@
   function draw(G, now, k, dt) {
     const race = G.race, n = G.actors.length, w = canvas.clientWidth, h = canvas.clientHeight;
     const focus = G.mine >= 0 ? G.mine : (race.order.length ? race.order[0].ext.i : 0);   // 관전은 선두를 따라 본다
-    // 차끼리는 서로 막지 않는다. 겹쳐 달리는 토끼는 화면에서만 옆으로 조금 벌려 그린다(규칙의 자리는 그대로다. 내 토끼는 옮기지 않는다)
+    // 토끼끼리는 부딪혀 옆으로 밀려나지만(규칙) 빠르게 스쳐 지나갈 때는 잠깐 겹친다. 그렇게 겹친 토끼는 화면에서만 옆으로 조금 벌려 그린다(규칙의 자리는 그대로다. 내 토끼는 옮기지 않는다)
     const want = G.spread;
     want.fill(0);
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {

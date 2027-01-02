@@ -1,21 +1,22 @@
 // Jury Run! advance 모드의 규칙 (작업 순서 18단계, advance-plan.md 4부).
-// 좌우 조작이 들어가는 레이싱이다. 길은 kart/course.js 의 길 그래프이고, 토끼의 움직임은 kart/drive.js·boost.js·pack.js 가 돌린다.
+// 좌우 조작이 들어가는 레이싱이다. 길은 kart/course.js 의 길 그래프이고, 토끼의 움직임은 kart/drive.js·boost.js·pack.js·bump.js 가 돌린다.
 // 이 파일은 그 위에 Jury Run! 의 점프·장애물·구덩이·흐름·아이템을 얹는다. 기본 경기(core/dash.js 의 Race)는 건드리지 않는다.
 // core/dash.js 에서는 함수와 값으로 떼어 쓸 수 있는 것만 가져다 쓴다: RULES 의 수치, 장애물 모양(makeObstacle), 걸림 판정(hitPart), 점프 궤적(arc).
 // 화면·소리·네트워크를 모른다. 시드와 입력만 받아 고정 60Hz 로 돈다. 난수는 시드에서만 나온다.
 //
 // 발판(가속·감속)은 맵이 정한 자리에 깔린 바닥이다(kart/course.js 의 pads). 밟았을 때의 효과는 이 파일이 정한다.
 // 첫 구현에서 옮기지 않은 것(기본 경기에만 있다): 공격 아이템(바나나·코코넛·팽이·건전지·폭탄·솜사탕)과 방해물(유성·돌진 등),
-// 풍선·주사위, 푸딩·말뚝·고리·창틀·터널, 지형 구간, 어깨싸움, 분노, 레인별 난이도.
+// 풍선·주사위, 푸딩·말뚝·고리·창틀·터널, 지형 구간, 분노, 레인별 난이도. 기본 경기의 어깨싸움 규칙(앞지르는 순간·공유구역의 밀림)도 옮기지 않았다.
+// 토끼끼리는 부딪힌다(2027-01-02 사용자): 앞뒤로 가깝고 옆으로 겹치면 서로 옆으로 밀려난다(kart/bump.js. 앞으로 가는 속도는 잃지 않는다).
 // 브라우저에서는 전역 DashAdvance, Node 에서는 module.exports.
 (function (root, factory) {
   const node = typeof module === "object" && module.exports;
   const api = node
-    ? factory(require("../base/sim.js"), require("./dash.js"), require("../kart/course.js"), require("../kart/drive.js"), require("../kart/boost.js"), require("../kart/pack.js"), require("../kart/line.js"), require("../kart/netinput.js"))
-    : factory(root.JuryBase, root.DashCore, root.KartCourse, root.KartDrive, root.KartBoost, root.KartPack, root.KartLine, root.KartNetInput);
+    ? factory(require("../base/sim.js"), require("./dash.js"), require("../kart/course.js"), require("../kart/drive.js"), require("../kart/boost.js"), require("../kart/pack.js"), require("../kart/line.js"), require("../kart/netinput.js"), require("../kart/bump.js"))
+    : factory(root.JuryBase, root.DashCore, root.KartCourse, root.KartDrive, root.KartBoost, root.KartPack, root.KartLine, root.KartNetInput, root.KartBump);
   if (node) module.exports = api;
   if (root) root.DashAdvance = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Base, Core, Course, Drive, Boost, Pack, Line, NetInput) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Base, Core, Course, Drive, Boost, Pack, Line, NetInput, Bump) {
   "use strict";
 
   const { RULES, DT, HZ, ticks } = Core;
@@ -71,6 +72,17 @@
     draftAfter: 1.5,
     draftLen: 6,
     draftWide: 0.8,
+    // 토끼끼리의 충돌(2027-01-02 사용자: "카트 모드도 충돌 자체는 할 수 있게"): 앞뒤로 bumpLong, 옆으로 bumpWide 안에 든 둘은 서로 옆으로 밀려난다(kart/bump.js).
+    // 앞으로 가는 속도는 잃지 않는다. 밀려서는 길 가장자리 bumpGuard 안쪽으로 들어가지 않는다(밀려서 난간을 긁거나 떨어지지 않는다). 경기를 만들 때 bump: false 를 주면 끈다
+    // 값(2027-01-02, 봇 여덟 1,000판씩): 폭 0.8·앞선 쪽 몫 0.3 에서는 게임의 봇 최상위가 14.6%, 모아 쓰는 시험용 봇의 아래 세 등급이 6.0~6.6% 였다.
+    // 폭을 몸의 폭(0.6m)에 가깝게 줄이고 앞선 쪽이 길을 더 지키게 하자 15.3%(모든 등급 10.7% 이상), 7.2~9.1% 가 됐다
+    bumpWide: 0.7,
+    bumpLong: 1.2,
+    bumpRate: 6,                  // 밀려나는 빠르기의 상한(m/s). 끝까지 꺾은 조향의 옆 속도(14m/s 에서 4.4m/s)보다 커야 몸으로 밀고 들어가지 못한다
+    bumpLead: 0.45,               // 앞선 쪽이 덜 밀리는 정도(kart/bump.js 의 lead. 0.5 면 bumpLong 만큼 앞선 토끼는 밀리지 않는다)
+    bumpGuard: 0.3,
+    bumpFeel: 0.02,               // 한 틱에 이만큼(m) 넘게 밀리면 부딪혔다고 알린다(사건 shoulder)
+    bumpWait: ticks(0.5),         // 그 알림을 다시 내기까지의 간격(틱)
     // 발판(2027-01-02 사용자 요청): 발이 닿아 있을 때만 받는다. 뛰어넘거나 로켓으로 나는 동안은 받지 않는다
     padBoost: 1.2,                // 가속 발판: 밟으면 이만큼(초) 부스터 하나가 돈다. 쓰고 있던 부스터와 겹친다(겹친 동안 더 빠르다). 0.9 에서 올렸다(2027-01-02 1,000판: 잘 밟는 쪽이 앞서게)
     padSlow: 8,                   // 감속 발판: 밟는 순간 이 속도(m/s)로 떨어지고, 밟고 있는 동안 넘지 못한다. 부스터 중에도 느리다(비키거나 뛰어넘어야 한다)
@@ -90,6 +102,10 @@
   // 부스터 손잡이: kart/boost.js 의 쿨타임 부스터(하나가 준비될 뿐인 것)는 쓰지 않는다(cooldown 0). 쌓이는 충전은 이 파일이 한다(advance 의 charge)
   const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: 0, time: ADV.boostTime, max: ADV.boostMax }));
   const PACK = Object.freeze(Object.assign({}, Pack.TUNE, { draftLen: ADV.draftLen, draftWide: ADV.draftWide }));
+  const BUMP = Object.freeze(Object.assign({}, Bump.TUNE, { wide: ADV.bumpWide, long: ADV.bumpLong, rate: ADV.bumpRate, lead: ADV.bumpLead, guard: ADV.bumpGuard }));
+  // 부딪히는 토끼: 달리고 있는 토끼. 몸을 기둥으로 보아 높이는 따지지 않는다(뛰어오른 토끼도 옆의 토끼와 서로 밀린다).
+  // 결승한 토끼, 떨어져 복귀를 기다리는 토끼, 출발을 놓쳐 멈춘 토끼, 로켓으로 나는(내려앉는) 토끼는 지나쳐 간다
+  const SOLID = car => !car.done && !(car.fallT > 0) && !(car.stall > 0) && !(car.ext.rocketT > 0) && !car.ext.glide;
   const PHASES = ["countdown", "racing", "finished"];
 
   // 짧은 점프의 꼭대기와, 늦게 뗀 짧은 점프가 그보다 높아지지 않게 누르는 속도(core/dash.js 의 lateCutSpeed 와 같은 식)
@@ -178,6 +194,7 @@
     o1: 0, o2: 0, o3: 0, o4: 0,   // 받은 부스터마다의 남은 시간(초). 긴 것부터 넷까지. 0 보다 큰 칸의 수가 지금 겹친 수다(car.boostT 는 o1 과 같다)
     charge: 0,                    // 다음 부스터가 쌓이기까지의 진행(0~1)
     ri: 0, bi: 0, dirty: false, faced: false,
+    hitT: 0,                      // 부딪힘을 다시 알리기까지 남은 틱(알림에만 쓴다. 보내지 않는다)
     clears: 0, overs: 0, stumbles: 0, pits: 0, roads: 0, used: 0, picks: 0, route: ""
   });
 
@@ -244,13 +261,15 @@
   // ───────────────────────── 경기 ─────────────────────────
 
   class Race {
-    // options: { seed, course(KartCourse.build 의 결과), players: [{ id, assist(0 끔 · 1 약하게 · 2 켬) }], line, layout, rows(false 면 장애물 줄 없이), history(늦은 입력을 되돌려 인정할 것인가) }
+    // options: { seed, course(KartCourse.build 의 결과), players: [{ id, assist(0 끔 · 1 약하게 · 2 켬) }], line, layout, rows(false 면 장애물 줄 없이), bump(false 면 토끼끼리 부딪히지 않는다),
+    //            history(토끼마다 최근 상태를 보관할 것인가: 방장은 늦은 입력을 되돌려 인정하는 데, 참가자는 받은 상태를 이어 계산할 때 내 토끼의 그 틱 자리를 찾는 데 쓴다) }
     constructor(options) {
       const o = options || {};
       this.seed = o.seed >>> 0;
       this.course = o.course;
       this.line = o.line || Line.solve(this.course);
       this.bare = o.rows === false;   // 장애물 줄이 없는 맵(순수 주행): 흐름을 벌 곳이 없으므로 늘 가득인 것으로 치고, 막을 것이 없는 방울은 사탕으로 바꿔 준다
+      this.bump = o.bump !== false;   // 토끼끼리 부딪히는가
       this.layout = o.layout || layout(this.course, this.seed, { rows: o.rows });
       this.rows = this.layout.rows;
       this.boxes = this.layout.boxes;
@@ -262,13 +281,17 @@
         return { id: p.id, index: i, car };
       });
       this.cars = this.runners.map(r => r.car);
+      this.shove = this.runners.map(() => 0);                        // 토끼마다 이번 틱에 받을 옆 밀림(m)
+      this.hits = this.runners.map(() => ({ by: null, push: 0 }));   // 그 밀림을 준 토끼(알림에 쓴다)
+      this.past = [];                                                // 되돌리거나 이어 계산할 때 쓰는 "그 틱의 토끼들"(다시 쓰는 목록)
       this.byId = new Map(this.runners.map(r => [r.id, r]));
       this.order = [];
       this.lead = null;   // 되돌려 다시 계산하는 동안에만 값이 있다: 그 틱의 선두가 지나온 몫
       this.tick = -ticks(ADV.countdown);   // 출발 신호가 0 이다. 카운트다운 동안은 음수
       this.phase = "countdown";
       this.winner = null;
-      this.hist = o.history ? this.runners.map(() => NetInput.history(ADV.lateTicks + 4)) : null;
+      // 보관 길이: 방장은 되돌리는 창(lateTicks)만큼, 참가자는 받은 상태를 이어 계산하는 한도(adoptMax)만큼 쓴다. 긴 쪽에 맞춘다
+      this.hist = o.history ? this.runners.map(() => NetInput.history(Math.max(ADV.lateTicks, ADV.adoptMax) + 4)) : null;
       this.inputs = this.runners.map(() => NONE);   // 토끼마다 지금 쓰는 입력. step 에 주지 않은 토끼는 마지막 입력이 이어진다(방 경기의 참가자)
       this.acks = this.runners.map(() => -9999);    // 방 경기: 토끼마다 마지막으로 반영한 입력의 틱(참가자가 자기 예측을 맞출 때 본다)
       this.ev = [];
@@ -342,10 +365,12 @@
         return ev;
       }
       Pack.rank(this.cars, this.course, this.order);
+      // 부딪힘: 토끼마다 이번 틱에 받을 옆 밀림을, 틱을 돌리기 전의 자리로 먼저 정해 둔다(어느 토끼부터 돌려도 같다)
+      if (this.bump) Bump.all(this.cars, this.course, BUMP, SOLID, this.shove, this.hits);
       for (const r of this.runners) {
         const inp = this.inputs[r.index];
         if (this.hist) this.hist[r.index].push(t, Drive.copy(r.car), inp);
-        this.advance(r, inp, t, ev);
+        this.advance(r, inp, t, ev, this.bump ? this.shove[r.index] : 0, this.hits[r.index].by);
       }
       this.tick = t + 1;
       this.settle(ev);
@@ -369,7 +394,8 @@
     }
 
     // 토끼 한 마리의 한 틱. 다른 토끼의 상태를 바꾸지 않는다(그래서 한 마리만 되돌려 다시 계산할 수 있다).
-    advance(r, inp, t, ev) {
+    // push 는 이번 틱에 다른 토끼에게서 받는 옆 밀림(m. 부르는 쪽이 그 틱을 돌리기 전의 자리로 정해 넘긴다), by 는 가장 세게 민 토끼(알림에 쓴다).
+    advance(r, inp, t, ev, push, by) {
       const car = r.car, x = car.ext;
       if (car.done) return;
       const jumpPress = inp.jump && !x.jHeld, itemPress = inp.item && !x.iHeld, boostPress = inp.boost && !x.bHeld;
@@ -385,6 +411,7 @@
       if (x.stumbleT > 0) x.stumbleT -= 1;
       if (x.shieldT > 0) x.shieldT -= 1;
       if (x.guardT > 0) x.guardT -= 1;
+      if (x.hitT > 0) x.hitT -= 1;
       if (x.o1 > 0) { x.o1 = Math.max(0, x.o1 - DT); x.o2 = Math.max(0, x.o2 - DT); x.o3 = Math.max(0, x.o3 - DT); x.o4 = Math.max(0, x.o4 - DT); }
       // 충전: 시간이 지나면 부스터가 하나씩 쌓인다. 빠르기는 지금 순위를 따른다(뒤처질수록 빠르다). 가득 들었으면 멈춘다
       if (car.stored >= BOOST.max) x.charge = 0;
@@ -434,7 +461,13 @@
       if (car.boostT <= 0) { x.o1 = 0; x.o2 = 0; x.o3 = 0; x.o4 = 0; }
       else if (tune === DRIVE) { const level = stackLevel(x); if (level >= 2) tune = OVERS[level - 2]; }
       const before = car.edge;
-      const what = Drive.step(car, { steer, drift: b === 2 && !x.air }, this.course, this.env, tune);
+      // 부딪힘: 받은 밀림만큼 옆으로 옮겨진다(kart/drive.js 가 이동에 더한다). 느낄 만큼 밀렸으면 알린다(bumpWait 마다 한 번)
+      if (push && Math.abs(push) >= ADV.bumpFeel && x.hitT <= 0) {
+        x.hitT = ADV.bumpWait;
+        const other = by ? this.runners[by.ext.i].id : null;
+        this.emit(ev, "shoulder", r, t, { ref: other, by: other, side: push > 0 ? 1 : -1 });
+      }
+      const what = Drive.step(car, { steer, drift: b === 2 && !x.air, push: push || 0 }, this.course, this.env, tune);
       if (what === "fall") { this.emit(ev, "fall", r, t, {}); return; }
       if (car.fallT > 0) return;
       if (wasFalling) this.emit(ev, "respawn", r, t, {});
@@ -563,7 +596,7 @@
       const temp = { id: r.id, index: i, car: null };
       const car = NetInput.replay(hist, from, now, () => inp, Drive.copy, (c, input, k) => {
         c.rank = this.rankAt(i, c, k); temp.car = c; this.cars[i] = c;
-        this.advance(temp, input, k, null);
+        this.advance(temp, input, k, null, this.bump ? this.shoveAt(i, c, k) : 0, null);
         c.prog = Course.progress(this.course, c);   // 다음 틱의 보관분에 지금 자리의 진행 값이 실린다(옛 값에 멈추면 거듭 되돌릴수록 순위와 선두와의 거리가 틀어진다)
       });
       this.lead = null;
@@ -592,6 +625,15 @@
       return rank;
     }
 
+    // 되돌려 다시 계산하는 토끼가 그 틱에 받는 옆 밀림: 다른 토끼들의 보관된 자리(그 틱을 돌리기 전)로 정한다. 제때 계산할 때와 같은 셈이다(kart/bump.js).
+    // 다른 토끼들이 그동안 받은 밀림은 그대로 둔다(그 토끼들은 다시 계산하지 않는다). 그래서 부딪힌 채로 늦게 닿은 입력은 제때 계산한 것과 옆 자리가 조금 다를 수 있다
+    shoveAt(i, car, tick) {
+      const list = this.past;
+      list.length = 0;
+      for (let j = 0; j < this.runners.length; j++) { const o = j === i ? null : this.hist[j].car(tick); if (o) list.push(o); }
+      return Bump.shove(car, list, this.course, BUMP, SOLID, null);
+    }
+
     // 선두와의 거리(초): 되돌려 다시 계산하는 동안에는 그 틱의 선두(rankAt 이 적어 둔 것)와 견준다
     gapOf(car) { return this.lead === null ? Pack.gapToLeader(car, this.order) : Math.max(0, this.lead - car.prog); }
 
@@ -600,7 +642,7 @@
       return { t: this.tick, ph: PHASES.indexOf(this.phase), w: this.winner, c: this.runners.map(r => packCar(r.car, this.course)), a: this.acks.slice(), i: this.inputs.map(packInput) };
     }
 
-    // 참가자 쪽: 방장이 보낸 상태를 받아들인다. 받은 틱부터 내 지금 틱까지는 그 토끼의 마지막 입력으로 이어 계산한다(남의 토끼를 늦춰 그리지 않고 조금 앞을 내다본다).
+    // 참가자 쪽: 방장이 보낸 상태를 받아들인다. 받은 틱부터 내 지금 틱까지는 토끼마다 마지막 입력으로 이어 계산한다(남의 토끼를 늦춰 그리지 않고 조금 앞을 내다본다).
     // 내 토끼(selfId)는 keepSelf 가 참이면 받지 않는다: 방장이 아직 모르는 내 입력이 있어 내 쪽 계산이 더 맞을 때다. 받을 때는 inputAt(틱)이 준 내 입력으로 이어 계산한다.
     adopt(snap, selfId, keepSelf, inputAt) {
       if (!snap || !Number.isInteger(snap.t) || !Array.isArray(snap.c) || snap.c.length !== this.runners.length || !PHASES[snap.ph]) return false;
@@ -608,12 +650,24 @@
       if (snap.t > now || now - snap.t > ADV.adoptMax) { now = this.tick = snap.t; keep = false; }
       this.phase = PHASES[snap.ph] === "finished" ? "finished" : now < 0 ? "countdown" : "racing";
       this.winner = this.byId.has(snap.w) ? snap.w : null;
+      const got = [];
       for (const r of this.runners) {
         const mine = r.id === selfId;
         if (mine && keep) continue;
         if (!unpackCar(snap.c[r.index], r.car, this.course)) continue;
         if (!mine && Array.isArray(snap.i)) this.inputs[r.index] = unpackInput(snap.i[r.index]);
-        for (let k = Math.max(0, snap.t); k < now; k++) this.advance(r, mine && inputAt ? cleanInput(inputAt(k)) : this.inputs[r.index], k, null);
+        got.push(r);
+      }
+      // 받은 토끼들을 받은 틱부터 지금 틱까지 한 틱씩 함께 이어 계산한다: 토끼끼리 부딪히므로 같은 틱의 자리끼리 견줘야 한다.
+      // 받지 않은 토끼(내 토끼)는 그 틱의 보관된 자리로 견준다. 보관이 없는 틱에는 그 토끼와 견주지 않는다(지금 자리는 몇 m 앞이라, 그 자리에 있던 남의 토끼가 엉뚱하게 밀린다)
+      const view = this.past;
+      for (let k = Math.max(0, snap.t); k < now; k++) {
+        if (this.bump) {
+          view.length = 0;
+          for (const r of this.runners) view.push(got.includes(r) ? r.car : this.hist ? this.hist[r.index].car(k) : null);
+          for (const r of got) this.shove[r.index] = Bump.shove(r.car, view, this.course, BUMP, SOLID, null);
+        }
+        for (const r of got) this.advance(r, r.id === selfId && inputAt ? cleanInput(inputAt(k)) : this.inputs[r.index], k, null, this.bump ? this.shove[r.index] : 0, null);
       }
       if (Array.isArray(snap.a) && snap.a.length === this.acks.length) this.acks = snap.a.slice();
       Pack.rank(this.cars, this.course, this.order);
@@ -628,5 +682,5 @@
 
   function createRace(options) { return new Race(options); }
 
-  return Object.freeze({ RULES: ADV, DRIVE, FLY, BOOST, PHASES, stackLevel, layout, rowParts, createRace, cleanInput, packInput, unpackInput, packCar, unpackCar });
+  return Object.freeze({ RULES: ADV, DRIVE, FLY, BOOST, BUMP, PHASES, stackLevel, layout, rowParts, createRace, cleanInput, packInput, unpackInput, packCar, unpackCar });
 });

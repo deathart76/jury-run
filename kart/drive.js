@@ -1,6 +1,7 @@
 // 차 한 대의 한 틱 (advance-plan.md 2.2·2.4절, 3부).
 //
 // 가속은 언제나 자동이다. 입력은 조향(-1~+1)과 미끄러지기 여부뿐이다(부스터 키의 해석은 boost.js 가 한다).
+// 다른 차와 부딪혀 받는 옆 밀림은 bump.js 가 틱마다 정하고, 이 모듈은 넘겨받은 만큼(input.push) 옆으로 옮길 뿐이다.
 // 범용 물리 엔진을 쓰지 않는다. 차의 상태는 숫자 몇 개이고, 같은 상태와 같은 입력이면 어느 기기에서나 같은 결과가 나온다(난수를 쓰지 않는다).
 //
 // 한 틱의 이동(theta 는 가운데 선에 대한 차의 방향 각, k 는 굽은 정도):
@@ -62,7 +63,7 @@
   }
   function copy(car) { return Object.assign({}, car, { ext: Object.assign({}, car.ext) }); }
 
-  // 한 틱을 돌린다. input = { steer: -1~+1, drift: 미끄러지기를 시도하는가 }.
+  // 한 틱을 돌린다. input = { steer: -1~+1, drift: 미끄러지기를 시도하는가, push: 이번 틱에 밖에서 받는 옆 밀림(m. 오른쪽이 양수. 선택) }.
   // 돌려주는 값: "left" | "right" | "next" | "finish"(course.advance 의 것) | "fall"(길 밖으로 떨어짐) | null
   function step(car, input, course, env, tune) {
     const P = tune || TUNE, DT = P.dt;
@@ -112,6 +113,7 @@
     // 이동: 바깥 밀림은 굽는 쪽의 반대로 작용한다
     const slip = -k * car.v * car.v * P.slipK * (assist === 2 ? P.assistSlip : 1) * (car.drifting ? P.driftSlip : 1);
     let dd = (car.v * Math.sin(car.theta) + slip) * DT;
+    if (input && input.push) dd += input.push;   // 다른 차와 부딪혀 받은 밀림(bump.js)
     // 길잡이(켬): 갈림 예고 구간에서는 긴 길 쪽으로 옮겨 준다. 짧은 길로 들어가지 않는다
     if (assist === 2 && here.fork >= 0) {
       const side = here.fork === 0 ? -1 : 1;

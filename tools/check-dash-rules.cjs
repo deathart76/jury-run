@@ -2634,6 +2634,221 @@ function botRace(seed, options) {
       heldFor.join("") === "11111111111000" && bots[0].memo.cap === Adv.BOOST.max && (bots[0].memo.minHold - 1) * DT > Adv.BOOST.tap, { heldFor: heldFor.join(""), cap: bots[0].memo.cap, minHold: bots[0].memo.minHold });
   }
 
+  // 20. 토끼끼리의 충돌(2027-01-02 사용자: "카트 모드도 충돌 자체는 할 수 있게"): 앞뒤로 가깝고 옆으로 겹친 둘은 서로 옆으로 밀려난다(kart/bump.js).
+  //     앞으로 가는 속도는 잃지 않고, 밀려서는 길 가장자리로 들어가지 않는다. 밀림은 그 틱을 돌리기 전의 자리로 정하므로
+  //     늦은 입력을 되돌릴 때도, 참가자가 받은 상태를 이어 계산할 때도 같은 셈을 한다.
+  {
+    const KBump = require("../kart/bump.js");
+    const W = 9.6, NARROW = 3;
+    // 곧은 길 둘을 이은 시험용 코스: 난간이 있는 넓은 길(a) 뒤에 난간이 없는 좁은 길(z). 줄·발판이 없어 부딪힘만 본다
+    const flat = KCourse.build({ start: "a", edges: { a: { segs: [{ len: 300, w: W }], to: "z" }, z: { segs: [{ len: 300, w: NARROW, rail: false }], to: null } } });
+    const flatLine = KLine.solve(flat), V = Adv.DRIVE.cruise, B = Adv.BUMP, ids = ["a", "b"];
+    const duo = (options, order) => {
+      const r = Adv.createRace(Object.assign({ seed: 5, course: flat, line: flatLine, rows: false, players: (order || ids).map(id => ({ id, assist: 0 })) }, options));
+      while (r.phase !== "racing") r.step({});
+      return r;
+    };
+    const carOf = (r, id) => r.byId.get(id).car;
+    const put = (r, id, edge, s, d) => { const c = carOf(r, id); c.edge = edge; c.s = s; c.d = d; c.v = V; c.theta = 0; return c; };
+    const run = (r, n, inputs) => { const ev = []; for (let i = 0; i < n; i++) for (const e of r.step(inputs ? inputs(i) : {})) ev.push(e); return ev; };
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+
+    // 나란히 겹친 둘: 반씩 밀려 bumpWide 만큼 벌어진다. 앞으로 간 거리와 속도는 부딪히지 않는 경기와 같다. 둘 다 서로를 알림으로 받는다
+    {
+      const on = duo(), off = duo({ bump: false });
+      for (const r of [on, off]) { put(r, "a", "a", 20, -0.1); put(r, "b", "a", 20, 0.1); }
+      const ev = run(on, 40).filter(e => e.type === "shoulder");
+      run(off, 40);
+      const a = carOf(on, "a"), b = carOf(on, "b"), a0 = carOf(off, "a"), b0 = carOf(off, "b");
+      check("advance: 나란히 겹친 두 토끼는 서로 반씩 옆으로 밀려 벌어지고, 부딪히지 않는 경기에서는 겹친 채 간다",
+        near(b.d - a.d, B.wide, 1e-9) && near(a.d + b.d, 0, 1e-9) && near(b0.d - a0.d, 0.2, 1e-9), { on: [a.d, b.d], off: [a0.d, b0.d] });
+      check("advance: 부딪혀도 앞으로 가는 속도는 잃지 않는다(나아간 거리와 속도가 부딪히지 않는 경기와 같다)",
+        a.s === a0.s && b.s === b0.s && a.v === a0.v && b.v === b0.v && a.s > 28, { s: [a.s, a0.s], v: [a.v, a0.v] });
+      check("advance: 부딪힌 둘은 서로를 알림으로 받고, bumpWait 안에는 다시 알리지 않는다",
+        ev.length === 2 && ev.some(e => e.id === "a" && e.by === "b" && e.side === -1) && ev.some(e => e.id === "b" && e.by === "a" && e.side === 1), ev);
+      // 간격이 지난 뒤 다시 겹치면 다시 알린다. 살짝 스친 것(한 틱에 bumpFeel 미만으로 밀린 것)은 밀리기는 해도 알리지 않는다
+      put(on, "a", "a", 60, -0.1); put(on, "b", "a", 60, 0.1);
+      const again = run(on, 5).filter(e => e.type === "shoulder").length;
+      const graze = duo();
+      put(graze, "a", "a", 20, -(B.wide / 2 - 0.01)); put(graze, "b", "a", 20, B.wide / 2 - 0.01);   // 2cm 겹친다(한 틱에 1cm 씩 밀린다)
+      const soft = run(graze, 30).filter(e => e.type === "shoulder").length, grazed = carOf(graze, "b").d - carOf(graze, "a").d;
+      check("advance: 간격이 지난 뒤 다시 부딪히면 다시 알리고, 살짝 스친 것은 밀리기만 하고 알리지 않는다", again === 2 && soft === 0 && near(grazed, B.wide, 1e-6), { again, soft, grazed });
+    }
+
+    // 앞선 쪽이 덜 밀린다: 0.6m 앞선 a 와 뒤의 b 가 나눠 갖는 몫은 (0.5 - lead·0.6/long) : (0.5 + lead·0.6/long)
+    {
+      const r = duo();
+      put(r, "a", "a", 20.6, -0.1); put(r, "b", "a", 20, 0.1);
+      run(r, 80);
+      const da = Math.abs(carOf(r, "a").d + 0.1), db = Math.abs(carOf(r, "b").d - 0.1), back = 0.5 + B.lead * 0.6 / B.long;
+      check("advance: 앞선 토끼가 덜 밀린다(뒤에서 비집고 들어온 쪽이 더 비킨다)",
+        da > 0.05 && db > da && near(da / db, (1 - back) / back, 1e-6) && near(da + db, B.wide - 0.2, 1e-6), { da, db, want: (1 - back) / back });
+    }
+
+    // 가장자리: 보호 선에 붙은 토끼는 더 밀려 들어가지 않고, 그 몫까지 민 쪽이 밀려난다. 난간이 있는 길과 없는 길 모두
+    {
+      const edgeCase = (edge, width) => {
+        const r = duo(), lim = width / 2 - B.guard, cap = B.rate * B.dt;
+        put(r, "a", edge, 20, lim - 0.3); put(r, "b", edge, 20, lim);
+        const ev = run(r, 3), early = carOf(r, "a").d;   // 상대가 막혀 있어 민 쪽이 제 몫(반)이 아니라 전부를 받는다: 한 틱에 상한만큼씩 물러난다
+        for (const e of run(r, 37)) ev.push(e);
+        const a = carOf(r, "a"), b = carOf(r, "b");
+        return { ok: near(early, lim - 0.3 - 3 * cap, 1e-9) && near(b.d, lim, 1e-9) && near(a.d, lim - B.wide, 1e-9) && !b.scraping && b.v === V && b.falls === 0 && !ev.some(e => e.type === "fall"), early, a: a.d, b: b.d, lim };
+      };
+      const railed = edgeCase("a", W), open = edgeCase("z", NARROW);
+      check("advance: 가장자리에 붙은 토끼는 밀려 들어가지 않고 민 쪽이 밀려난다(밀려서는 난간을 긁지 않는다)", railed.ok, railed);
+      check("advance: 난간 없는 길에서도 밀려서는 떨어지지 않는다", open.ok, open);
+      // 제 조향으로 이미 보호 선을 넘어 가장자리 쪽에 들어가 있는 토끼: 밀려서 더 들어가지도, 거꾸로 끌려 나오지도 않는다(민 쪽이 다 받는다)
+      const deep = (() => {
+        const r = duo(), lim = W / 2 - B.guard;
+        put(r, "a", "a", 20, lim - 0.2); put(r, "b", "a", 20, lim + 0.1);
+        run(r, 40);
+        return { a: carOf(r, "a").d, b: carOf(r, "b").d, ok: near(carOf(r, "b").d, lim + 0.1, 1e-9) && near(carOf(r, "a").d, lim + 0.1 - B.wide, 1e-9) };
+      })();
+      check("advance: 이미 가장자리 쪽에 들어가 있는 토끼는 밀려서 더 들어가지도, 끌려 나오지도 않는다", deep.ok, deep);
+    }
+
+    // 명단의 차례: 밀림을 그 틱을 돌리기 전의 자리로 정하므로, 같은 자리의 두 토끼는 명단의 앞뒤가 바뀌어도 같은 밀림을 받는다
+    {
+      const x = duo(null, ["a", "b"]), y = duo(null, ["b", "a"]);
+      for (const r of [x, y]) { put(r, "a", "a", 20.3, -0.1); put(r, "b", "a", 20, 0.15); }
+      run(x, 30); run(y, 30);
+      const same = id => near(carOf(x, id).d, carOf(y, id).d, 1e-12) && carOf(x, id).s === carOf(y, id).s;
+      check("advance: 명단의 차례를 바꿔도 같은 밀림을 받는다(그 틱을 돌리기 전의 자리로 정한다)", same("a") && same("b") && carOf(x, "a").d < -0.15, { x: [carOf(x, "a").d, carOf(x, "b").d], y: [carOf(y, "a").d, carOf(y, "b").d] });
+    }
+
+    // 지나쳐 가는 토끼: 로켓으로 나는 토끼, 떨어져 복귀를 기다리는 토끼, 결승한 토끼와는 부딪히지 않는다
+    {
+      const through = mark => { const r = duo(); put(r, "a", "a", 20, -0.1); mark(put(r, "b", "a", 20, 0.1)); run(r, 20); return near(carOf(r, "a").d, -0.1, 1e-9); };
+      const seen = {
+        rocket: through(b => { b.ext.rocketT = 90; }), fallen: through(b => { b.fallT = 1; }), done: through(b => { b.done = true; b.finishT = 1; }),
+        landing: through(b => { b.ext.glide = true; b.ext.air = true; b.ext.y = 6; b.ext.vy = 0; }),   // 로켓이 끝나고 내려앉는 중(20틱 안에는 땅에 닿지 않는다)
+        stalled: through(b => { b.stall = 1; })                                                          // 출발을 놓쳐 멈춰 있다
+      };
+      check("advance: 로켓으로 나는(내려앉는) 토끼·떨어진 토끼·결승한 토끼·출발을 놓쳐 멈춘 토끼와는 부딪히지 않는다", seen.rocket && seen.fallen && seen.done && seen.landing && seen.stalled, seen);
+      // 몸은 기둥으로 본다: 뛰어오른 토끼도 옆의 토끼와 서로 밀린다(높이는 따지지 않는다)
+      const jumped = !through(b => { b.ext.air = true; b.ext.y = 1.5; b.ext.vy = 2; b.ext.cut = true; b.ext.airV = V; });
+      check("advance: 뛰어오른 토끼도 옆의 토끼와 서로 밀린다(높이는 따지지 않는다)", jumped, { jumped });
+    }
+
+    // 모듈: 이어진 두 조각(앞 조각의 끝과 다음 조각의 처음)의 차끼리는 부딪히고, 갈라진 두 길의 차끼리는 부딪히지 않는다. 한쪽으로 여럿에게 밀려도 한 틱의 상한을 넘지 않는다
+    {
+      const e = course.edges, R = {}, p = (edge, s, d) => ({ edge, s, d, done: false, fallT: 0, stall: 0 });
+      const tail = p("l1", e.l1.length - 0.3, 0), head = p("b", 0.3, e.l1.join + 0.2);            // l1 의 끝 → b 의 처음(합쳐지며 옆 자리가 join 만큼 옮겨진다)
+      const stem = p("a", e.a.length - 0.3, e.a.forkAt[0]), twig = p("l1", 0.3, 0.2);              // a 의 끝(왼쪽 갈래의 가운데) → l1 의 처음
+      const fwd = KBump.relate(course, tail, head, R) && [R.along, R.side], rev = KBump.relate(course, head, tail, R) && [R.along, R.side];
+      const fork = KBump.relate(course, stem, twig, R) && [R.along, R.side];
+      const joined = !!fwd && !!rev && !!fork && near(fwd[0], 0.6, 1e-9) && near(fwd[1], 0.2, 1e-9) && near(rev[0], -0.6, 1e-9) && near(rev[1], -0.2, 1e-9) && near(fork[0], 0.6, 1e-9) && near(fork[1], 0.2, 1e-9)
+        && KBump.shove(tail, [head], course) < 0 && KBump.shove(head, [tail], course) > 0;
+      const apart = !KBump.relate(course, p("l1", 10, 0), p("s1", 10, 0), R) && !KBump.relate(course, tail, p("s1", e.s1.length - 0.3, 0), R)
+        && KBump.shove(p("l1", 10, 0), [p("s1", 10, 0.1)], course) === 0;
+      check("kart/bump: 이어진 두 조각의 차끼리는 다음 조각의 자리로 옮겨 재고(앞에서 보나 뒤에서 보나 부호만 다르다), 갈라진 두 길의 차끼리는 부딪히지 않는다", joined && apart, { fwd, rev, fork, apart });
+      // 살짝 겹친 둘(상한에 닿지 않는 밀림): 나란하면 겹친 만큼의 반, 상대가 0.6m 앞이면 세기는 (1 - 0.6/long)배이고 뒤쪽인 이쪽의 몫은 (0.5 + lead·0.6/long)이다. long 넘게 떨어지면 밀리지 않는다
+      const T = KBump.TUNE, abreast = KBump.shove(p("b", 20, 0), [p("b", 20, 0.75)], course), behind = KBump.shove(p("b", 20, 0), [p("b", 20.6, 0.75)], course), far = KBump.shove(p("b", 20, 0), [p("b", 20 + T.long + 0.01, 0.75)], course);
+      check("kart/bump: 앞뒤로 멀수록 약하게 밀리고(long 에서 0), 뒤쪽 차가 더 많은 몫을 받는다",
+        near(abreast, -(T.wide - 0.75) / 2, 1e-12) && near(behind / abreast, (1 - 0.6 / T.long) * (0.5 + T.lead * 0.6 / T.long) / 0.5, 1e-9) && far === 0, { abreast, behind, far });
+      const lineup = [KBump.shove(p("b", 20, 0), [p("b", 20.5, 0)], course), KBump.shove(p("b", 20.5, 0), [p("b", 20, 0)], course), KBump.shove(p("b", 20, 0), [p("b", 20, 0)], course)];
+      check("kart/bump: 옆 자리가 꼭 같으면 뒤쪽이 왼쪽으로, 앞쪽이 오른쪽으로 비키고(같은 선을 따라 붙은 둘이 갈라진다), 앞뒤까지 같으면 밀지 않는다", lineup[0] < 0 && lineup[1] > 0 && lineup[2] === 0, lineup);
+      // 갈림 예고 구간의 쐐기: 쐐기에 붙은 차는 가운데 쪽으로 밀려날 자리가 없다. 그 몫까지 민 쪽이 받는다(난간 쪽과 같다)
+      const zone = e.a.length - 1.5, wedgeAt = KCourse.at(course, "a", zone).wedge, pinned = p("a", zone, wedgeAt), pusher = p("a", zone, wedgeAt + 0.3);
+      check("kart/bump: 갈림 쐐기에 붙은 차는 가운데 쪽으로 밀리지 않고, 그 몫까지 민 쪽이 받는다",
+        wedgeAt > 1 && KBump.shove(pinned, [pusher], course) === 0 && near(KBump.shove(pusher, [pinned], course), KBump.TUNE.rate * KBump.TUNE.dt, 1e-12), { wedgeAt, pinned: KBump.shove(pinned, [pusher], course), pusher: KBump.shove(pusher, [pinned], course) });
+      const down = Object.assign(p("b", 20, 0.1), { fallT: 1 }), held = Object.assign(p("b", 20, 0.1), { stall: 0.5 }), over = Object.assign(p("b", 20, 0.1), { done: true });
+      check("kart/bump: 기본으로는 달리고 있는 차끼리만 부딪힌다(떨어진 차·출발을 놓쳐 멈춘 차·결승한 차는 밀지도 밀리지도 않는다)",
+        [down, held, over].every(o => KBump.shove(p("b", 20, 0), [o], course) === 0 && KBump.shove(o, [p("b", 20, 0)], course) === 0) && KBump.shove(p("b", 20, 0), [p("b", 20, 0.1)], course) < 0, null);
+      const crowd = [p("b", 20, 0.1), p("b", 20.1, 0.2), p("b", 19.9, 0.3)], cap = KBump.TUNE.rate * KBump.TUNE.dt, hit = {};
+      const pushed = KBump.shove(p("b", 20, 0), crowd, course, null, null, hit);
+      check("kart/bump: 한쪽으로 여럿에게 밀려도 한 틱에 rate·dt 를 넘지 않고, 가장 세게 민 차를 알려 준다", near(pushed, -cap, 1e-12) && hit.by === crowd[0] && hit.push === pushed, { pushed, cap });
+    }
+
+    // 늦은 입력: 되돌려 다시 계산할 때도 그 틱의 다른 토끼 자리로 밀림을 정한다. 느린 b 를 a 가 스쳐 지나가는 동안(두 토끼의 앞뒤 거리가 틱마다 달라진다)
+    // 같은 입력이 6틱 늦게 다시 닿아 거듭 되돌려도 a 의 자리가 그대로다("지금"의 자리로 재면 어긋난다)
+    const pass = options => {
+      const r = duo(Object.assign({ history: true }, options));
+      put(r, "a", "a", 20, -0.25);
+      const b = put(r, "b", "a", 20 + 1 + (V - Adv.RULES.stumbleSpeed) * 20 / HZ, 0.25);   // 20틱 뒤에 a 가 1m 뒤까지 따라붙는다
+      b.v = Adv.RULES.stumbleSpeed; b.ext.stumbleT = 400;
+      return r;
+    };
+    {
+      const plain = pass(), late = pass(), LAG = 6;
+      let worst = 0, other = 0;
+      for (let t = 0; t < 50; t++) {
+        plain.step({});
+        if (t >= LAG) late.applyLate("a", late.tick - LAG, {});
+        late.step({});
+        worst = Math.max(worst, Math.abs(carOf(plain, "a").d - carOf(late, "a").d), Math.abs(carOf(plain, "a").s - carOf(late, "a").s));
+        other = Math.max(other, Math.abs(carOf(plain, "b").d - carOf(late, "b").d));
+      }
+      const moved = Math.abs(carOf(plain, "a").d + 0.25);
+      check("advance: 늦은 입력을 되돌려 다시 계산할 때도 그 틱의 다른 토끼 자리로 밀림을 정한다(같은 입력이 늦게 다시 닿아도 자리가 그대로다)",
+        moved > 0.1 && worst < 1e-9 && other < 1e-9 && carOf(plain, "a").s > carOf(plain, "b").s, { moved: r4(moved), worst, other });
+    }
+
+    // 부딪힌 채로 조향이 늦게 닿으면: 앞으로 간 거리와 속도는 제때 계산한 것과 같고 옆 자리만 조금 다르다(다른 토끼가 그동안 받은 밀림은 그대로 남는다)
+    {
+      const LAG = 6, N = 70, steerAt = t => ({ steer: t >= 10 && t < 40 ? -1 : 0 });
+      const mk = () => { const r = duo({ history: true }); put(r, "a", "a", 20, -0.45); put(r, "b", "a", 20, 0.45); return r; };
+      const plain = mk(), late = mk(), t0 = late.tick;
+      for (let t = 0; t < N; t++) {
+        plain.step({ b: steerAt(t) });
+        if (t >= LAG) late.applyLate("b", t0 + t - LAG, steerAt(t - LAG));
+        late.step({});
+      }
+      for (let k = N - LAG; k < N; k++) late.applyLate("b", t0 + k, steerAt(k));
+      const diff = (id, key) => Math.abs(carOf(plain, id)[key] - carOf(late, id)[key]);
+      const shoved = -0.45 - carOf(plain, "a").d, side = Math.max(diff("a", "d"), diff("b", "d"));
+      check("advance: 부딪힌 채로 입력이 늦게 닿아도 앞으로 간 거리와 속도는 제때 계산한 것과 같고, 옆 자리만 조금 다르다",
+        shoved > 0.3 && diff("a", "s") < 1e-9 && diff("b", "s") < 1e-9 && diff("a", "v") < 1e-9 && diff("b", "v") < 1e-9 && side < 0.2
+        && carOf(late, "b").d - carOf(late, "a").d > B.wide - 0.05, { shoved: r4(shoved), side: r4(side), gap: r4(carOf(late, "b").d - carOf(late, "a").d) });
+    }
+
+    // 참가자 쪽: 받은 상태를 지금 틱까지 이어 계산할 때도 같은 틱의 자리끼리 부딪힘을 잰다. 내 토끼를 받지 않을 때는 내 토끼의 그 틱 자리(보관분)와 견준다
+    {
+      const host = pass(), guest = pass();
+      let snap = null;
+      for (let t = 0; t < 30; t++) { if (t === 24) snap = host.netState(); host.step({}); guest.step({}); }
+      const close = id => near(carOf(guest, id).d, carOf(host, id).d, 1e-3) && near(carOf(guest, id).s, carOf(host, id).s, 1e-3) && carOf(guest, id).edge === carOf(host, id).edge;
+      const touching = Math.abs(carOf(host, "a").d + 0.25) > 0.05 && Math.abs(carOf(host, "a").s - carOf(host, "b").s) < B.long;
+      carOf(guest, "a").d -= 0.7;                       // 남의 토끼(a)만 어긋나게 해 놓고, 내 토끼(b)는 지킨 채 6틱 전의 상태를 받는다
+      guest.adopt(snap, "b", true, () => ({}));
+      const kept = close("a");
+      carOf(guest, "a").d -= 0.7; carOf(guest, "b").d += 0.5;   // 둘 다 어긋나게 해 놓고 둘 다 받는다
+      guest.adopt(snap, "b", false, () => ({}));
+      const both = close("a") && close("b");
+      check("advance: 참가자가 받은 상태를 이어 계산할 때도 같은 틱의 자리끼리 부딪힘을 잰다(내 토끼를 받지 않으면 내 토끼의 그 틱 자리와 견준다)",
+        touching && kept && both, { touching, kept, both, a: [r4(carOf(guest, "a").d), r4(carOf(host, "a").d)] });
+      // 보관 길이: 받은 상태가 24틱 뒤처져 있어도(이어 계산하는 한도 adoptMax 안이다) 내 토끼의 그 틱 자리가 남아 있어야 한다.
+      // 남아 있지 않은 틱을 지금 자리로 대신하면 남의 토끼가 몇 m 앞의 나에게 밀린다(2027-01-02 리뷰)
+      const h3 = pass(), g3 = pass();
+      let old = null;
+      for (let t = 0; t < 40; t++) { if (t === 16) old = h3.netState(); h3.step({}); g3.step({}); }
+      carOf(g3, "a").d -= 0.7;
+      g3.adopt(old, "b", true, () => ({}));
+      const lagged = near(carOf(g3, "a").d, carOf(h3, "a").d, 1e-3) && near(carOf(g3, "a").s, carOf(h3, "a").s, 1e-3);
+      check("advance: 받은 상태가 24틱 뒤처져 있어도 내 토끼의 그 틱 자리와 견준다(보관 길이가 이어 계산하는 한도를 덮는다)",
+        lagged && 24 <= Adv.RULES.adoptMax && Math.abs(carOf(h3, "a").d + 0.25) > 0.1, { lagged, a: [r4(carOf(g3, "a").d), r4(carOf(h3, "a").d)] });
+    }
+
+    // 끈 경기(bump: false): 늦은 입력을 되돌릴 때도, 참가자가 받은 상태를 이어 계산할 때도 밀리지 않는다
+    {
+      const mk = () => { const r = duo({ bump: false, history: true }); put(r, "a", "a", 20, -0.1); put(r, "b", "a", 20, 0.1); return r; };
+      const host = mk(), guest = mk(), gap = r => carOf(r, "b").d - carOf(r, "a").d;
+      let snap = null;
+      for (let t = 0; t < 12; t++) { if (t === 6) snap = host.netState(); if (t >= 6) host.applyLate("a", host.tick - 6, {}); host.step({}); guest.step({}); }
+      guest.adopt(snap, "b", false, () => ({}));
+      check("advance: 끈 경기에서는 늦은 입력을 되돌릴 때도, 받은 상태를 이어 계산할 때도 밀리지 않는다", near(gap(host), 0.2, 1e-9) && near(gap(guest), 0.2, 1e-3), { host: gap(host), guest: gap(guest) });
+    }
+
+    // 알림의 간격(hitT)은 보내는 상태에 싣지 않는다(칸 수가 그대로다): 받은 쪽은 제 값을 그대로 둔다
+    {
+      const r = duo(), src = carOf(r, "a"), dst = carOf(duo(), "a");
+      src.ext.hitT = 7; dst.ext.hitT = 3;
+      const took = Adv.unpackCar(Adv.packCar(src, flat), dst, flat);
+      check("advance: 부딪힘 알림의 간격은 보내는 상태에 싣지 않는다", took && dst.ext.hitT === 3, { took, hitT: dst.ext.hitT });
+    }
+  }
+
   // 13. 봇 여덟이 시드 1~10 에서 모두 결승에 들어온다.
   {
     const unfinished = [];
