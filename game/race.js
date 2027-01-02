@@ -416,6 +416,7 @@
   // 사건이 일어나기 직전의 내 토끼 높이로 가른다(방장은 이번 틱 계산 전 상태, 참가자는 받은 상태라 한두 틱 어긋날 수 있다).
   const CAUSE = {
     late: '늦게 눌렀어요 — 장애물 조금 앞에서 눌러요',
+    none: '뛰지 않고 부딪혔어요 — 장애물 앞에서 스페이스(폰은 화면 탭)로 점프해요',
     low: '낮게 떴어요 — 더 꾹 눌러 높이 떠요',
     early: '일찍 뛰어서 내려오다 걸렸어요 — 조금 더 가까이서 눌러요',
     high: '너무 높이 떴어요 — 톡 짧게 눌러요',
@@ -443,6 +444,8 @@
     if (e.how === 'bonk') return o && o.type === 'arch' ? '머리를 찧었어요 — ' + FIX.arch : CAUSE.high;
     if (e.how === 'bounce') return CAUSE.bounce;
     if (e.how === 'break') return CAUSE.ring;
+    // 지상에서 걸렸는데 직전 2초 안에 점프가 한 번도 없었다면 '늦게 눌렀다'가 아니라 '누르지 않았다'(R56 A3: 입력 없는 판이 '늦게 눌렀어요 18번'으로 찍혔다)
+    if (air === 'ground' && !(game.lastJumpTick != null && e.tick - game.lastJumpTick <= 2 * HZ)) return CAUSE.none;
     return air === 'ground' ? CAUSE.late : air === 'rise' ? CAUSE.low : CAUSE.early;
   }
   // 안내는 한 번에 한 줄만 띄우되, 슬롯 하나를 덮어쓰지 않고 우선순위 큐로 쌓는다(R40 N6: 분노가 같은 틱의 넘어짐 안내에 덮여 163번 중 0번 보였다).
@@ -500,6 +503,7 @@
       const why = causeOf(e);
       if (why) g.cause = { key: why, at: e.tick / HZ };
       // 효과음: 점프는 스키점프와 보통 점프를 가르고, 아이템에 맞은 것은 한 소리로 낸다. 나머지는 표대로
+      if (e.type === 'jump') g.lastJumpTick = e.tick;   // 실패 안내가 '뛰긴 했나'를 가르는 데 쓴다(R56 A3)
       if (e.type === 'jump') UI.sound(e.ski ? 'ski' : 'jump');
       else if ((e.type === 'itemHit' || e.type === 'candyHit') && e.hit) UI.sound('hit');
       else if (e.type === 'finish') UI.sound(game.race ? (game.race.winner === mineId ? 'win' : 'finish') : (g.snap && g.snap.winner === mineId ? 'win' : 'finish'));
