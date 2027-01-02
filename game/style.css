@@ -2799,6 +2799,23 @@ h2[tabindex="-1"]:focus {
 .run-item[aria-disabled='false'] {
   background: #ffe066;
 }
+/* 단추 안의 단축키 표시(2027-01-02 사용자 요청): 작은 자판 모양으로 글자 아래에 적는다. 단추의 크기는 바꾸지 않는다.
+   자판이 없는 터치 전용 기기에서는 숨긴다(누르는 자리가 곧 단추다) */
+.run-key {
+  margin-top: 2px;
+  padding: 0 5px;
+  border: 1.5px solid var(--run-ink);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--run-ink);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+@media (hover: none) and (pointer: coarse) {
+  .run-key { display: none; }
+}
 .run-item[aria-disabled='true'] {
   opacity: 0.55;
 }
