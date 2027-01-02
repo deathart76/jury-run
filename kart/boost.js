@@ -22,6 +22,7 @@
     time: 1.5,            // 부스터 하나의 시간(초)
     tap: 0.15,            // 이 시간 안에 떼면 "쓰기", 더 누르면 "미끄러지기"
     cooldown: 0,          // 쿨타임 부스터: 0 보다 크면 저장분이 없어도 부스터를 쓸 수 있고, 그렇게 쓴 뒤 이 시간(초)이 지나야 다시 그렇게 쓸 수 있다. 0 이면 저장분만 쓴다
+    stack: 0,             // 쿨타임 부스터를 이미 빨라진 중에 쓸 때: 0 이면 더하지 않고 한 개 분량으로 다시 채운다. 0 보다 크면 남은 시간에 더하되 이 시간(초)을 넘기지 않는다
     driftDeep: 0.5,       // 깊이 꺾은 미끄러지기의 충전(개/초)
     driftShallow: 0.2,    // 얕은 미끄러지기의 충전(개/초)
     draft: 0.25,          // 뒤따라가기의 충전(개/초)
@@ -50,10 +51,12 @@
   const ready = (car, tune) => (tune || TUNE).cooldown > 0 && !(car.cool > 0);
 
   // 부스터 하나를 쓴다. 쿨타임 부스터가 준비돼 있으면 그것부터 쓰고(저장분은 남는다. car.cool 에 쿨타임이 적힌다), 아니면 저장분을 쓴다. 쓸 것이 없으면 거짓.
-  // 쓰는 중에 저장분을 쓰면 시간이 더해진다. 쿨타임 부스터는 더하지 않고 한 개 분량으로 다시 채운다(쿨타임이 부스터보다 짧아도 이어 눌러 시간을 쌓아 둘 수 없다)
+  // 쓰는 중에 저장분을 쓰면 시간이 더해진다. 쿨타임 부스터는 손잡이 stack 을 따른다: 0 이면 더하지 않고 한 개 분량으로 다시 채우고,
+  // 0 보다 크면 남은 시간에 더하되 그 값을 넘기지 않는다(이미 그보다 길게 남아 있으면 그대로 둔다).
+  // 어느 쪽이든 쿨타임이 부스터보다 짧은 차가 이어 눌러 시간을 끝없이 쌓아 둘 수는 없다
   function use(car, tune) {
     const P = tune || TUNE;
-    if (ready(car, P)) { car.cool = P.cooldown; car.boostT = Math.max(car.boostT, P.time); return true; }
+    if (ready(car, P)) { car.cool = P.cooldown; car.boostT = Math.max(car.boostT, Math.min(car.boostT + P.time, P.stack > 0 ? P.stack : P.time)); return true; }
     if (car.stored <= 0) return false;
     car.stored -= 1;
     car.boostT += P.time;

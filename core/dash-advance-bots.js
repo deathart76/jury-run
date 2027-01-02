@@ -121,15 +121,11 @@
       if (car.s >= p) { P.done = true; b.hold = how === "tap" ? 2 : RULES.tapMaxTicks + 3; }
     }
 
-    // 앞의 가장 가까운 발판(이 조각에서 아직 다 지나지 않은 것). 나란히 놓인 것이 여럿이면 지금 자리에서 옆으로 가까운 것. 없으면 null
+    // 앞의 가장 가까운 발판 묶음의 첫 발판(이 조각에서 아직 다 지나지 않은 것). 나란히 놓인 발판들은 한 묶음이고, 그 가운데 가장 왼쪽 것이 묶음의 이름이다.
+    // (옆으로 가까운 발판을 이름으로 쓰면 옆으로 움직일 때마다 이름이 바뀌어 계획을 처음부터 다시 세운다 — 2027-01-02 리뷰)
     function padAhead(car) {
-      let best = null;
-      for (const p of course.edges[car.edge].pads) {
-        if (p.end <= car.s) continue;
-        if (best && p.s > best.s + 0.01) break;
-        if (!best || Math.abs(p.d - car.d) < Math.abs(best.d - car.d)) best = p;
-      }
-      return best;
+      for (const p of course.edges[car.edge].pads) if (p.end > car.s) return p;
+      return null;
     }
 
     // 다가오는 발판을 다룬다(나란히 놓인 발판들을 한 묶음으로 본다).
@@ -142,7 +138,9 @@
       if (!b.padPlan) {
         if (t - b.padSeen < react(b)) return;
         const group = course.edges[car.edge].pads.filter(p => p.s < first.end && p.end > first.s);
-        const natural = car.d + clamp(Line.target(line, course, car.edge, first.s, b.memo.side) - car.d, -reach, reach);
+        // 그대로 가면 닿을 자리: 기준 선만이 아니라 지금 따라가는 자리(뒤의 장애물 줄에 설 자리로 비켜 가는 중이면 그쪽)로 잰다.
+        // 기준 선만 보면 "안 밟는다"고 판단하고는 줄의 자리를 따라가다 감속 발판을 밟는다(2027-01-02 리뷰)
+        const natural = car.d + clamp(Line.target(line, course, car.edge, first.s, b.memo.side) + (b.memo.bias || 0) - car.d, -reach, reach);
         const half = Course.at(course, car.edge, first.s, HERE).w / 2 - 0.5;
         const slowAt = d => group.find(p => p.kind === "slow" && Math.abs(d - p.d) < p.w / 2 + 0.35) || null;
         let want = null, jump = null;

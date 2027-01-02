@@ -2787,6 +2787,39 @@ h2[tabindex="-1"]:focus {
   font-weight: 750;
 }
 .run-boost.hidden, .run-assist.hidden { display: none; }
+/* 모아 둔 부스터의 수(2027-01-02 사용자 요청): 단추의 오른쪽 위에 붙는 점들. 찬 점(●)과 빈 점(○)으로 가진 수와 들 수 있는 수를 함께 보인다(색이 아니라 모양으로 갈린다) */
+.run-pips {
+  position: absolute;
+  top: -7px;
+  right: -9px;
+  padding: 1px 6px 2px;
+  border: 2px solid var(--run-ink);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--run-ink);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  line-height: 1.2;
+}
+/* 쓰는 중인 부스터의 남은 시간: 단추 왼쪽에 뜬다(위쪽은 낮은 화면에서 자리가 없다). 겹쳐 써서 시간이 더해지면 그만큼 늘어난다 */
+.run-left {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 8px;
+  border: 2px solid var(--run-ink);
+  border-radius: 999px;
+  background: #ffe066;
+  color: var(--run-ink);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.run-left.hidden { display: none; }
 .run-item small {
   font-size: 11px;
   font-weight: 750;

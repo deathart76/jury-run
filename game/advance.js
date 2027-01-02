@@ -19,6 +19,7 @@
   const canvas = el('runCanvas');
   const ITEM = { shield: '방울', candy: '사탕', rocket: '로켓' };
   const ASSIST = ['길잡이 끔', '길잡이 약하게', '길잡이 켬'];
+  const PIPS = Array.from({ length: Adv.BOOST.max + 1 }, (_, n) => '●'.repeat(n) + '○'.repeat(Adv.BOOST.max - n));   // 모아 둔 부스터의 수: 찬 점과 빈 점
   const SOUND = { jump: 'jump', land: 'land', pitFall: 'fall', fall: 'fall', respawn: 'respawn', pickup: 'pickup', block: 'block', boost: 'dash', startBoost: 'dash', stumble: 'trip', finish: 'finish' };
   const SEND_EVERY = 3;        // 방장이 상태를 보내는 간격(틱)
   const WIN_GRACE = 20000;     // 우승자가 정해진 뒤 나머지를 기다리는 시간(ms)
@@ -168,14 +169,16 @@
       const cs = Math.cos(at.psi), sn = Math.sin(at.psi), cx = at.x + dx * cs + ds * sn, cz = -(at.z - dx * sn + ds * cs);
       return (a, u, k) => [cx + a * cs * w / 2 + k * sn * len / 2, at.y + (u > 0 ? y1 : y0), cz + a * sn * w / 2 - k * cs * len / 2];
     };
-    // 상자 하나(밑면은 그리지 않는다)
-    const slab = (b, c, at, dx, ds, w, len, y0, y1) => {
-      const K = corner(at, dx, ds, w, len, y0, y1);
-      quad(b, c, K(-1, 1, -1), K(1, 1, -1), K(1, 1, 1), K(-1, 1, 1));
-      quad(b, c, K(-1, -1, -1), K(1, -1, -1), K(1, 1, -1), K(-1, 1, -1));
-      quad(b, c, K(1, -1, 1), K(-1, -1, 1), K(-1, 1, 1), K(1, 1, 1));
-      quad(b, c, K(-1, -1, 1), K(-1, -1, -1), K(-1, 1, -1), K(-1, 1, 1));
-      quad(b, c, K(1, -1, -1), K(1, -1, 1), K(1, 1, 1), K(1, 1, -1));
+    // 상자 하나(밑면은 그리지 않는다). 면마다 바깥에서 볼 때 반시계 방향으로 돈다(앞면만 그리는 재질에서도 보인다).
+    // faces 를 주면 그 면만 그린다: 1 위 · 2 뒤(다가오는 쪽) · 4 앞 · 8 왼쪽 · 16 오른쪽. 이웃 상자와 맞닿아 안으로 들어가는 면을 뺄 때 쓴다
+    const TOP = 1, BACK = 2, FRONT = 4, LEFT = 8, RIGHT = 16;
+    const slab = (b, c, at, dx, ds, w, len, y0, y1, faces) => {
+      const K = corner(at, dx, ds, w, len, y0, y1), f = faces === undefined ? 31 : faces;
+      if (f & TOP) quad(b, c, K(-1, 1, -1), K(1, 1, -1), K(1, 1, 1), K(-1, 1, 1));
+      if (f & BACK) quad(b, c, K(-1, -1, -1), K(1, -1, -1), K(1, 1, -1), K(-1, 1, -1));
+      if (f & FRONT) quad(b, c, K(1, -1, 1), K(-1, -1, 1), K(-1, 1, 1), K(1, 1, 1));
+      if (f & LEFT) quad(b, c, K(-1, -1, 1), K(-1, -1, -1), K(-1, 1, -1), K(-1, 1, 1));
+      if (f & RIGHT) quad(b, c, K(1, -1, -1), K(1, -1, 1), K(1, 1, 1), K(1, 1, -1));
     };
     // 상자의 모서리 열두 개(먹선). 장애물 하나의 윤곽이다
     const linePos = [];
@@ -187,7 +190,8 @@
     };
 
     // 장애물 줄: 기본 경기와 같은 과자 모양·색으로 쌓는다(dash/track.js 의 울타리·벽·가로대와 같은 나눔). 판정 부피(높이 h0~h1, 옆 d0~d1)를 그대로 채운다.
-    // 낮은 것(울타리·구덩이)은 한 묶음으로, 시야를 가릴 수 있는 큰 것(벽·가로대)은 저마다 재질을 갖는다(가까이 오면 비친다)
+    // 낮은 것(울타리·구덩이)은 한 묶음으로, 시야를 가릴 수 있는 큰 것(벽·가로대)은 저마다 재질을 갖는다(가까이 오면 비친다).
+    // 큰 것은 바깥 면만 한 겹으로 쌓는다: 안쪽 면과 뒷면까지 그리면 비칠 때 겹겹이 섞여 덜 비친다(2027-01-02 리뷰: 0.28 로 적어도 0.5 쯤으로 보였다)
     const low = bag(), tall = [];
     for (const id of course.ids) {
       for (const row of race.rows[id]) {
@@ -214,19 +218,20 @@
             }
           } else if (o.type === 'wall') {
             // 딸기 벽돌 탑(꾹 눌러 넘거나 비킨다): 두 색 벽돌을 엇갈려 쌓고 맨 윗줄은 크림
-            const layers = 5, step = (o.h1 - o.h0) / layers, wide = lw * 0.9 / 2;
-            for (let i = 0; i < n; i++) for (let r = 0; r < layers; r++) for (let j = 0; j < 2; j++) {
-              slab(b, r === layers - 1 ? P.wall.icing : P.wall.brick[(r + j + i) & 1], at, -total / 2 + (i + 0.5) * lw - lw * 0.45 + (j + 0.5) * wide, 0, wide, len, o.h0 + r * step, o.h0 + (r + 1) * step);
+            const layers = 5, step = (o.h1 - o.h0) / layers, cols = n * 2, wide = total / cols;   // 칸 사이를 띄우지 않고 이어 쌓는다(한 겹으로 그리려면 틈이 없어야 한다)
+            for (let r = 0; r < layers; r++) for (let j = 0; j < cols; j++) {
+              const faces = BACK | FRONT | (r === layers - 1 ? TOP : 0) | (j === 0 ? LEFT : 0) | (j === cols - 1 ? RIGHT : 0);
+              slab(b, r === layers - 1 ? P.wall.icing : P.wall.brick[(r + j) & 1], at, -total / 2 + (j + 0.5) * wide, 0, wide, len, o.h0 + r * step, o.h0 + (r + 1) * step, faces);
             }
           } else {
             // 사탕 지팡이 가로대(밑으로 지나간다. 뛰면 걸린다): 줄무늬 막대가 기둥 둘에 걸려 있다
-            const sw = total / (n * 4);
-            for (let i = 0; i < n * 4; i++) slab(b, P.arch.bar[i & 1], at, -total / 2 + (i + 0.5) * sw, 0, sw, len, o.h0, o.h1);
-            for (const side of [-1, 1]) slab(b, P.arch.post, at, side * (total / 2 - 0.07), 0, 0.14, 0.14, 0, o.h0);
+            const stripes = n * 4, sw = total / stripes;
+            for (let i = 0; i < stripes; i++) slab(b, P.arch.bar[i & 1], at, -total / 2 + (i + 0.5) * sw, 0, sw, len, o.h0, o.h1, TOP | BACK | FRONT | (i === 0 ? LEFT : 0) | (i === stripes - 1 ? RIGHT : 0));
+            for (const side of [-1, 1]) slab(b, P.arch.post, at, side * (total / 2 - 0.07), 0, 0.14, 0.14, 0, o.h0, BACK | FRONT | LEFT | RIGHT);
           }
-          outline(at, o.type === 'arch' ? total : total - lw * 0.1, len, o.h0, o.h1);
+          outline(at, o.type === 'hurdle' ? total - lw * 0.1 : total, len, o.h0, o.h1);
           if (b !== low) {
-            const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true });
+            const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true });   // 앞면만 그린다(바깥 면 한 겹)
             const mesh = meshOf(b, mat, true);
             mesh.renderOrder = 1;
             group.add(mesh);
@@ -352,6 +357,8 @@
     el('runAssist').textContent = ASSIST[assist];
     el('runAgain').classList.toggle('hidden', guest);
     for (const k of Object.keys(shown)) delete shown[k];
+    shown.left = 0;
+    el('runBoostLeft').classList.add('hidden');
     el('runStatus').textContent = '';
     for (let i = 0; i < actors.length; i++) place(g, i, true);
     if (net) { el('runBig').textContent = '모두 준비되면 출발해요'; net.ready(); }
@@ -379,6 +386,7 @@
     g.boxGeo.dispose();
     clearFx();
     el('runBoost').classList.add('hidden');
+    el('runBoostLeft').classList.add('hidden');
     el('runAssist').classList.add('hidden');
     el('runToast').classList.add('hidden');
     el('runStatus').textContent = '';
@@ -560,7 +568,14 @@
       // 부스터 단추: 쿨타임이 도는 동안은 남은 초와 줄어드는 테두리, 끝나면 '준비'. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있으므로 그 수를 함께 적는다
       if (cd > G.cdMax || cd === 0) G.cdMax = cd;
       put('runBoostCount', cd > 0 ? cd.toFixed(1) : '준비');
-      put('runBoostLabel', mineCar.stored > 0 ? '부스터 +' + mineCar.stored : '부스터');
+      // 모아 둔 부스터의 수는 단추 오른쪽 위의 점으로, 쓰는 중인 부스터의 남은 시간은 단추 옆에 보인다(겹쳐 쓰면 더해진 만큼 늘어난다)
+      put('runBoostPips', PIPS[Math.min(PIPS.length - 1, mineCar.stored)]);
+      const left = !mineCar.done && mineCar.boostT > 0 ? Math.ceil(mineCar.boostT * 10) : 0;
+      if (shown.left !== left) {
+        if ((shown.left > 0) !== (left > 0)) el('runBoostLeft').classList.toggle('hidden', left === 0);
+        shown.left = left;
+        if (left > 0) el('runBoostLeft').textContent = '부스터 ' + (left / 10).toFixed(1) + '초';
+      }
       const fill = G.cdMax > 0 ? Math.round(cd / G.cdMax * 40) / 40 : 0, canUse = cd === 0 || mineCar.stored > 0;
       if (shown.cd !== fill) { shown.cd = fill; el('runBoost').style.setProperty('--cd', String(fill)); }
       if (shown.canUse !== canUse) {

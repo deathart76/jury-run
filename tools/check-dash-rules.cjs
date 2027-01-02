@@ -2278,18 +2278,35 @@ function botRace(seed, options) {
     check("advance: 쿨타임이 끝나면 다시 쓸 수 있다", car.ext.used === 3 && car.cool > 1, { used: car.ext.used, cool: car.cool });
   }
 
-  // 14b. 쿨타임 부스터를 이어 눌러도 부스터 시간은 쌓이지 않는다(쿨타임이 부스터보다 짧은 꼴찌가 연타해도 한 개 분량을 넘지 않는다. 2027-01-02 리뷰).
+  // 14b. 부스터를 겹쳐 쓰면 시간이 더해진다(2027-01-02 사용자 요청). 쿨타임 부스터로는 boostStack 까지만 쌓이고(쿨타임이 짧은 꼴찌가 이어 눌러도 그보다 길게 쌓아 둘 수 없다),
+  //      모아 둔 부스터는 상한 없이 더해진다. 이미 상한보다 길게 남아 있으면 쿨타임 부스터를 써도 줄지 않는다.
   {
+    const R = Adv.RULES, TAP = i => ({ steer: 0, boost: i < 2 }), EPS = 4 * DT;
+    const useWith = (boostT, stored, cool) => {
+      const race = advRace({ rows: false });
+      const car = stand(race, course.start, 10, 0, 0);
+      advRun(race, 20, () => IDLE);   // 출발 부스트의 창을 지난 뒤에
+      car.boostT = boostT; car.stored = stored; car.cool = cool;
+      advRun(race, 3, TAP);
+      return car;
+    };
+    const add = useWith(1, 0, 0), cap = useWith(R.boostStack - 1, 0, 0), over = useWith(R.boostStack + 1, 0, 0), kept = useWith(R.boostStack - 1, 1, 99);
+    check("advance: 부스터 하나의 시간과 쿨타임 부스터의 쌓이는 상한이 규칙 값대로다", Adv.BOOST.time === R.boostTime && Adv.BOOST.stack === R.boostStack && R.boostStack > R.boostTime && R.cooldown[1] >= R.boostTime, { time: Adv.BOOST.time, stack: Adv.BOOST.stack, cooldown: R.cooldown });
+    check("advance: 빨라진 중에 쿨타임 부스터를 쓰면 남은 시간에 더해진다", add.ext.used === 1 && near(add.boostT, 1 + R.boostTime, EPS), { boostT: add.boostT, want: 1 + R.boostTime });
+    check("advance: 쿨타임 부스터로는 boostStack 까지만 쌓인다", cap.ext.used === 1 && cap.boostT <= R.boostStack + 1e-9 && near(cap.boostT, R.boostStack, EPS), { boostT: cap.boostT, stack: R.boostStack });
+    check("advance: 이미 상한보다 길게 남아 있으면 쿨타임 부스터를 써도 줄지 않는다", over.ext.used === 1 && near(over.boostT, R.boostStack + 1, EPS) && over.cool > 0, { boostT: over.boostT });
+    check("advance: 모아 둔 부스터는 상한 없이 더해진다", kept.ext.used === 1 && kept.stored === 0 && near(kept.boostT, R.boostStack - 1 + R.boostTime, EPS), { boostT: kept.boostT, want: R.boostStack - 1 + R.boostTime });
+    // 꼴찌가 10초 동안 이어 눌러도 상한을 넘지 않는다
     const race = Adv.createRace({ seed: 1, course, line, rows: false, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
     while (race.phase !== "racing") race.step({});
     race.runners[0].car.s = 40; race.runners[1].car.s = 10;   // b 가 꼴찌(쿨타임이 가장 짧다)
-    const b = race.runners[1].car, time = require("../kart/boost.js").TUNE.time;
+    const b = race.runners[1].car;
     let most = 0, uses = 0;
-    for (let i = 0; i < 240; i++) {
+    for (let i = 0; i < 600; i++) {
       for (const e of race.step({ a: IDLE, b: { steer: 0, boost: i % 6 < 2 } })) if (e.type === "boost" && e.id === "b") uses++;
       most = Math.max(most, b.boostT);
     }
-    check("advance: 쿨타임 부스터를 이어 눌러도 부스터 시간은 한 개 분량을 넘게 쌓이지 않는다", uses >= 3 && most <= time + 1e-9, { uses, most, time });
+    check("advance: 꼴찌가 쿨타임 부스터를 이어 눌러도 부스터 시간은 boostStack 을 넘게 쌓이지 않는다", uses >= 3 && most <= R.boostStack + 1e-9, { uses, most, stack: R.boostStack });
   }
 
   // 14c. 출발 부스트에 성공한 누름은 쿨타임 부스터까지 쓰지 않는다(신호 뒤에 톡 눌러도, 신호 전에 눌러 신호 뒤에 떼도. 2027-01-02 리뷰).
@@ -2361,6 +2378,27 @@ function botRace(seed, options) {
         hits.length === 1 && hits[0].kind === "fast" && hits[0].ref === fast.id && onAt >= 0 && near(top, R.padBoost, 1e-9), { hits: hits.length, top, onAt });
     }
     {
+      // 가속은 발판 하나에 한 번만 받는다(2027-01-02 리뷰): 가장자리에서 좌우로 흔들어 들락거려도, 느리게 들어와 그 위에서 짧게 뛰었다 내려앉아도
+      const wiggle = advRace({ rows: false }), ev = [];
+      const car = stand(wiggle, fast.edge, fast.s + 0.5, fast.d, 0);
+      car.cool = 99; car.v = 14;
+      for (const e of advRun(wiggle, 2, () => IDLE)) ev.push(e);
+      const once = car.boostT;
+      car.d = fast.d + fast.w / 2 + 0.2;   // 옆으로 벗어난다
+      for (const e of advRun(wiggle, 2, () => IDLE)) ev.push(e);
+      const off = car.ext.pad;
+      car.d = fast.d;                       // 같은 발판으로 다시 들어온다
+      for (const e of advRun(wiggle, 2, () => IDLE)) ev.push(e);
+      const hits = ev.filter(e => e.type === "pad");
+      const hop = advRace({ rows: false });
+      const slowCar = stand(hop, fast.edge, fast.s - 0.5, fast.d, 0);
+      slowCar.cool = 99; slowCar.v = 8;
+      let landed = false, airOn = false;
+      const hopHits = advRun(hop, 70, i => ({ steer: 0, jump: i >= 6 && i < 8 }), () => { if (slowCar.ext.air && slowCar.s > fast.s && slowCar.s < fast.end) airOn = true; if (airOn && !slowCar.ext.air && slowCar.s < fast.end) landed = true; }).filter(e => e.type === "pad");
+      check("advance: 가속 발판에서 옆으로 벗어났다 같은 발판으로 다시 들어와도 한 번만 받는다", near(once, R.padBoost, 3 * DT) && off === 0 && car.ext.pad === 1 && car.s < fast.end && hits.length === 1 && car.boostT < once, { once, off, pad: car.ext.pad, hits: hits.length, boostT: car.boostT });
+      check("advance: 가속 발판 위에서 뛰었다 같은 발판에 내려앉아도 한 번만 받는다", landed && hopHits.length === 1, { landed, hits: hopHits.length });
+    }
+    {
       // 쓰고 있던 부스터에 더해진다
       const race = advRace({ rows: false });
       const car = stand(race, fast.edge, fast.s - 0.5, fast.d, 0);
@@ -2427,6 +2465,9 @@ function botRace(seed, options) {
         const ctl = ABots.createController(seed, players, race);
         while (race.phase !== "finished") for (const e of race.step(ctl.inputs())) if (e.type === "pad" && (e.id === "b0" || e.id === "b7")) sum[e.id === "b0" ? 0 : 1][e.kind === "fast" ? 0 : 1]++;
       }
+      // 등급끼리 견주기만 하면 봇의 발판 처리를 통째로 지워도 통과한다(주행선 차이만으로 성립한다 — 2027-01-02 리뷰). 최상위 봇의 수에 상한·하한을 둔다.
+      // 잰 값(열두 판의 [가속, 감속]): 지금 최상위 [61, 1]·최하위 [15, 20], 발판 처리를 지우면 최상위 [23, 42], 감속을 비키지 않으면 [60, 35], 뛰어넘지 않으면 [59, 12]
+      check("advance: 최상위 봇은 가속 발판을 밟으러 가고 감속 발판을 비키거나 뛰어넘는다(열두 판에 가속 45 이상, 감속 6 이하)", sum[0][0] >= 45 && sum[0][1] <= 6, { top: sum[0] });
       check("advance: 봇은 위 등급일수록 가속 발판을 더 밟고 감속 발판을 덜 밟는다(열두 판)", sum[0][0] > sum[1][0] * 1.5 && sum[0][1] < sum[1][1], { top: sum[0], bottom: sum[1] });
     }
   }

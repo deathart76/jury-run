@@ -36,8 +36,13 @@
     stumbleSpeed: 6,              // 넘어진 동안의 속도 상한(m/s)
     rocketSpeed: 18,              // 로켓으로 나는 속도(m/s)
     // 쿨타임 부스터(같은 요청): 부스터 키를 짧게 누르면 모아 둔 것이 없어도 쓴다. 그렇게 쓴 뒤 다시 쓰기까지의 시간(초)은 순위에 따라
-    // 1위 cooldown[0] ~ 꼴찌 cooldown[1] 사이다. 뒤처질수록 빨리 돌아와 순위를 뒤집을 기회가 는다. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있다
-    cooldown: Object.freeze([7, 0.8]),     // 2027-01-02 1,000판으로 정했다: 꼴찌는 거의 이어서 쓸 수 있다(부스터 하나가 1.5초다. 이어 눌러도 시간이 쌓이지는 않는다)
+    // 1위 cooldown[0] ~ 꼴찌 cooldown[1] 사이다. 뒤처질수록 빨리 돌아와 순위를 뒤집을 기회가 는다. 모아 둔 부스터는 쿨타임 중에도 쓸 수 있다.
+    // 2027-01-02 사용자 요청으로 부스터 하나의 시간과 쿨타임을 함께 늘렸다(1.5초·7~0.8초 → 덜 자주 쓰고 더 오래 간다). 꼴찌도 부스터 하나가 끝난 뒤 1초를 기다려야 다음 것이 돌아온다. 값은 1,000판으로 정했다
+    boostTime: 2.5,               // 부스터 하나의 시간(초). 쿨타임 부스터와 모아 둔 부스터가 같다
+    cooldown: Object.freeze([12, 3.5]),
+    // 겹쳐 쓰기(같은 날 사용자 요청): 이미 빨라진 중(발판·사탕·앞서 쓴 부스터)에 부스터를 또 쓰면 남은 시간에 더해진다.
+    // 쿨타임 부스터로는 boostStack(초)까지만 쌓인다. 모아 둔 부스터·가속 발판·사탕은 그 수가 한정돼 있어 상한 없이 더해진다
+    boostStack: 5,
     cleanGauge: 0.5,              // 장애물을 뛰어넘으면(깨끗한 통과) 채워지는 부스터 게이지(개). 옆으로 비키거나 가로대 밑으로 지나면 흐름만 오른다. 계획의 0.25 에서 올렸다(2027-01-01 실측: 최하위 승률)
     rowFirst: 46,                 // 출발선에서 첫 장애물 줄까지(m)
     rowGap: Object.freeze([20, 30]),   // 줄 사이 간격(m). 속도를 올리면서 같은 비율로 벌렸다(알아차릴 시간은 그대로)
@@ -74,7 +79,7 @@
   const DRIVE = Object.freeze(Object.assign({}, Drive.TUNE, { cruise: ADV.baseSpeed + RULES.flowMax * ADV.flowStep, accel: RULES.accel, boostAdd: ADV.boostAdd, rescueSpeed: RULES.fallSpeed }));
   const FLY = Object.freeze(Object.assign({}, DRIVE, { cruise: ADV.rocketSpeed }));   // 로켓으로 나는 동안
   // 부스터 손잡이: 쿨타임은 가장 긴 값(1위의 것)으로 두고, 쓴 순간에 순위에 맞는 값으로 다시 적는다(advance 의 coolFor)
-  const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: ADV.cooldown[0] }));
+  const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: ADV.cooldown[0], time: ADV.boostTime, stack: ADV.boostStack }));
   const PACK = Object.freeze(Object.assign({}, Pack.TUNE, { draftLen: ADV.draftLen, draftWide: ADV.draftWide }));
   const PHASES = ["countdown", "racing", "finished"];
 
@@ -160,7 +165,7 @@
   const EXT = () => ({
     i: 0, y: 0, vy: 0, air: false, airT: 0, airV: 0, cut: true, rel: true, glide: false,
     jHeld: false, iHeld: false, bHeld: false, buf: -1, coy: 0, startAt: -9999,
-    flow: 0, stumbleT: 0, shieldT: 0, rocketT: 0, guardT: 0, item: -1, pad: 0,   // pad: 지금 밟고 있는 발판(0 없음 · 1 가속 · 2 감속)
+    flow: 0, stumbleT: 0, shieldT: 0, rocketT: 0, guardT: 0, item: -1, pad: 0, padGot: 0,   // pad: 지금 밟고 있는 발판(0 없음 · 1 가속 · 2 감속), padGot: 마지막으로 가속을 받은 발판의 번호 + 1(0 이면 없음)
     ri: 0, bi: 0, dirty: false, faced: false,
     clears: 0, overs: 0, stumbles: 0, pits: 0, roads: 0, used: 0, picks: 0, route: ""
   });
@@ -182,7 +187,7 @@
   // 방 경기: 토끼 한 마리의 상태를 숫자 목록으로 줄여 보내고(packCar) 받는 쪽이 되살린다(unpackCar). 조각 id 는 번호로, 참·거짓은 비트로 적는다.
   const CAR_KEYS = ["s", "d", "theta", "v", "gauge", "stored", "boostT", "keyT", "draftT", "cool", "fallT", "stall", "falls", "assist", "t", "rank", "prog"];
   const CAR_FLAGS = ["drifting", "deep", "scraping", "done"];
-  const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "pad", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
+  const EXT_KEYS = ["y", "vy", "airT", "airV", "buf", "coy", "startAt", "flow", "stumbleT", "shieldT", "rocketT", "guardT", "item", "pad", "padGot", "ri", "bi", "clears", "overs", "stumbles", "pits", "roads", "used", "picks"];
   const EXT_FLAGS = ["air", "cut", "rel", "glide", "jHeld", "iHeld", "bHeld", "dirty", "faced"];
   const CAR_SIZE = 4 + CAR_KEYS.length + EXT_KEYS.length;
   const round4 = v => Math.round(v * 1e4) / 1e4;
@@ -415,9 +420,11 @@
       const padKind = pad ? (pad.kind === "fast" ? 1 : 2) : 0;
       if (padKind !== x.pad) {
         x.pad = padKind;
-        if (padKind === 1) car.boostT += ADV.padBoost;
+        // 가속은 발판 하나에 한 번만 받는다: 가장자리를 들락거리거나 그 위에서 뛰었다 내려앉아도 다시 받지 않는다(2027-01-02 리뷰). 감속은 밟을 때마다 느려진다
+        const fresh = padKind === 2 || (padKind === 1 && x.padGot !== pad.id + 1);
+        if (padKind === 1 && fresh) { car.boostT += ADV.padBoost; x.padGot = pad.id + 1; }
         else if (padKind === 2) car.v = Math.min(car.v, ADV.padSlow);
-        if (pad) this.emit(ev, "pad", r, t, { kind: pad.kind, ref: pad.id });
+        if (fresh) this.emit(ev, "pad", r, t, { kind: pad.kind, ref: pad.id });
       }
 
       // 장애물 줄: 몸이 겹친 장애물에 걸리는지 본다. 줄을 지나면 걸리지 않은 만큼 흐름이 오르고, 뛰어넘었으면 부스터 게이지도 찬다
