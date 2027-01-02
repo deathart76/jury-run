@@ -2340,7 +2340,7 @@ function botRace(seed, options) {
     for (const id of course.ids) for (const box of race.boxes[id]) names.add(Adv.RULES.itemNames[race.pickItem(race.runners[0], box)]);
     check("advance: 장애물 줄이 없는 맵은 줄 없이 상자만 놓이고, 가장 빠른 속도로 달리며, 방울이 나오지 않는다",
       rowsN === 0 && boxesN > 0 && near(car.v, top, 0.05) && !names.has("shield") && names.size > 0, { rowsN, boxesN, v: car.v, top, names: [...names] });
-    check("advance: 카트 맵(구름섬 발사장)은 장애물 줄 없이 달리게 적혀 있다", Maps.get("cloud-launch").advance.rows === false, Maps.get("cloud-launch").advance.rows);
+    check("advance: 카트 맵(구름섬 발사장)은 장애물 줄을 놓는다(줄 없는 구성은 탈것이 나오는 카트 모드의 몫이다)", Maps.get("cloud-launch").advance.rows !== false, Maps.get("cloud-launch").advance.rows);
   }
 
   // 18. 재활용 모듈의 기본값은 그대로다: kart/boost.js 는 쿨타임 없이(cooldown 0) 모아 둔 부스터만 쓴다.

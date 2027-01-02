@@ -6,7 +6,7 @@
 //                방장이 내 마지막 입력까지 반영한 상태를 보내오면 그것으로 맞춘다(adopt).
 // 조작: 조향 ← → / A D, 점프 스페이스, 부스터 Shift / ↑ / W(짧게 누르면 쓰기, 굽은 길에서 길게 누르면 미끄러지기), 아이템 E / Enter / X, 길잡이 단계 G.
 //       폰: 화면 왼쪽을 좌우로 끌어 조향, 오른쪽을 눌러 점프, 부스터·아이템 단추.
-//       장애물 줄이 없는 맵(맵 정의의 advance.rows 가 false)에서는 뛸 일이 없으므로 스페이스와 화면 오른쪽 누르기도 부스터다.
+//       점프는 장애물 줄이 없는 맵에서도 그대로 둔다(2027-01-02 사용자: 원래 있던 점프가 빠졌다 — 스페이스를 부스터로 돌렸다가 되돌렸다).
 // 부스터는 쿨타임이 끝날 때마다 쓸 수 있다(단추에 남은 시간이 보인다). 모아 둔 부스터가 있으면 쿨타임 중에도 쓴다.
 // 첫 구현의 한계: 장애물 그림은 맵의 색을 쓴 단순한 상자다(기본 경기의 과자 모양 조각이 아니다). 연출 카메라·피격 예고·레인별 난이도는 이 모드에 없다.
 (function () {
@@ -249,9 +249,7 @@
     };
     clearFx();
     if (baseLabel === null) baseLabel = canvas.getAttribute('aria-label');
-    canvas.setAttribute('aria-label', g.bare
-      ? '카트 모드 경기 화면. 좌우 방향키로 조향합니다. Shift 또는 스페이스는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 누르면 부스터입니다.'
-      : '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프합니다.');
+    canvas.setAttribute('aria-label', '카트 모드 경기 화면. 좌우 방향키로 조향하고 스페이스로 점프합니다. Shift 는 부스터(쿨타임이 끝날 때마다 쓸 수 있습니다), E 는 아이템입니다. 폰에서는 화면 왼쪽을 끌어 조향하고 오른쪽을 눌러 점프하며, 부스터 단추로 부스터를 씁니다.');
     el('runBoost').classList.toggle('hidden', mine < 0);   // 관전자는 쓸 수 없으니 보이지 않는다
     el('runAssist').classList.toggle('hidden', mine < 0);
     el('runAssist').textContent = ASSIST[assist];
@@ -262,7 +260,7 @@
     if (net) { el('runBig').textContent = '모두 준비되면 출발해요'; net.ready(); }
     renderer.compile(view.scene, camera);
     canvas.focus({ preventScroll: true });
-    toast(g.bare ? '카트 모드 — ← → 조향 · Shift(스페이스) 부스터: 쿨타임마다 · E 아이템' : '카트 모드 — ← → 조향 · 스페이스 점프 · Shift 부스터: 쿨타임마다 · E 아이템', 5);
+    toast('카트 모드 — ← → 조향 · 스페이스 점프 · Shift 부스터: 쿨타임마다 · E 아이템', 5);
     raf = requestAnimationFrame(frame);
     return true;
   }
@@ -569,18 +567,17 @@
   const JUMP = new Set(['Space']), BOOST = new Set(['ShiftLeft', 'ShiftRight', 'ArrowUp', 'KeyW']), USE = new Set(['KeyE', 'Enter', 'KeyX']);
   const down = new Set();
   let drag = null, press = null;
-  // 장애물 줄이 없는 맵에서는 뛸 일이 없다: 점프 키(스페이스)와 화면 오른쪽 누르기를 부스터로 쓴다
-  const isBoost = (code) => BOOST.has(code) || (!!g && g.bare && JUMP.has(code));
-  const isJump = (code) => JUMP.has(code) && !(g && g.bare);
+  const isBoost = (code) => BOOST.has(code);
+  const isJump = (code) => JUMP.has(code);
   const anyDown = (test) => [...down].some(test);
-  // 부스터 입력은 세 곳에서 온다: 키, 부스터 단추(손가락마다 따로 센다), 장애물 줄이 없는 맵의 화면 오른쪽 누르기. 어느 하나라도 눌려 있으면 누른 것이다
+  // 부스터 입력은 두 곳에서 온다: 키와 부스터 단추(손가락마다 따로 센다). 어느 하나라도 눌려 있으면 누른 것이다
   const btnIds = new Set();
   let btnKey = false;
   function syncBoost(pressedNow) {
-    const screen = !!g && g.bare && press !== null, button = btnIds.size > 0 || btnKey;
-    el('runBoost').classList.toggle('is-down', button || screen);
+    const button = btnIds.size > 0 || btnKey;
+    el('runBoost').classList.toggle('is-down', button);
     if (!g) return;
-    g.boost = button || screen || anyDown(isBoost);
+    g.boost = button || anyDown(isBoost);
     if (pressedNow) g.tapBoost = true;
   }
   const keySteer = () => (sideDown.length ? SIDE[sideDown[sideDown.length - 1]] : 0);
@@ -609,7 +606,7 @@
     const i = sideDown.indexOf(e.code);
     if (i >= 0) { sideDown.splice(i, 1); if (g && !drag) g.steer = keySteer(); return; }
     if (!down.delete(e.code) || !g) return;
-    if (isJump(e.code)) g.held = (press !== null && !g.bare) || anyDown(isJump);
+    if (isJump(e.code)) g.held = press !== null || anyDown(isJump);
     if (isBoost(e.code)) syncBoost(false);
   });
   window.addEventListener('blur', resetInput);
@@ -624,7 +621,7 @@
       stick.style.top = (e.clientY - rect.top) + 'px';
       el('runStickKnob').style.transform = 'translateX(0)';
       stick.classList.add('on');
-    } else if (!press) { press = e.pointerId; if (g.bare) syncBoost(true); else { g.held = true; g.tapJump = true; } }
+    } else if (!press) { press = e.pointerId; g.held = true; g.tapJump = true; }
   });
   window.addEventListener('pointermove', (e) => {
     if (!g || !drag || e.pointerId !== drag.id) return;
@@ -634,7 +631,7 @@
   });
   const release = (e) => {
     if (drag && e.pointerId === drag.id) { drag = null; if (g) g.steer = keySteer(); el('runStick').classList.remove('on'); }
-    if (press === e.pointerId) { press = null; if (g && g.bare) syncBoost(false); else if (g) g.held = anyDown(isJump); }
+    if (press === e.pointerId) { press = null; if (g) g.held = anyDown(isJump); }
   };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);

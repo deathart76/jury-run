@@ -331,6 +331,8 @@
   //   맵 고르기의 한 줄로 둔 까닭: 대기실 머리줄에 칸을 하나 더 두면 좁고 낮은 화면(320×211)에서 줄이 늘어 무대가 밀리고 이름표가 바에 덮인다(r39 A 회귀, 2027-01-01)
   let kartOn = false, roomKart = false;
   const kartCan = () => !!window.JuryRunAdvance && window.JuryRunAdvance.can();
+  const kartNow = () => (isHost() ? kartOn : roomKart) && kartCan();   // 이 방의 다음 판이 카트 모드인가(방장은 자기가 고른 것, 나머지는 방 정보)
+  const KART_NO_PLAN = '카트 모드에서는 레인별 난이도를 쓰지 않아요.';
   const kartLine = () => { const m = window.DashMaps.list.find((x) => x.advance); return '카트 모드 · ' + (m ? m.name : '') + ' — 좌우로 조향하고 부스터를 모아 쓰는 굽은 길이에요(갈림길 두 곳). 레인별 난이도는 쓰지 않아요'; };
   const mapLabel = (id) => { const m = window.DashMaps.list.find((x) => x.id === id); return m ? m.name : '무작위'; };
   // 고른 맵의 한 줄 설명(dash/maps.js 의 trait). 무작위면 시작할 때 정해진다고 알린다.
@@ -403,8 +405,12 @@
     // 방장은 맵 고르기 상자로 보고, 참가·관전은 이 줄에서 방장이 고른 맵을 본다.
     el('capacity').textContent = '달리는 토끼 ' + runners + ' · 사람 ' + people + ' · 레인 ' + runners + '개' + (host ? '' : ' · 맵 ' + mapLabel(roomMap));
     if (host) checkPlan();   // 달리는 자리가 바뀌었으면 난이도 배정을 푼다
-    el('mapTrait').textContent = (host ? kartOn : roomKart) && kartCan() ? kartLine() : mapTrait(host ? mapChoice : roomMap) + planLine();
-    el('planBtn').classList.toggle('has-ask', !!plan.ask);
+    const kart = kartNow();
+    el('mapTrait').textContent = kart ? kartLine() : mapTrait(host ? mapChoice : roomMap) + planLine();
+    // 카트 모드는 레인이 없는 길을 달린다: 난이도 단추를 끈다(2027-01-02 사용자: 뜻이 없는데 켜져 있다). 배정은 지우지 않는다 — 기본 맵으로 돌아오면 그대로 쓴다
+    el('planBtn').disabled = kart;
+    el('planBtn').title = kart ? KART_NO_PLAN : '';
+    el('planBtn').classList.toggle('has-ask', !kart && !!plan.ask);
     if (el('planState')) { if (el('planList').dataset.sig !== runnerSig()) fillPlanList(); paintPlan(); }   // 배정 창이 열려 있으면 함께 고친다
     el('seatTools').classList.toggle('hidden', !host);
     el('mapPickBox').classList.toggle('hidden', !host);
@@ -698,6 +704,7 @@
     plan.ask = null;
   }
   function proposePlan(id, stages) {
+    if (kartNow()) return KART_NO_PLAN;
     const who = model && model.find(id);
     if (!who) return '달리는 참가자만 제안할 수 있어요.';
     const clean = {};
@@ -707,6 +714,7 @@
     return true;
   }
   function votePlan(id, on) {
+    if (kartNow()) return KART_NO_PLAN;
     if (!plan.ask) return '지금 제안된 배정이 없어요.';
     if (!model || !model.find(id)) return '달리는 참가자만 투표할 수 있어요.';
     plan.ask.yes = plan.ask.yes.filter((x) => x !== id);
@@ -749,6 +757,15 @@
     const state = el('planState');
     if (!state || !model) return;
     const me = model.find(selfId), mine = !!(plan.ask && plan.ask.yes.includes(selfId));
+    // 창을 연 채로 방장이 카트 맵을 고르면: 고르기·제안·찬성을 막고 까닭을 적는다(기본 맵으로 돌아오면 풀린다)
+    const kart = kartNow();
+    el('planList').querySelectorAll('select').forEach((x) => { x.disabled = kart || !me; });
+    if (kart) {
+      state.textContent = KART_NO_PLAN + ' 방장이 다른 맵을 고르면 다시 쓸 수 있어요.';
+      el('planVote').classList.add('hidden');
+      el('planPropose').classList.add('hidden');
+      return;
+    }
     const names = (st) => model.runners().map((x) => x.name + ' ' + (st[x.seat] || 3) + '단계').join(', ');
     state.textContent = plan.ask
       ? plan.ask.name + ' 님의 제안 — ' + names(plan.ask.stages) + '. 찬성 ' + planYes() + '명, 확정에 필요한 수 ' + planNeed() + '명.'
