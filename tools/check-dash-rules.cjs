@@ -2104,7 +2104,7 @@ function botRace(seed, options) {
       { pits: into && into.car.ext.pits, falling: into && into.falling, across: across && across.car.ext.pits });
   }
 
-  // 9. 아이템: 방울은 한 번 막아 주고, 사탕은 부스터 시간을 늘리고, 로켓은 뜬 채로 지나간다.
+  // 9. 아이템: 방울은 한 번 막아 주고, 사탕은 부스터 하나를 돌리고(쓰는 중이면 겹친다), 로켓은 뜬 채로 지나간다.
   {
     const full = rowAt("full");
     const useOne = item => {
@@ -2125,8 +2125,20 @@ function botRace(seed, options) {
       { shielded: shield.shielded, stumbles: shield.car.ext.stumbles, blocked: has(shield.events, "block") });
 
     const before = useOne(1), candy = before.car.boostT;
-    check("advance: 사탕은 부스터 시간을 candyTicks/60 만큼 늘린다",
-      near(candy, RULES.candyTicks * DT, DT + 1e-9), { boostT: candy, want: RULES.candyTicks * DT });
+    check("advance: 사탕은 candyTicks/60 초짜리 부스터 하나를 돌린다",
+      near(candy, RULES.candyTicks * DT, DT + 1e-9) && Adv.stackLevel(before.car.ext) === 1, { boostT: candy, want: RULES.candyTicks * DT });
+    // 사탕도 받은 부스터 하나로 센다: 부스터를 쓰는 중에 먹으면 겹치고(그동안 더 빠르다) 남은 시간은 더해지지 않는다
+    const stacked = (() => {
+      const race = advRace({ rows: false }), car = stand(race, course.start, 10, 0, 0);
+      car.stored = 1;
+      advRun(race, 5, i => ({ steer: 0, boost: i < 2 }));
+      const one = { level: Adv.stackLevel(car.ext), boostT: car.boostT };
+      car.ext.item = 1;
+      advRun(race, 1, i => ({ item: i === 0 }), null);
+      return { one, level: Adv.stackLevel(car.ext), boostT: car.boostT, longest: Math.max(one.boostT, RULES.candyTicks * DT) };
+    })();
+    check("advance: 부스터 중에 사탕을 쓰면 겹치고 시간은 더해지지 않는다(길게 남은 쪽을 따른다)",
+      stacked.one.level === 1 && stacked.level === 2 && stacked.boostT <= stacked.longest + 1e-9 && near(stacked.boostT, stacked.longest, 2 * DT), stacked);
 
     const rocket = (() => {
       const race = advRace(), car = stand(race, full.eid, full.row.s - 6, 0, full.ri);
@@ -2193,6 +2205,41 @@ function botRace(seed, options) {
     const replayed = old.applyLate("a", old.tick - 40, { jump: false });
     check("advance: 되돌릴 창을 벗어난 입력은 창의 끝에서부터 적용한다",
       replayed >= 0 && replayed <= Adv.RULES.lateTicks, { replayed, window: Adv.RULES.lateTicks });
+  }
+
+  // 11b. 거듭 되돌려도 어긋나지 않는다(2027-01-02 리뷰): 되돌린 틱마다 보관분에 그때 자리의 진행 값이 실려야 하고(옛 값에 멈추면 순위가 틀어진다),
+  //      선두와의 거리로 풀리는 속도 상한은 "지금의 선두"가 아니라 그 틱의 선두와 잰다. 그래야 입력이 늘 늦게 닿는 참가자도 제때 계산한 것과 같은 자리·속도·부스터가 된다.
+  {
+    const LAG = 6, N = 100, ids = ["a", "b"];
+    const mk = () => {
+      const r = Adv.createRace({ seed: 7, course, line, history: true, players: ids.map(id => ({ id, assist: 0 })) });
+      while (r.phase !== "racing") r.step({});
+      // 장애물 줄이 있는 경기라 흐름이 0 에서 시작한다: 앞선 a 는 baseSpeed 로, 12m 뒤의 b 는 선두와의 거리만큼 풀린 상한으로 달린다(그 거리를 잘못 재면 바로 드러난다).
+      // 첫 줄에 닿기 전에 끝나고, 옆으로 떨어져 달려 뒤따라가기는 생기지 않는다
+      const [a, b] = r.runners.map(x => x.car), first = r.rows[course.start][0].s;
+      a.s = first - 34; a.d = 2.5; a.v = Adv.RULES.baseSpeed; b.s = a.s - 12; b.d = -2.5; b.v = Adv.RULES.baseSpeed;
+      return r;
+    };
+    const inputAt = t => ({ steer: 0, boost: t % 50 >= 20 && t % 50 < 22 });   // 이따금 부스터를 짧게 눌렀다 뗀다(뒤처진 b 만 쌓인 것이 있어 쓴다)
+    const plain = mk(), late = mk();
+    let stale = 0, vMid = 0;
+    for (let t = 0; t < N; t++) {
+      plain.step({ a: inputAt(t), b: inputAt(t) });
+      // 방장 쪽: 두 토끼의 입력이 모두 LAG 틱 늦게 닿는다(닿을 때마다 누른 틱으로 되돌려 다시 계산한다)
+      if (t >= LAG) for (const id of ids) late.applyLate(id, t - LAG, inputAt(t - LAG));
+      const q = t > LAG ? late.hist[0].car(t - 1) : null;   // 방금 되돌리며 다시 쓴 보관분(지난 틱의 것)
+      if (q && Math.abs(q.prog - KCourse.progress(course, q)) > 1e-9) stale++;
+      late.step({});
+      if (t === 60) vMid = plain.runners[1].car.v;
+    }
+    for (let k = N - LAG; k < N; k++) for (const id of ids) late.applyLate(id, k, inputAt(k));   // 남은 입력도 마저 닿는다
+    const same = i => { const p = plain.runners[i].car, q = late.runners[i].car; return p.edge === q.edge && near(p.s, q.s, 1e-9) && near(p.d, q.d, 1e-9) && near(p.v, q.v, 1e-9) && p.stored === q.stored && p.ext.used === q.ext.used && near(p.ext.charge, q.ext.charge, 1e-9) && near(p.boostT, q.boostT, 1e-9); };
+    const of = r => r.runners.map(x => ({ s: +x.car.s.toFixed(3), v: +x.car.v.toFixed(3), stored: x.car.stored, used: x.car.ext.used, charge: +x.car.ext.charge.toFixed(4) }));
+    check("advance: 되돌려 다시 쓴 보관분에는 그때 자리의 진행 값이 실린다", stale === 0, { stale });
+    // 장면이 맞는지도 함께 본다: b 는 부스터를 쓰기 전(60틱)에 baseSpeed 와 제 속도 사이, 곧 선두와의 거리로 풀린 상한에서 달렸고, b 만 부스터를 썼다
+    check("advance: 입력이 늘 늦게 닿아 거듭 되돌려도 제때 계산한 것과 같다(앞선 토끼·뒤처진 토끼의 자리·속도·부스터)",
+      same(0) && same(1) && plain.runners[1].car.ext.used > plain.runners[0].car.ext.used && vMid > Adv.RULES.baseSpeed + 0.5 && vMid < Adv.DRIVE.cruise - 0.5 && plain.runners[0].car.ext.stumbles === 0,
+      { plain: of(plain), late: of(late), vMid });
   }
 
   // 12. 방 경기 화해: 방장이 늦게 받은 내 입력과 참가자가 늦게 받은 방장 상태가 서로를 같은 자리로 데려간다.
@@ -2304,17 +2351,36 @@ function botRace(seed, options) {
     three.car.ext.charge = 0.37;
     const sent = Adv.unpackCar(Adv.packCar(three.car, course), got, course);
     check("advance: 겹친 부스터를 센 값과 충전의 진행은 보내는 상태에 실린다", sent && level3 === 3 && Adv.stackLevel(got.ext) === 3 && near(got.ext.o3, three.car.ext.o3, 1e-3) && near(got.ext.charge, 0.37, 1e-3), { level3, o: [got.ext.o1, got.ext.o2, got.ext.o3], charge: got.ext.charge });
-    let peak3 = 0, ticks3 = 0;
+    let peak3 = 0, ticks3 = 0, rise3 = -1;
     const steps = [];
-    advRun(three.race, 170, () => IDLE, () => { const lv = Adv.stackLevel(three.car.ext); if (steps[steps.length - 1] !== lv) steps.push(lv); if (lv === 3) { ticks3++; peak3 = Math.max(peak3, three.car.v); } });
+    advRun(three.race, 170, () => IDLE, () => { const lv = Adv.stackLevel(three.car.ext); if (steps[steps.length - 1] !== lv) steps.push(lv); if (lv === 3) { ticks3++; peak3 = Math.max(peak3, three.car.v); if (rise3 < 0 && three.car.v > top + R.boostOver * 1.9) rise3 = ticks3; } });
     check("advance: 세 겹이면 boostOver 의 두 배만큼 더 빠르고(여러 겹), 겹친 것이 끝나는 대로 한 단계씩 내려간다",
       three.car.ext.used === 3 && ticks3 > 110 && peak3 > top + R.boostOver * 1.9 && peak3 <= top + 2 * R.boostOver + 1e-6 && steps.join(">") === "3>2>1>0", { peak3, ticks3, steps });
+    // 겹친 수만큼 속도가 붙는 빠르기도 빨라진다: 한 틱에 붙는 속도가 한 겹일 때의 두 배·세 배·네 배다.
+    // 빠르기가 그대로면 여러 겹이 2.5초 안에 제 속도를 거의 쓰지 못한다(모아 쓰는 것이 손해가 된다).
+    const gain = setup(4), dv = [];
+    for (let lv = 1; lv <= 4; lv++) {
+      advRun(gain.race, 3, TAP); advRun(gain.race, 2, () => IDLE);
+      const v0 = gain.car.v;
+      advRun(gain.race, 1, () => IDLE);
+      dv.push(Adv.stackLevel(gain.car.ext) === lv ? gain.car.v - v0 : -1);
+    }
+    check("advance: 겹친 수만큼 속도가 빨리 붙는다(한 틱에 붙는 속도가 겹친 수에 비례한다)", dv[0] > 0 && [1, 2, 3].every(n => near(dv[n] / dv[0], n + 1, 0.02)) && rise3 > 0, { dv, rise3 });
     // 네 겹까지 센다: 다섯째를 받아도 넷이다(가장 짧은 것이 밀려난다)
     const four = setup(4);
     advRun(four.race, 3, TAP); again(four); again(four); again(four);
-    const level4 = Adv.stackLevel(four.car.ext);
+    const level4 = Adv.stackLevel(four.car.ext), o3Was = four.car.ext.o3;
     four.car.stored = 1; again(four);
-    check("advance: 네 겹까지 센다", four.car.ext.used === 5 && level4 === 4 && Adv.stackLevel(four.car.ext) === 4 && four.car.boostT <= R.boostTime + 1e-9, { level4, now: Adv.stackLevel(four.car.ext), boostT: four.car.boostT });
+    // 다섯째는 버려지지 않는다: 새것이 가장 긴 자리에 들어오고(남은 시간이 다시 boostTime), 가장 짧던 것이 밀려나 셋째였던 것이 넷째가 된다
+    check("advance: 네 겹까지 센다(다섯째를 쓰면 가장 짧은 것이 밀려나고 새것이 들어온다)",
+      four.car.ext.used === 5 && level4 === 4 && Adv.stackLevel(four.car.ext) === 4 && four.car.boostT <= R.boostTime + 1e-9 && near(four.car.boostT, R.boostTime, EPS) && near(four.car.ext.o4, o3Was - 9 * DT, EPS),
+      { level4, now: Adv.stackLevel(four.car.ext), boostT: four.car.boostT, o4: four.car.ext.o4, o3Was });
+    // 네 겹의 남은 시간과 받은 가속 발판의 번호도 보내는 상태에 실린다(빠지면 참가자 쪽에서 세 겹으로 계산되거나 같은 발판을 다시 받는다)
+    four.car.ext.padGot = 7;
+    const got4 = advRace({ rows: false }).runners[0].car, sent4 = Adv.unpackCar(Adv.packCar(four.car, course), got4, course);
+    check("advance: 네 겹의 남은 시간과 받은 발판 번호도 보내는 상태에 실린다",
+      sent4 && ["o1", "o2", "o3", "o4"].every(k => near(got4.ext[k], four.car.ext[k], 1e-3)) && Adv.stackLevel(got4.ext) === 4 && got4.ext.padGot === 7 && got4.stored === four.car.stored,
+      { o: ["o1", "o2", "o3", "o4"].map(k => got4.ext[k]), padGot: got4.ext.padGot, stored: got4.stored });
   }
 
   // 14c. 출발 부스트에 성공한 누름은 쿨타임 부스터까지 쓰지 않는다(신호 뒤에 톡 눌러도, 신호 전에 눌러 신호 뒤에 떼도. 2027-01-02 리뷰).
@@ -2340,6 +2406,19 @@ function botRace(seed, options) {
     const lead = race.runners[0].car, tail = race.runners[1].car;
     check("advance: 부스터가 쌓이는 빠르기는 순위를 따른다(꼴찌는 표의 끝 값, 1위는 첫 값의 시간에 하나)",
       tail.stored === 1 && lead.stored === 0 && near(lead.ext.charge, last / C[0], 0.02) && near(race.coolFor(lead), C[0], 1e-9) && near(race.coolFor(tail), last, 1e-9), { lead: [lead.stored, lead.ext.charge], tail: [tail.stored, tail.ext.charge], C });
+    // 가운데 등수는 표의 그 칸을 따른다(여덟이면 칸마다 한 등수). 사람 수가 표의 칸 수와 다르면 그 사이를 곧게 잇는다(셋이면 가운데는 넷째·다섯째 칸의 가운데)
+    const ids = "abcdefgh".split(""), idle = list => Object.fromEntries(list.map(id => [id, IDLE]));
+    const lined = list => {
+      const r = Adv.createRace({ seed: 1, course, line, rows: false, players: list.map(id => ({ id, assist: 0 })) });
+      while (r.phase !== "racing") r.step({});
+      r.runners.forEach((q, i) => { q.car.s = 40 - i * 4; });   // 앞에서부터 차례로 세운다
+      r.step(idle(list)); r.step(idle(list));
+      return r;
+    };
+    const eight = lined(ids), trio = lined(ids.slice(0, 3));
+    const table = eight.runners.map(q => eight.coolFor(q.car)), mid = trio.coolFor(trio.runners[1].car);
+    check("advance: 가운데 등수는 표의 그 칸을 따르고, 사람 수가 표의 칸 수와 다르면 그 사이를 잇는다",
+      C.length === 8 && table.every((v, i) => near(v, C[i], 1e-9)) && near(mid, (C[3] + C[4]) / 2, 1e-9) && near(trio.coolFor(trio.runners[2].car), last, 1e-9), { table, mid, ranks: eight.runners.map(q => q.car.rank) });
   }
 
   // 16. 속도: 흐름이 없으면 baseSpeed, 부스터 중에는 boostAdd 만큼 더 빠르다.
@@ -2370,7 +2449,7 @@ function botRace(seed, options) {
     check("advance: 카트 맵(구름섬 발사장)은 장애물 줄을 놓는다(줄 없는 구성은 탈것이 나오는 카트 모드의 몫이다)", Maps.get("cloud-launch").advance.rows !== false, Maps.get("cloud-launch").advance.rows);
   }
 
-  // 17b. 발판(2027-01-02): 가속 발판은 밟는 순간 부스터 시간이 padBoost 만큼 늘고, 감속 발판은 밟는 동안 padSlow 를 넘지 못한다(부스터 중에도).
+  // 17b. 발판(2027-01-02): 가속 발판은 밟는 순간 padBoost 초짜리 부스터 하나가 돌고(쓰던 것과 겹친다. 시간은 더해지지 않는다), 감속 발판은 밟는 동안 padSlow 를 넘지 못한다(부스터 중에도).
   //      뛰어넘으면 받지 않는다. 장애물 줄은 발판의 앞뒤 padClear 안에 놓이지 않는다. 밟고 있는 발판은 보내는 상태에 실린다.
   {
     const R = Adv.RULES, pads = course.ids.flatMap(id => course.edges[id].pads);
@@ -2483,19 +2562,20 @@ function botRace(seed, options) {
     }
     {
       // 게임의 봇은 쌓인 부스터를 하나씩 쓰고, 시험용 봇(combo)은 모았다가 이어 쓴다(2027-01-02 사용자: 모아 쓰기는 시험용 봇에만).
-      // "이어 썼다" = 같은 봇이 앞서 쓴 지 20틱 안에 또 썼다(게임의 봇도 짧은 미끄러지기가 쓰기로 읽혀 어쩌다 이어 쓰는 일이 있다)
+      // "이어 썼다" = 같은 봇이 앞서 부스터나 사탕을 쓴 지 20틱 안에 또 썼다(사탕도 받은 부스터 하나라 이어 쓰면 겹친다).
+      // 게임의 봇은 사탕을 쓰는 틱에 부스터를 누르지 않고, 미끄러지려고 누른 키를 쓰기로 읽힐 만큼 짧게 떼지 않는다(2027-01-02 리뷰)
       const chained = opts => {
         let n = 0, uses = 0;
         for (let seed = 1; seed <= 3; seed++) {
           const players = Array.from({ length: 8 }, (_, i) => ({ id: "b" + i, grade: i, assist: ABots.ASSIST[i] }));
           const race = Adv.createRace({ seed, course, line, players });
           const ctl = ABots.createController(seed, players, race, opts), lastAt = {};
-          while (race.phase !== "finished") for (const e of race.step(ctl.inputs())) if (e.type === "boost") { uses++; if (lastAt[e.id] !== undefined && e.t - lastAt[e.id] <= 20) n++; lastAt[e.id] = e.t; }
+          while (race.phase !== "finished") for (const e of race.step(ctl.inputs())) if (e.type === "boost" || (e.type === "useItem" && e.item === "candy")) { uses++; if (lastAt[e.id] !== undefined && e.t - lastAt[e.id] <= 20) n++; lastAt[e.id] = e.t; }
         }
         return { n, uses };
       };
       const plain = chained(undefined), combo = chained({ combo: true });
-      check("advance: 게임의 봇은 부스터를 하나씩 쓰고, 시험용 봇은 모았다가 이어 쓴다", plain.uses > 100 && plain.n * 10 < plain.uses && combo.n * 3 > combo.uses, { plain, combo });
+      check("advance: 게임의 봇은 부스터와 사탕을 하나씩 쓰고(이어 쓴 것이 없다), 시험용 봇은 모았다가 이어 쓴다", plain.uses > 100 && plain.n === 0 && combo.n * 3 > combo.uses, { plain, combo });
     }
   }
 
@@ -2512,14 +2592,46 @@ function botRace(seed, options) {
       KBoost.TUNE.cooldown === 0 && none === false && one === true && car.cool === 0 && cooled === true && free.cool === 5, { none, one, cooled, cool: free.cool });
   }
 
-  // 19. 보내는 상태에 쿨타임이 들어 있다(참가자 화면의 단추가 같은 시간을 보인다).
+  // 19. 참가자 화면의 부스터 단추가 방장과 같은 것을 보인다: 단추는 가진 수(stored)와 다음 것이 쌓이기까지 남은 시간((1 - charge) × 그 순위의 쌓이는 시간)을 보이므로,
+  //     보내는 상태에 가진 수와 충전의 진행이 실려야 한다(kart/boost.js 의 쿨타임 칸 cool 은 이 게임에서 쓰지 않는다).
   {
     const race = advRace({});
     const car = stand(race, course.start, 10, 0, 0);
-    car.cool = 3.25;
-    const other = advRace({}).runners[0].car;
+    car.stored = 3; car.ext.charge = 0.4375;
+    const guest = advRace({}), other = guest.runners[0].car;
     const ok = Adv.unpackCar(Adv.packCar(car, course), other, course);
-    check("advance: 보내는 상태에 쿨타임이 들어 있다", ok === true && near(other.cool, 3.25, 1e-4), { ok, cool: other.cool });
+    const left = (r, c) => (1 - c.ext.charge) * r.coolFor(c);
+    check("advance: 보내는 상태에 가진 부스터 수와 충전의 진행이 실려, 단추가 보이는 남은 시간이 같다",
+      ok === true && other.stored === 3 && near(other.ext.charge, 0.4375, 1e-3) && near(left(guest, other), left(race, car), 0.02) && Adv.BOOST.cooldown === 0, { ok, stored: other.stored, charge: other.ext.charge, left: [left(race, car), left(guest, other)] });
+  }
+
+  // 19b. 자동 조종(kart/line.js)에 알려 주는 값(2027-01-02 리뷰): 부스터를 boostMax 개까지 들게 됐으므로 그만큼 찰 때까지 미끄러지고(memo.cap),
+  //      미끄러지려고 누른 키는 "쓰기"로 읽히는 길이를 넘길 때까지 누르고 있는다(memo.minHold. 짧게 떼면 규칙이 가진 부스터를 써 버린다).
+  {
+    const spot = (() => {   // 미끄러질 수 있는 굽은 자리(갈림 표시가 없고 바닥이 무겁지 않은 곳)
+      for (const id of course.ids) {
+        const e = course.edges[id];
+        for (let at = 4; at < e.length - 4; at += 2) { const h = KCourse.at(course, id, at, {}); if (Math.abs(h.k) >= Adv.DRIVE.driftMinK && h.fork < 0 && h.surface !== "heavy") return { id, s: at }; }
+      }
+      return null;
+    })();
+    const skill = KLine.skills(8)[0];   // 미끄러지기를 쓰고 부스터를 아끼는 단계(굽은 길에서는 쓰지 않으므로, 키를 누르면 미끄러지려는 것이다)
+    const press = (stored, memo) => { const car = stand(advRace({ rows: false }), spot.id, spot.s, 0, 0); car.stored = stored; return KLine.control(car, line, course, skill, () => 0.5, memo, Adv.DRIVE).held; };
+    const capped = !!spot && press(3, KLine.memo()), roomy = !!spot && press(3, Object.assign(KLine.memo(), { cap: 4 })), full = !!spot && press(4, Object.assign(KLine.memo(), { cap: 4 }));
+    check("advance: 자동 조종은 드는 수(memo.cap)만큼 찰 때까지 미끄러진다(주지 않으면 둘에서 멈춘다)", !!spot && skill.drift && skill.hoard && capped === false && roomy === true && full === false, { spot, capped, roomy, full });
+    // 미끄러지기를 곧 그만둬도(세 번째 틱부터 장애물 줄이 가깝다) 키는 minHold 틱을 채울 때까지 누르고 있는다
+    const m = Object.assign(KLine.memo(), { cap: 4, minHold: 11 }), car = spot && stand(advRace({ rows: false }), spot.id, spot.s, 0, 0), heldFor = [];
+    for (let i = 0; spot && i < 14; i++) { m.calm = i >= 2; heldFor.push(KLine.control(car, line, course, skill, () => 0.5, m, Adv.DRIVE).held ? 1 : 0); }
+    const bots = ABots.createController(1, [{ id: "a", grade: 0 }], advRace({ rows: false })).bots;
+    // 부스터를 누르는 중(세 틱)에 사탕을 쓸 차례가 와도 게임의 봇은 기다린다(같이 나가면 겹친다. 부스터가 끝난 뒤에 쓴다)
+    const solo = advRace({ rows: false }), ctl = ABots.createController(1, [{ id: "a", grade: 7, assist: 0 }], solo), seen = [];
+    while (solo.tick < 20) solo.step(ctl.inputs());   // 출발 부스트의 창을 지나 보낸다(창 안의 첫 누름은 쓰기가 아니라 출발 부스트가 된다)
+    const lone = stand(solo, course.start, 10, 0, 0);
+    lone.stored = 1; lone.ext.item = 1; ctl.bots[0].itemAt = solo.tick + 1;   // 받는 즉시 쓰는 단계: 이번 틱에 부스터를 누르기 시작하고, 다음 틱이 사탕을 쓸 차례다
+    for (let i = 0; i < 12; i++) for (const e of solo.step(ctl.inputs())) if (e.type === "boost" || e.type === "useItem") seen.push(e.type);
+    check("advance: 게임의 봇은 부스터를 누르는 중에 사탕을 쓰지 않는다", seen.join(",") === "boost" && lone.ext.item === 1 && Adv.stackLevel(lone.ext) === 1, { seen, item: lone.ext.item, level: Adv.stackLevel(lone.ext) });
+    check("advance: 자동 조종은 미끄러지려고 누른 키를 minHold 틱을 채울 때까지 누르고 있고, 봇은 그 값을 쓰기로 읽히는 길이보다 길게 준다",
+      heldFor.join("") === "11111111111000" && bots[0].memo.cap === Adv.BOOST.max && (bots[0].memo.minHold - 1) * DT > Adv.BOOST.tap, { heldFor: heldFor.join(""), cap: bots[0].memo.cap, minHold: bots[0].memo.minHold });
   }
 
   // 13. 봇 여덟이 시드 1~10 에서 모두 결승에 들어온다.

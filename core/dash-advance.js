@@ -264,6 +264,7 @@
       this.cars = this.runners.map(r => r.car);
       this.byId = new Map(this.runners.map(r => [r.id, r]));
       this.order = [];
+      this.lead = null;   // 되돌려 다시 계산하는 동안에만 값이 있다: 그 틱의 선두가 지나온 몫
       this.tick = -ticks(ADV.countdown);   // 출발 신호가 0 이다. 카운트다운 동안은 음수
       this.phase = "countdown";
       this.winner = null;
@@ -289,7 +290,7 @@
       const x = car.ext;
       if (x.rocketT > 0) return ADV.rocketSpeed;
       const wind = this.runners.length >= ADV.headwindMinPlayers && this.tick >= ADV.headwindFrom ? (ADV.headwind[car.rank] || 0) : 0;
-      let v = ADV.baseSpeed + Math.max(0, Math.min(this.bare ? RULES.flowMax : x.flow, RULES.flowMax - wind)) * ADV.flowStep + Math.min(RULES.slipMax, RULES.slipPerMeter * Pack.gapToLeader(car, this.order) * this.course.ref) * ADV.slipScale;
+      let v = ADV.baseSpeed + Math.max(0, Math.min(this.bare ? RULES.flowMax : x.flow, RULES.flowMax - wind)) * ADV.flowStep + Math.min(RULES.slipMax, RULES.slipPerMeter * this.gapOf(car) * this.course.ref) * ADV.slipScale;
       if (car.boostT > 0) v += DRIVE.boostAdd + ADV.boostOver * Math.max(0, stackLevel(x) - 1);
       if (x.pad === 2) v = Math.min(v, ADV.padSlow);
       if (x.stumbleT > 0) v = Math.min(v, ADV.stumbleSpeed);
@@ -443,7 +444,7 @@
       }
       if (car.done) { car.finishT = t + 1; x.y = 0; x.vy = 0; x.air = false; this.emit(ev, "finish", r, t, {}); return; }
 
-      // 발판: 발이 닿아 있을 때만 받는다(뛰어넘거나 로켓으로 나는 동안은 받지 않는다). 가속 발판은 밟는 순간 부스터 시간이 늘고,
+      // 발판: 발이 닿아 있을 때만 받는다(뛰어넘거나 로켓으로 나는 동안은 받지 않는다). 가속 발판은 밟는 순간 짧은 부스터 하나가 돌고(쓰고 있던 것과 겹친다. 시간은 더해지지 않는다),
       // 감속 발판은 밟는 순간 느려지며 밟고 있는 동안 그 속도를 넘지 못한다(speedOf). 같은 종류가 맞닿아 이어진 발판은 하나로 친다
       const pad = x.air ? null : Course.padAt(this.course, car.edge, car.s, car.d);
       const padKind = pad ? (pad.kind === "fast" ? 1 : 2) : 0;
@@ -525,7 +526,7 @@
 
     // 상자에서 나오는 아이템: 선두와의 거리로 표를 고르고 시드로 뽑는다(같은 상자·같은 토끼면 언제나 같은 것이 나온다)
     pickItem(r, box) {
-      const row = Pack.tuning(ADV.itemTable, Pack.gapToLeader(r.car, this.order));
+      const row = Pack.tuning(ADV.itemTable, this.gapOf(r.car));
       let roll = Base.hash(this.seed, box.id, r.index, 0x17e3) % 100;
       let pick = 0;
       for (let i = 0; i < row.length; i++) { if (roll < row[i]) { pick = i; break; } roll -= row[i]; }
@@ -560,7 +561,12 @@
       if (!this.hist || this.phase !== "racing") return 0;
       const hist = this.hist[i], from = Math.max(0, tick, now - ADV.lateTicks);
       const temp = { id: r.id, index: i, car: null };
-      const car = NetInput.replay(hist, from, now, () => inp, Drive.copy, (c, input, k) => { c.rank = this.rankAt(i, c, k); temp.car = c; this.cars[i] = c; this.advance(temp, input, k, null); });
+      const car = NetInput.replay(hist, from, now, () => inp, Drive.copy, (c, input, k) => {
+        c.rank = this.rankAt(i, c, k); temp.car = c; this.cars[i] = c;
+        this.advance(temp, input, k, null);
+        c.prog = Course.progress(this.course, c);   // 다음 틱의 보관분에 지금 자리의 진행 값이 실린다(옛 값에 멈추면 거듭 되돌릴수록 순위와 선두와의 거리가 틀어진다)
+      });
+      this.lead = null;
       if (!car) return 0;
       r.car = car;
       this.cars[i] = car;
@@ -568,17 +574,26 @@
     }
 
     // 되돌려 다시 계산하는 토끼의, 그 틱의 순위: 다른 토끼들의 보관된 상태(그 틱을 돌리기 전)와 견준다. kart/pack.js 의 rank 와 같은 차례다.
-    // 순위에 따라 달라지는 규칙(충전의 빠르기·맞바람)이 되돌린 계산에서도 제때 계산한 것과 같은 값을 쓰게 한다
+    // 순위에 따라 달라지는 규칙(충전의 빠르기·맞바람)이 되돌린 계산에서도 제때 계산한 것과 같은 값을 쓰게 한다.
+    // 그 틱의 선두가 지나온 몫도 함께 적어 둔다(this.lead): 선두와의 거리로 붙는 속도가 "지금의 선두"가 아니라 그 틱의 선두를 보게 한다
     rankAt(i, car, tick) {
       const mine = Course.progress(this.course, car);
-      let rank = 0;
+      let rank = 0, top = null, at = -1;
       for (let j = 0; j < this.runners.length; j++) {
         if (j === i) continue;
         const o = this.hist[j].car(tick);
-        if (o && (o.done || o.prog > mine || (o.prog === mine && j < i))) rank += 1;
+        if (!o) continue;
+        if (o.done || o.prog > mine || (o.prog === mine && j < i)) rank += 1;
+        // 선두: 결승한 토끼가 있으면 먼저 들어온 쪽, 없으면 가장 앞선 쪽, 같으면 명단의 앞쪽
+        const first = top === null || (o.done !== top.done ? o.done : o.done && o.finishT !== top.finishT ? (o.finishT || 0) < (top.finishT || 0) : o.prog > top.prog);
+        if (first) { top = o; at = j; }
       }
+      this.lead = rank === 0 || top === null ? mine : top.prog;
       return rank;
     }
+
+    // 선두와의 거리(초): 되돌려 다시 계산하는 동안에는 그 틱의 선두(rankAt 이 적어 둔 것)와 견준다
+    gapOf(car) { return this.lead === null ? Pack.gapToLeader(car, this.order) : Math.max(0, this.lead - car.prog); }
 
     // 방장이 보내는 상태(방 경기)
     netState() {

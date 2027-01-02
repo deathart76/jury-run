@@ -513,7 +513,12 @@
         const tramp = e.type === 'stumble' && String(e.ref)[0] === 'o' && (g.obs.find((x) => 'o' + x.id === String(e.ref)) || {}).type === 'tramp';
         if (e.type === 'pitFall' && g.trampFailTick != null && e.tick - g.trampFailTick < 1.5 * HZ) continue;
         if (tramp) g.trampFailTick = e.tick;
-        say(failText(e), e.tick, tramp ? 3.2 : 2.4, 2);
+        const failMsg = failText(e);
+        // 결과 화면에서 '왜 졌는지' 한 줄로 말하려고, 이번 판에 가장 자주 걸린 실패 문장의 앞부분(원인)을 센다
+        const failKey = String(failMsg).split(' — ')[0];
+        g.failTally = g.failTally || {};
+        g.failTally[failKey] = (g.failTally[failKey] || 0) + 1;
+        say(failMsg, e.tick, tramp ? 3.2 : 2.4, 2);
       }
       else if (e.type === 'status' && HIT[e.status] && String(e.ref)[0] !== 'd') say(HIT[e.status], e.tick, 3, 2);
       else if (e.type === 'block') say('방울이 막았어요', e.tick, 2, 2);
@@ -945,7 +950,9 @@
       return li;
     }));
     // 어느 맵이었는지 한 줄 앞에 적는다(무작위로 고른 판은 결과에서 맵 이름을 다시 본다).
-    el('runResultNote').textContent = [g.map.name, personalNote(b, mineId)].filter(Boolean).join(' · ');
+    const tally = Object.entries(g.failTally || {}).sort((x, y) => y[1] - x[1])[0];
+    const whyLine = tally && mineId ? '가장 자주 걸린 곳: ' + tally[0] + ' ' + tally[1] + '번' : '';
+    el('runResultNote').textContent = [g.map.name, personalNote(b, mineId), whyLine].filter(Boolean).join(' · ');
     el('runResult').classList.remove('hidden');
     // 초점을 옮길 때 브라우저가 겹침 레이어와 경기판(overflow:hidden 도 스크롤된다)을 밀어 제목이 화면 밖으로 나가지 않게 한다(R40 S1).
     // 초점은 제목에 둔다(다른 패널 전환과 같은 방식). 버튼 둘은 Tab 으로 닿는다.

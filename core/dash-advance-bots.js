@@ -75,13 +75,16 @@
   const inside = (span, d) => (span.d1 - span.d0 < 2 * MARGIN ? (span.d0 + span.d1) / 2 : clamp(d, span.d0 + MARGIN, span.d1 - MARGIN));
 
   // contestants: [{ id, grade(0 이 가장 숙련) }]. race 는 DashAdvance.createRace 의 결과(봇은 그 상태를 읽는다).
+  // 자동 조종에 알려 주는 값: 부스터는 BOOST.max 개까지 들므로 그만큼 찰 때까지 미끄러지고(memo.cap),
+  // 미끄러지려고 누른 키는 "쓰기"로 읽히는 길이(BOOST.tap)를 넘길 때까지 누르고 있는다(memo.minHold. 짧게 떼면 가진 부스터가 나가 버린다)
+  const DRIFT_HOLD = Math.round(Adv.BOOST.tap * HZ) + 2;   // 누른 첫 틱은 0초로 세므로(kart/boost.js), tap 초를 넘기려면 그 틱 수보다 두 틱을 더 누른다
   // opts.combo 가 참이면 시험용 봇이다: 부스터를 모았다가 장애물 줄 없는 곧은 길에서 이어 쓴다. 주지 않으면 게임의 봇이다(하나씩 쓴다)
   function createController(seed, contestants, race, opts) {
     const course = race.course, line = race.line, combo = !!(opts && opts.combo);
     const bots = contestants.map((c, i) => {
       const g = Math.max(0, Math.min(7, c.grade | 0));
       return {
-        id: c.id, grade: g, prof: Bots.profiles[g], skill: SKILLS[g], memo: Line.memo(), rnd: Base.random(Base.hash(seed >>> 0, 0xb075, i)),
+        id: c.id, grade: g, prof: Bots.profiles[g], skill: SKILLS[g], memo: Object.assign(Line.memo(), { cap: Adv.BOOST.max, minHold: DRIFT_HOLD }), rnd: Base.random(Base.hash(seed >>> 0, 0xb075, i)),
         row: -1, seen: 0, plan: null, padId: -1, padSeen: 0, padPlan: null, hold: 0, itemAt: -1, startTick: null, burst: 0, usedSeen: 0, out: { steer: 0, boost: false, jump: false, item: false }
       };
     });
@@ -243,7 +246,12 @@
       const rowD = rowAhead(car, x, b.memo.side);
       if (combo) boostPlan(b, car, x, t, rowD);
       b.memo.calm = x.air || rowD < (b.burst > 0 ? 8 : vs * 1.3 + 2);
+      // 게임의 봇은 하나씩 쓴다: 사탕과 부스터는 둘 다 "빨라진 중이 아닐 때, 곧은 길에서" 쓰므로 그대로 두면 같은 틱에 나가 겹친다.
+      // 사탕을 쓰는 틱에는 부스터 누르기를 시작하지 않고(사탕이 끝난 뒤에 쓴다), 부스터를 누르는 중에는 사탕을 쓰지 않는다. 시험용 봇은 겹쳐 쓰는 것이 일이므로 그대로 둔다
+      const candy = x.item >= 0 && A.itemNames[x.item] === "candy" && b.itemAt >= 0 && t >= b.itemAt && car.boostT <= 0 && Math.abs(k) < 1 / 80 && !b.memo.calm && (combo || !(b.memo.tap > 0));
+      if (candy && !combo) b.memo.hold = true;
       const c = Line.control(car, line, course, b.skill, b.rnd, b.memo, Adv.DRIVE);
+      if (candy && !combo) b.memo.hold = false;
       o.steer = c.steer; o.boost = c.held;
       if (car.fallT > 0) return o;
       // 부스터로 더 빨라진 동안에는 그만큼 더 멀리 본다(알아차리는 시간을 지킨다)
@@ -260,7 +268,7 @@
         if (b.itemAt < 0) b.itemAt = t + react(b) + 6;
         else if (t >= b.itemAt) {
           const name = A.itemNames[x.item];
-          const ok = name === "rocket" || (name === "candy" ? car.boostT <= 0 && Math.abs(k) < 1 / 80 && !b.memo.calm : !!row && row.s - car.s < 14);
+          const ok = name === "rocket" || (name === "candy" ? candy : !!row && row.s - car.s < 14);
           if (ok) { o.item = true; b.itemAt = -1; }
         }
       } else b.itemAt = -1;

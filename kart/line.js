@@ -73,10 +73,13 @@
   //   ready  참이면 저장분이 없어도 지금 쓸 수 있는 부스터가 있다 · extra  갈림을 고를 때 저장분에 더해 셀 부스터 수(둘 다 쿨타임 부스터가 있는 게임이 적는다)
   //   hold  참이면 부스터를 쓰지 않고 모아 둔다 · go  참이면 아래의 조건을 보지 않고 가진 것을 쓴다(빨라진 중에도 이어 쓴다).
   //         둘 다 겹쳐 쓰면 이득인 게임이 "모아서 한꺼번에 쓰기"를 스스로 정할 때 적는다(적지 않으면 이 모듈의 기본 판단대로 쓴다)
-  function memo() { return { q: [], noise: 0, edge: null, side: 0, picked: false, tap: 0, bias: 0, calm: false, ready: false, extra: 0, hold: false, go: false }; }
+  function memo() { return { q: [], noise: 0, edge: null, side: 0, picked: false, tap: 0, dh: 0, bias: 0, calm: false, ready: false, extra: 0, hold: false, go: false }; }
 
   // 한 틱의 조종: { steer: -1~+1, held: 부스터 키를 누르고 있는가 }. 돌려주는 객체는 memo 안의 것을 다시 쓴다.
-  //   tune 은 drive.js 의 손잡이(주지 않으면 기본값), max 는 들 수 있는 부스터 수(기본 2)
+  //   tune 은 drive.js 의 손잡이(주지 않으면 기본값), max 는 아끼는 단계가 이만큼 모이면 쓰는 부스터 수(기본 2)
+  //   m.cap 을 주면 그것이 들 수 있는 부스터 수다(그만큼 찰 때까지 미끄러진다. 주지 않으면 max 와 같다).
+  //   m.minHold(틱)를 주면 미끄러지려고 누른 키를 적어도 그만큼은 누르고 있는다: 짧은 누름을 "부스터 쓰기"로 읽는 규칙(kart/boost.js 의 tap)에서,
+  //   곧 그만둔 미끄러지기가 가진 부스터를 써 버리지 않게 한다(조향은 곧바로 기준 선으로 돌아가고 키만 조금 더 누른다)
   function control(car, line, course, skill, rnd, m, tune, max) {
     const P = tune || Drive.TUNE, e = course.edges[car.edge];
     const out = m.out || (m.out = { steer: 0, held: false });
@@ -95,7 +98,8 @@
     // 미끄러지기: 충분히 굽은 길에서, 안쪽 가장자리에 여유가 있을 때 안쪽으로 깊이 꺾고 키를 누른다(부스터가 가득이면 하지 않는다)
     const inside = k > 0 ? 1 : k < 0 ? -1 : 0;
     const room = here.w / 2 - car.d * inside;   // 안쪽 가장자리까지 남은 거리
-    const drifting = skill.drift && !m.calm && Math.abs(k) >= P.driftMinK && car.stored < (max || 2) && here.fork < 0 && room > 0.7;
+    const drifting = skill.drift && !m.calm && Math.abs(k) >= P.driftMinK && car.stored < (m.cap || max || 2) && here.fork < 0 && room > 0.7;
+    const keep = !drifting && m.dh > 0 && m.dh < (m.minHold || 0);   // 미끄러지기는 그만두지만 키는 아직 뗄 수 없다
     if (drifting) steer = inside * (room > 1.6 ? 1 : 0.45);   // 안쪽에 여유가 있으면 깊이, 가장자리가 가까우면 얕게 꺾는다
     m.q.push(steer);
     out.steer = m.q.length > skill.lag ? m.q.shift() : 0;
@@ -107,9 +111,9 @@
     const free = m.ready === true;
     const auto = (car.stored > 0 || free) && car.boostT <= 0 && (!skill.hoard || here.surface === "heavy" || (!saving && Math.abs(k) < 1 / 200 && (free || car.stored >= (max || 2))));
     const wantUse = m.go === true ? car.stored > 0 || free : m.hold === true ? false : auto;
-    if (m.tap > 0) { m.tap -= 1; out.held = m.tap > 0; }
-    else if (wantUse && !drifting && !m.calm) { m.tap = 3; out.held = true; }
-    else out.held = drifting;
+    if (m.tap > 0) { m.tap -= 1; out.held = m.tap > 0; m.dh = 0; }
+    else if (wantUse && !drifting && !keep && !m.calm) { m.tap = 3; out.held = true; m.dh = 0; }
+    else { out.held = drifting || keep; m.dh = out.held ? m.dh + 1 : 0; }
     return out;
   }
 
