@@ -2284,7 +2284,7 @@ function botRace(seed, options) {
     const setup = stored => { const race = advRace({ rows: false }); const car = stand(race, course.start, 10, 0, 0); advRun(race, 20, () => IDLE); car.stored = stored; car.v = base; return { race, car }; };
     const again = q => { advRun(q.race, 6, () => IDLE); advRun(q.race, 3, TAP); };
     check("advance: 부스터 손잡이가 규칙 값대로다(하나의 시간, 드는 수, 겹침 하나의 속도 = 부스터 하나의 속도)",
-      Adv.BOOST.time === R.boostTime && Adv.BOOST.max === R.boostMax && Adv.BOOST.cooldown === 0 && R.boostOver === R.boostAdd && R.cooldown[0] > R.cooldown[1], { time: Adv.BOOST.time, max: Adv.BOOST.max, over: R.boostOver });
+      Adv.BOOST.time === R.boostTime && Adv.BOOST.max === R.boostMax && Adv.BOOST.cooldown === 0 && R.boostOver === R.boostAdd && R.cooldown.every((v, i) => i === 0 || v <= R.cooldown[i - 1]) && R.cooldown[0] > R.cooldown[R.cooldown.length - 1], { time: Adv.BOOST.time, max: Adv.BOOST.max, over: R.boostOver });
     // 두 겹
     const two = setup(2);
     advRun(two.race, 3, TAP);
@@ -2335,11 +2335,11 @@ function botRace(seed, options) {
     const race = Adv.createRace({ seed: 1, course, line, rows: false, players: [{ id: "a", assist: 0 }, { id: "b", assist: 0 }] });
     while (race.phase !== "racing") race.step({});
     race.runners[0].car.s = 30; race.runners[1].car.s = 10;   // a 가 앞
-    const C = Adv.RULES.cooldown, n = Math.round(C[1] * HZ) + 3;
+    const C = Adv.RULES.cooldown, last = C[C.length - 1], n = Math.round(last * HZ) + 3;
     for (let i = 0; i < n; i++) race.step({ a: IDLE, b: IDLE });
     const lead = race.runners[0].car, tail = race.runners[1].car;
-    check("advance: 부스터가 쌓이는 빠르기는 순위를 따른다(꼴찌는 cooldown[1] 초에 하나, 1위는 cooldown[0] 초에 하나)",
-      tail.stored === 1 && lead.stored === 0 && near(lead.ext.charge, C[1] / C[0], 0.02) && near(race.coolFor(lead), C[0], 1e-9) && near(race.coolFor(tail), C[1], 1e-9), { lead: [lead.stored, lead.ext.charge], tail: [tail.stored, tail.ext.charge], C });
+    check("advance: 부스터가 쌓이는 빠르기는 순위를 따른다(꼴찌는 표의 끝 값, 1위는 첫 값의 시간에 하나)",
+      tail.stored === 1 && lead.stored === 0 && near(lead.ext.charge, last / C[0], 0.02) && near(race.coolFor(lead), C[0], 1e-9) && near(race.coolFor(tail), last, 1e-9), { lead: [lead.stored, lead.ext.charge], tail: [tail.stored, tail.ext.charge], C });
   }
 
   // 16. 속도: 흐름이 없으면 baseSpeed, 부스터 중에는 boostAdd 만큼 더 빠르다.

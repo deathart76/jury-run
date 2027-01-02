@@ -36,15 +36,18 @@
     stumbleSpeed: 6,              // 넘어진 동안의 속도 상한(m/s)
     rocketSpeed: 18,              // 로켓으로 나는 속도(m/s)
     // 부스터(2027-01-02 사용자와 정한 구조). 그날 새벽의 "쿨타임 부스터"(하나가 준비될 뿐 쌓이지 않았다)를 쌓이는 충전으로 바꿨다
-    //   충전    시간이 지나면 하나씩 쌓인다. 하나가 쌓이는 시간(초)은 순위를 따른다: 1위 cooldown[0] ~ 꼴찌 cooldown[1]. 뒤처질수록 빨리 쌓여 더 많이 모은다.
+    //   충전    시간이 지나면 하나씩 쌓인다. 하나가 쌓이는 시간(초)은 순위를 따른다(cooldown 표: 1위 16초 ~ 꼴찌 1초). 뒤처질수록 빨리 쌓여 더 많이 모은다.
     //           boostMax 개까지 든다(가득이면 멈춘다). 미끄러지기·뒤따라가기·뛰어넘기로 게이지를 채워 버는 부스터도 같은 곳에 쌓인다
     //   쓰기    하나에 boostTime(초) 동안 boostAdd(m/s)만큼 빠르다
     //   겹치기  빨라진 중에 또 쓰면(가속 발판·사탕·출발 부스트도 같다) 저마다 자기 시간만큼 돌고, 겹친 동안에는 속도가 온전히 더해진다:
     //           동시에 도는 수가 하나 늘 때마다 boostOver(= 부스터 하나의 속도)씩 붙는다. 2겹 +8, 3겹 +12, 4겹 +16m/s(그 이상은 세지 않는다).
+    //           속도가 붙는 빠르기도 겹친 수만큼 빨라진다(부스터 하나의 성능을 온전히 더한다).
     //           시간은 더해지지 않는다 — 모았다가 한꺼번에 쓰면 짧고 세게, 나눠 쓰면 길고 약하게 간다(굽은 길에서 겹치면 바깥으로 밀려 난간을 긁는다)
     boostTime: 2.5,
     boostMax: 4,
-    cooldown: Object.freeze([12, 3.5]),
+    // 1위부터 꼴찌까지의 표(사람이 여덟이 아니면 1위는 첫 칸, 꼴찌는 끝 칸이고 사이는 잇는다). 뒤쪽을 가파르게 줄였다: 모아 쓰는 시험용 봇으로 300판씩 견줘,
+    // 최하위 등급이 가장 덜 밀리는 배분을 골랐다(2027-01-02 사용자: 등수별 배분을 조정하면 모아 쓰는 쪽도 맞는다. 곧게 이은 12~3.5초에서는 최하위 1.3%, 이 표에서는 7.0%)
+    cooldown: Object.freeze([16, 14, 12, 10, 7, 4, 2, 1]),
     boostOver: 4,
     cleanGauge: 0.5,              // 장애물을 뛰어넘으면(깨끗한 통과) 채워지는 부스터 게이지(개). 옆으로 비키거나 가로대 밑으로 지나면 흐름만 오른다. 계획의 0.25 에서 올렸다(2027-01-01 실측: 최하위 승률)
     rowFirst: 46,                 // 출발선에서 첫 장애물 줄까지(m)
@@ -81,8 +84,9 @@
   // 주행 손잡이: 자동 가속이 향하는 속도는 흐름이 가득일 때의 속도(14m/s)이고, 실제 상한은 speedOf 가 흐름에 맞춰 낸다. 부스터를 쓰면 +4.
   const DRIVE = Object.freeze(Object.assign({}, Drive.TUNE, { cruise: ADV.baseSpeed + RULES.flowMax * ADV.flowStep, accel: RULES.accel, boostAdd: ADV.boostAdd, rescueSpeed: RULES.fallSpeed }));
   const FLY = Object.freeze(Object.assign({}, DRIVE, { cruise: ADV.rocketSpeed }));   // 로켓으로 나는 동안
-  // 부스터가 겹친 구간의 주행 손잡이: OVERS[n] 은 n+2 겹(부스터의 속도가 (n+1)·boostOver 만큼 더 붙는다)
-  const OVERS = Object.freeze([1, 2, 3].map(n => Object.freeze(Object.assign({}, DRIVE, { boostAdd: ADV.boostAdd + n * ADV.boostOver }))));
+  // 부스터가 겹친 구간의 주행 손잡이: OVERS[n] 은 n+2 겹이다. 부스터의 속도가 (n+1)·boostOver 만큼 더 붙고, 속도가 붙는 빠르기도 겹친 수만큼 빨라진다
+  // (빠르기가 그대로면 여러 겹은 2.5초 안에 제 속도에 닿지 못해, 모아 쓰는 것이 하나씩 쓰는 것보다 손해였다 — 2027-01-02 1,000판)
+  const OVERS = Object.freeze([1, 2, 3].map(n => Object.freeze(Object.assign({}, DRIVE, { boostAdd: ADV.boostAdd + n * ADV.boostOver, accel: DRIVE.accel * (n + 1) }))));
   // 부스터 손잡이: kart/boost.js 의 쿨타임 부스터(하나가 준비될 뿐인 것)는 쓰지 않는다(cooldown 0). 쌓이는 충전은 이 파일이 한다(advance 의 charge)
   const BOOST = Object.freeze(Object.assign({}, Boost.TUNE, { draft: ADV.draftCharge, draftAfter: ADV.draftAfter, cooldown: 0, time: ADV.boostTime, max: ADV.boostMax }));
   const PACK = Object.freeze(Object.assign({}, Pack.TUNE, { draftLen: ADV.draftLen, draftWide: ADV.draftWide }));
@@ -295,7 +299,9 @@
     // 부스터 하나가 쌓이는 시간(초): 1위가 가장 길고 꼴찌가 가장 짧다
     coolFor(car) {
       const n = this.runners.length;
-      return ADV.cooldown[0] + (ADV.cooldown[1] - ADV.cooldown[0]) * (n > 1 ? (car.rank || 0) / (n - 1) : 0);
+      // cooldown 은 1위부터 꼴찌까지의 표다(값이 둘이면 그 사이를 곧게 잇는다). 사람 수가 표의 칸 수와 달라도 1위는 첫 칸, 꼴찌는 끝 칸이고 그 사이는 잇는다
+      const C = ADV.cooldown, x = (n > 1 ? (car.rank || 0) / (n - 1) : 0) * (C.length - 1), i = Math.min(C.length - 2, Math.floor(x));
+      return C[i] + (C[i + 1] - C[i]) * (x - i);
     }
 
     // 넘어짐·추락의 시간(틱): 뒤 순위일수록 짧다(기본 경기와 같은 식)
